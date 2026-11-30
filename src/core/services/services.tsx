@@ -7,8 +7,9 @@
 // OpenAlgo TV: trimmed from openalgo-mobile's. No app lock (the session is unlocked at the cold
 // start), no capability store (the feed's caps are `createWsCaps`, request fields are kept in
 // memory), no query client, no books or order events (the feed never asks for orders) and no
-// re-probe. A broker error on the feed asks `ping`. Chart sync is driven here as on the phone. It
-// imports no native module: deps.ts binds those.
+// re-probe. A broker error on the feed asks `ping`. Chart sync is driven here as on the phone, and
+// Settings' sign-out goes through this container's own session (`signOut`). It imports no native
+// module: deps.ts binds those.
 import { createContext, type ReactNode, useContext } from 'react'
 import type { AppStateStatus } from 'react-native'
 import type { DeviceAvailability, DeviceEndpoints } from '~/core/auth/contract'
@@ -88,6 +89,23 @@ export type Lifecycle = {
   appState(next: AppStateStatus): void
 }
 
+/**
+ * The app's own sign-out (device sign-in design 12.3, 12.4; the phone's AuthControl.revokeAtServer
+ * and Lifecycle.cancelSignOut): Settings ends the grant through this container's session, never one
+ * of its own, so what the server does during the revoke (a 4403 close, a 401) never signs the TV
+ * out under it, and a refresh in flight is waited for, not raced.
+ */
+export type SignOutSeam = {
+  /**
+   * The session leaves (nothing the server says signs the TV out now), the feed, the polls and
+   * every request stop, any refresh in flight lands, and the newest refresh token is revoked.
+   * 'no_token' when none is held: nothing is sent. Stays quiet until the wipe or `stay()`.
+   */
+  revokeAtServer(): Promise<'revoked' | 'unreachable' | 'no_token'>
+  /** The sign-out did not go ahead: the sign-in works again and traffic starts again. */
+  stay(): void
+}
+
 export type Services = {
   profile: ProfileHandle
   /** The sign-in: this device's tokens, in memory from the cold start. Never shown or logged. */
@@ -104,6 +122,7 @@ export type Services = {
    * provides as ChartSyncContext, driven by the lifecycle here. Never sees a token.
    */
   chartSync: ChartSyncController
+  signOut: SignOutSeam
 }
 
 /** Two endpoint sets that say the same thing. */
@@ -233,11 +252,11 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
   /**
    * A broker logged in on the web while the TV stays on in front: nothing else asks again (price
    * polls stop while it is logged out, ruling 7), so while the session is logged_out and the app
-   * is in front, unlocked and talking, `broker.check()` runs once a minute: one ping, whose 403
-   * is the broker still logged out (device sign-in design 8.3). Turning active then starts the
-   * feed and resumes polling (the connection listener below). Stopped in the background, while
-   * banned or with a sign-in status, once the session is anything but logged_out, and on
-   * dispose; a check still out when the minute comes
+   * is in front, unlocked, talking and not signing out, `broker.check()` runs once a minute: one
+   * ping, whose 403 is the broker still logged out (device sign-in design 8.3). Turning active
+   * then starts the feed and resumes polling (the connection listener below). Stopped in the
+   * background, while banned or with a sign-in status, during the app's own sign-out, once the
+   * session is anything but logged_out, and on dispose; a check still out when the minute comes
    * round is not joined by another. A check that gets no answer leaves the session logged_out
    * (broker.check), so the next minute asks again.
    */
@@ -247,6 +266,7 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
     !disposed &&
     appActive &&
     session.has() &&
+    !session.isLeaving() &&
     talking() &&
     conn.getState().brokerSession === 'logged_out'
   const syncRecheck = () => {
@@ -375,7 +395,7 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
   })
 
   // Chart sync (chart sync design 4.3): the device token for each read, a request only while
-  // unlocked and talking, a ban through the guard.
+  // unlocked, talking and not signing out, a ban through the guard.
   const chartSync = createChartSyncController({
     profile: () => profile.get(),
     storage: profileStorage(deps.kv, pid),
@@ -385,7 +405,7 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
       rejected: (token) => session.rejected(token),
       accepted: (token) => session.accepted(token),
     },
-    canSend: () => !disposed && session.has() && talking(),
+    canSend: () => !disposed && session.has() && !session.isLeaving() && talking(),
     onBan: (e) => {
       try {
         guard(e)
@@ -394,6 +414,43 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
     now: deps.now,
     monotonicNow: deps.monotonicNow ?? deps.now,
   })
+
+  /** The app revokes this device itself (device sign-in design 12.3, 12.4): nothing more goes out. */
+  function quiet() {
+    scheduler.halt(new ApiError({ kind: 'SignedOut', status: 0, endpoint: 'device-sign-in' }))
+    realtime.stop()
+    polling.setAppActive(false)
+    syncRecheck()
+  }
+  /** The sign-out did not go ahead: as after a ban lifts, traffic starts again. */
+  function resume() {
+    if (disposed || session.isSignedOut()) return
+    if (reachable()) scheduler.unhalt()
+    syncPause()
+    syncPolling()
+    startFeed()
+    syncRecheck()
+    chartSync.poke()
+    // What failed while quiet is stale.
+    if (talking() && session.has()) void broker.check()
+  }
+
+  const signOut: SignOutSeam = {
+    // The phone's AuthControl.revoke (core/auth/control.ts), with the TV's 'no_token'.
+    async revokeAtServer() {
+      session.leave()
+      quiet()
+      // Once any refresh in flight has stored its rotation: no other can start now.
+      const token = await session.refreshToken()
+      if (!token) return 'no_token'
+      return wire.revoke(profile.get().auth.endpoints, token)
+    },
+    stay() {
+      if (disposed || !session.isLeaving() || session.isSignedOut()) return
+      session.stay()
+      resume()
+    },
+  }
 
   /** B11: stale styling follows the feed, the broker session and how polling is doing. */
   const syncStale = () =>
@@ -422,6 +479,8 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
       }
     }),
     conn.subscribe((st, prev) => {
+      // The app's own sign-out is under way: nothing starts again until it ends or stays.
+      if (session.isLeaving()) return
       // Design 10.2: a sign-in that stopped working stops the feed; back on, everything resumes.
       if (st.signIn !== 'ok' && prev.signIn === 'ok') realtime.stop()
       if (st.signIn === 'ok' && prev.signIn !== 'ok' && reachable()) {
@@ -481,6 +540,8 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
       if (disposed || session.isSignedOut()) return
       appActive = next === 'active'
       chartSync.appState(next)
+      // The app's own sign-out is under way: what starts again is `signOut.stay()`'s to say.
+      if (session.isLeaving()) return
       syncPause()
       realtime.setAppState(next)
       syncPolling()
@@ -506,6 +567,7 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
     polling,
     lifecycle,
     chartSync,
+    signOut,
   }
   disposers.set(s, () => {
     disposed = true

@@ -1,10 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { AppState, type AppStateStatus, BackHandler } from 'react-native'
 import AppLayout from '~/app/(app)/_layout'
 import HomeRoute from '~/app/(app)/index'
 import SettingsRoute from '~/app/(app)/settings'
+import { SIGNED_OUT_NOTICE_KEY } from '~/core/auth/notice'
 import { createTokenStore } from '~/core/auth/tokenStore'
 import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
 import { PingSchema } from '~/core/http/schemas'
@@ -21,6 +22,8 @@ const mockReplace = jest.fn()
 const mockPush = jest.fn()
 /** The services the app group's stack sees, each time it renders. */
 const mockSeen: { services: Services[] } = { services: [] }
+/** The screens the app group's stack shows; none: a marker. */
+const mockStack: { screen: (() => ReactNode) | null } = { screen: null }
 jest.mock('expo-router', () => ({
   useRouter: () => ({
     replace: mockReplace,
@@ -37,7 +40,7 @@ jest.mock('expo-router', () => ({
     const { useServices } = require('~/core/services/services')
     const s = useServices()
     if (!mockSeen.services.includes(s)) mockSeen.services.push(s)
-    return <Text testID="stack">stack</Text>
+    return mockStack.screen ? mockStack.screen() : <Text testID="stack">stack</Text>
   },
 }))
 
@@ -73,6 +76,7 @@ beforeEach(async () => {
   mockReplace.mockClear()
   mockPush.mockClear()
   mockSeen.services = []
+  mockStack.screen = null
   useConnection.getState().reset()
   // the request, sign-in and feed lines (sign-out talks to the server; the app group runs a feed)
   keepExpectedLogs({ info: /\[(http|ws|device)\]/, debug: /\[ws\]/ })
@@ -81,14 +85,28 @@ beforeEach(async () => {
 })
 afterEach(() => jest.restoreAllMocks())
 
-/** The app group as the root layout mounts it: the account's deps and the platform's. */
-const appGroup = (s: Seed) => (
-  <PlatformProvider value={s.platform}>
+/**
+ * The app group as the root layout mounts it: the account's deps and the platform's (`fetch` in
+ * place of the fake OpenAlgo's own, to hold or watch a request).
+ */
+const appGroup = (s: Seed, fetch?: typeof globalThis.fetch) => (
+  <PlatformProvider value={fetch ? { ...s.platform, fetch } : s.platform}>
     <AccountProvider deps={accountDeps(s)}>
       <AppLayout />
     </AccountProvider>
   </PlatformProvider>
 )
+
+/**
+ * `screens` inside the signed-in app group, as its stack shows them, once its services have
+ * cold-started (the broker check is the last step).
+ */
+async function inAppGroup(s: Seed, screens: () => ReactNode, fetch?: typeof globalThis.fetch) {
+  mockStack.screen = screens
+  const app = await render(appGroup(s, fetch))
+  await waitFor(() => expect(s.fake.stats.lastAuth.ping).toBe('bearer'))
+  return app
+}
 
 describe('cold start (the app group)', () => {
   test('no profile opens /server', async () => {
@@ -242,13 +260,7 @@ describe('Home', () => {
 describe('Settings', () => {
   async function settings(version: string | null = '2.0.3.7') {
     const s = await seedSignedIn({ version })
-    await render(
-      <AccountProvider deps={accountDeps(s)}>
-        <SignedInProvider profile={s.profile}>
-          <SettingsRoute />
-        </SignedInProvider>
-      </AccountProvider>,
-    )
+    await inAppGroup(s, () => <SettingsRoute />)
     return s
   }
 
@@ -342,6 +354,7 @@ describe('Settings', () => {
     const s = await settings()
     await signOutConfirmed()
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/server'))
+    expect(mockReplace).toHaveBeenCalledTimes(1)
     expect(s.fake.stats.revokes).toBe(1)
     expect([...s.secure.data.keys()]).toEqual([])
     expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(false)
@@ -376,14 +389,12 @@ describe('Settings', () => {
         },
       }
     })
-    await render(
-      <AccountProvider deps={accountDeps(s)}>
-        <SignedInProvider profile={s.profile}>
-          <HomeRoute />
-          <SettingsRoute />
-        </SignedInProvider>
-      </AccountProvider>,
-    )
+    await inAppGroup(s, () => (
+      <>
+        <HomeRoute />
+        <SettingsRoute />
+      </>
+    ))
     expect(screen.getByTestId('home-signed-in')).toBeTruthy()
     s.fake.control.failNext.set('/oauth/device/revoke', 'throw')
     await signOutConfirmed()
@@ -409,13 +420,7 @@ describe('Settings', () => {
       }
       return s.fake.fetch(input, init)
     }
-    await render(
-      <AccountProvider deps={{ ...accountDeps(s), fetch }}>
-        <SignedInProvider profile={s.profile}>
-          <HomeUnderSettings />
-        </SignedInProvider>
-      </AccountProvider>,
-    )
+    await inAppGroup(s, () => <HomeUnderSettings />, fetch)
     await signOutConfirmed()
     expect(screen.getByTestId('settings-confirm-sign-out')).toHaveTextContent(
       SETTINGS_COPY.signingOut,
@@ -436,7 +441,14 @@ describe('Settings', () => {
   })
 
   test('with no refresh token nothing is sent and the unreachable sentence is not shown', async () => {
-    const s = await settings()
+    const s = await seedSignedIn()
+    // the cold start could not read the stored sign-in, and it is gone since
+    jest.spyOn(s.secure, 'get').mockRejectedValueOnce(new Error('keystore'))
+    const unread = expectLog('warn', /\[services\] could not read the stored sign-in/)
+    mockStack.screen = () => <SettingsRoute />
+    await render(appGroup(s))
+    await screen.findByTestId('settings-sign-out')
+    await waitFor(() => expect(unread).toHaveLength(1))
     s.secure.data.clear()
     await signOutConfirmed()
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/server'))
@@ -452,5 +464,81 @@ describe('Settings', () => {
     expect(await screen.findByTestId('settings-error')).toHaveTextContent(SETTINGS_COPY.failed)
     expect(mockReplace).not.toHaveBeenCalled()
     await act(async () => {})
+  })
+})
+
+describe('Sign out with the live feed on (ruling M2-R5)', () => {
+  const WS_URL = 'ws://192.168.1.6:8765'
+  const ROTATION = /(?:^|&)grant_type=refresh_token(?:&|$)/
+
+  /** Lets what the server does after the revoke play out (its close, a refresh, a sign-out). */
+  const settle = () => act(async () => new Promise<void>((r) => setTimeout(r, 30)))
+
+  test("OpenAlgo's 4403 close during the revoke: exactly one replace('/server'), no signed-out notice, and the secure store empty after dispose", async () => {
+    const s = await seedSignedIn({ wsUrl: WS_URL })
+    // OpenAlgo closes a revoked device's socket with 4403 before it answers the revoke
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (String(input).endsWith('/oauth/device/revoke')) s.ws.last().serverClose(4403)
+      return s.fake.fetch(input, init)
+    }
+    const app = await inAppGroup(s, () => <SettingsRoute />, fetch)
+    await waitFor(() => expect(s.ws.sockets).toHaveLength(1))
+    await act(async () => s.ws.last().serverOpen())
+    await act(async () => s.ws.last().serverSend(AUTH_OK))
+    expect(mockSeen.services[0]?.realtime.status().state).toBe('live')
+    await signOutConfirmed()
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/server'))
+    await settle()
+    expect(mockReplace).toHaveBeenCalledTimes(1)
+    expect(s.fake.stats.revokes).toBe(1)
+    expect(s.fake.grants()[0]?.revoked).toBe(true)
+    expect(s.kv.data.has(SIGNED_OUT_NOTICE_KEY)).toBe(false)
+    // the services never asked the server about the close: their session was leaving
+    expect(s.fake.stats.refreshes).toBe(0)
+    await app.unmount()
+    await settle()
+    expect([...s.secure.data.keys()]).toEqual([])
+    expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(false)
+  })
+
+  test('with a refresh in flight the revoke carries the newest refresh token', async () => {
+    const s = await seedSignedIn()
+    let hold = false
+    let release = () => {}
+    const held = new Promise<void>((r) => {
+      release = r
+    })
+    let rotated: string | null = null
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const refresh = ROTATION.test(String(init?.body))
+      if (hold && refresh) await held
+      const res = await s.fake.fetch(input, init)
+      if (refresh && res.status === 200) rotated = JSON.parse(await res.text()).refresh_token
+      return res
+    }
+    const app = await inAppGroup(s, () => <SettingsRoute />, fetch)
+    // the access token lapses on the server: the next read's 401 starts a refresh, held
+    hold = true
+    s.fake.expireAccess()
+    const read = mockSeen.services[0]?.api.call('ping', {}, PingSchema).catch((e: unknown) => e)
+    await settle()
+    await signOutConfirmed()
+    await settle()
+    expect(s.fake.stats.revokes).toBe(0)
+    await act(async () => release())
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/server'))
+    await read
+    await settle()
+    expect(rotated).not.toBeNull()
+    expect(rotated).not.toBe(s.tokens.refreshToken)
+    const revoke = s.fake.fetch.calls.find((c) => c.url.endsWith('/oauth/device/revoke'))
+    expect(String(revoke?.body)).toContain(`token=${encodeURIComponent(rotated ?? '')}`)
+    expect(s.fake.grants()[0]?.revoked).toBe(true)
+    expect(mockReplace).toHaveBeenCalledTimes(1)
+    expect(s.kv.data.has(SIGNED_OUT_NOTICE_KEY)).toBe(false)
+    await app.unmount()
+    await settle()
+    // the rotation the refresh stored is gone with the rest
+    expect([...s.secure.data.keys()]).toEqual([])
   })
 })

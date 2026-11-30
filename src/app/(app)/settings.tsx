@@ -2,13 +2,16 @@
 // version, the theme and Sign out. Sign out asks first (Cancel has the focus, and Back cancels),
 // then signs this TV out on OpenAlgo, deletes its tokens and opens the server address step; when
 // OpenAlgo could not be told (ruling R3) the tokens are deleted all the same and the screen says
-// so, with the device's name for the web's Connected devices page, before the server step.
+// so, with the device's name for the web's Connected devices page, before the server step. The
+// sign-out goes through the app group's own services (ruling M2-R5), so the server's answer to its
+// own revoke never sends the TV to the server step a second time.
 import { useRouter } from 'expo-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { BackHandler, StyleSheet, View } from 'react-native'
 import { usePrefs } from '~/core/config/prefs'
 import { log } from '~/core/log/logger'
-import { useAccountDeps, useSignedInState } from '~/features/account/context'
+import { useServices } from '~/core/services/services'
+import { useSignedInState } from '~/features/account/context'
 import { SETTINGS_COPY } from '~/features/account/copy'
 import { signOut } from '~/features/account/signOut'
 import { Text } from '~/ui/Text'
@@ -34,7 +37,7 @@ function Row({ id, label, value }: { id: string; label: string; value: string })
 export default function SettingsRoute() {
   const router = useRouter()
   const { c } = useTheme()
-  const deps = useAccountDeps()
+  const services = useServices()
   const { profile, markWiped } = useSignedInState()
   const theme = usePrefs((s) => s.theme)
   const setPrefs = usePrefs((s) => s.setPrefs)
@@ -84,7 +87,7 @@ export default function SettingsRoute() {
     setBusy(true)
     setError(null)
     try {
-      const r = await signOut(profile, deps)
+      const r = await signOut(services)
       markWiped()
       if (r === 'unreachable') {
         setUnreachable(profile.auth.deviceName)

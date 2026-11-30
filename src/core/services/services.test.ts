@@ -1,10 +1,11 @@
 // The TV's services container (trimmed from the phone's): one device session, the HTTP client and
-// the API over it, the live feed with its polling fallback, chart sync, the minute broker check and
-// the app's lifecycle. Against the in-memory OpenAlgo with device sign-in; tokens are made at run
-// time.
+// the API over it, the live feed with its polling fallback, chart sync, the minute broker check,
+// Settings' sign-out through this session, and the app's lifecycle. Against the in-memory OpenAlgo
+// with device sign-in; tokens are made at run time.
 import { renderHook } from '@testing-library/react-native'
 import { createElement, type ReactNode } from 'react'
 import type { DeviceEndpoints } from '~/core/auth/contract'
+import { SIGNED_OUT_NOTICE_KEY } from '~/core/auth/notice'
 import { LONG_BACKGROUND_MS, useChartSync } from '~/core/chartsync/contract'
 import { testFiles } from '~/core/chartsync/testFiles'
 import type { ProfileAuth, ServerProfile } from '~/core/config/profile'
@@ -127,6 +128,8 @@ type SetupOptions = {
   ping?: Route
   /** The live feed's address; null: the TV polls. */
   wsUrl?: string | null
+  /** Wraps the fake OpenAlgo's fetch (a revoke or a refresh the test holds). */
+  wrap?: (f: typeof fetch) => typeof fetch
 }
 
 function setup(o: SetupOptions = {}) {
@@ -182,7 +185,7 @@ function setup(o: SetupOptions = {}) {
   const cs = chartSyncServer()
   const files = testFiles()
   const deps: AppDeps = {
-    fetch: fake.fetch,
+    fetch: o.wrap ? o.wrap(fake.fetch) : fake.fetch,
     WebSocketImpl: ws.WebSocketImpl,
     secureKV: secure,
     kv,
@@ -536,5 +539,115 @@ describe('the minute broker check (ruling M2-R6, owner 2026-11-28)', () => {
     const n = pings(h)
     await jest.advanceTimersByTimeAsync(5 * BROKER_RECHECK_MS)
     expect(pings(h)).toBe(n)
+  })
+})
+
+describe("Settings' sign-out through this session (ruling M2-R5)", () => {
+  const ROTATION = /(?:^|&)grant_type=refresh_token(?:&|$)/
+
+  test('revokeAtServer quietens the session first: the 4403 close OpenAlgo sends with the revoke signs nothing out', async () => {
+    let onRevoke = () => {}
+    const h = setup({
+      wrap: (f) => async (input, init) => {
+        const r = await f(input, init)
+        if (String(input).endsWith('/oauth/device/revoke')) onRevoke()
+        return r
+      },
+    })
+    await h.s.lifecycle.coldStart()
+    await flush()
+    const sock = h.ws.last()
+    sock.serverOpen()
+    sock.serverSend(AUTH_OK)
+    await flush()
+    expect(h.s.realtime.status().state).toBe('live')
+    onRevoke = () => sock.serverClose(4403)
+    expect(await h.s.signOut.revokeAtServer()).toBe('revoked')
+    await jest.advanceTimersByTimeAsync(60_000)
+    expect(h.fake.grants()[0]?.revoked).toBe(true)
+    expect(h.onSignedOut).not.toHaveBeenCalled()
+    expect(h.kv.data.has(SIGNED_OUT_NOTICE_KEY)).toBe(false)
+    expect(h.fake.stats.refreshes).toBe(0)
+    // nothing more goes to the server before the wipe
+    expect(h.s.realtime.status().state).toBe('stopped')
+    expect(h.ws.sockets).toHaveLength(1)
+    const before = h.fake.fetch.calls.length
+    await expect(h.s.api.call('history', HISTORY_BODY, HistorySchema)).rejects.toMatchObject({
+      kind: 'SignedOut',
+    })
+    expect(h.fake.fetch.calls.length).toBe(before)
+    await h.s.session.wipe()
+    expect([...h.secure.data.keys()]).toEqual([])
+  })
+
+  test('with a refresh in flight the revoke waits for it and carries the newest refresh token', async () => {
+    let hold = false
+    let release = () => {}
+    const held = new Promise<void>((r) => {
+      release = r
+    })
+    const h = setup({
+      wsUrl: null,
+      wrap: (f) => async (input, init) => {
+        if (hold && ROTATION.test(String(init?.body))) await held
+        return f(input, init)
+      },
+    })
+    await h.s.lifecycle.coldStart()
+    await flush()
+    // the access token lapses on the server: the next read's 401 starts a refresh, held
+    hold = true
+    h.fake.expireAccess()
+    const read = h.s.api.call('history', HISTORY_BODY, HistorySchema).catch((e: unknown) => e)
+    await flush()
+    const revoked = h.s.signOut.revokeAtServer()
+    await flush()
+    expect(h.fake.stats.revokes).toBe(0)
+    release()
+    expect(await revoked).toBe('revoked')
+    const rotated = JSON.parse(h.secure.data.get(`oa.${PID}.device`) ?? '{}').refresh as string
+    expect(rotated).not.toBe(h.grant.refresh_token)
+    const revoke = h.fake.fetch.calls.find((c) => c.url.endsWith('/oauth/device/revoke'))
+    expect(String(revoke?.body)).toContain(`token=${encodeURIComponent(rotated)}`)
+    expect(h.fake.grants()[0]?.revoked).toBe(true)
+    await read
+    await h.s.session.wipe()
+    made.splice(made.indexOf(h.s), 1)
+    disposeServices(h.s)
+    await flush()
+    expect([...h.secure.data.keys()]).toEqual([])
+    expect(h.onSignedOut).not.toHaveBeenCalled()
+  })
+
+  test('stay(): the quietened sign-in works again, and the server is heard again', async () => {
+    const h = setup()
+    await h.s.lifecycle.coldStart()
+    await flush()
+    h.ws.last().serverOpen()
+    h.ws.last().serverSend(AUTH_OK)
+    await flush()
+    h.fake.control.failNext.set('/oauth/device/revoke', 'throw')
+    expect(await h.s.signOut.revokeAtServer()).toBe('unreachable')
+    expect(h.s.realtime.status().state).toBe('stopped')
+    h.s.signOut.stay()
+    await flush()
+    // the feed reconnects, and requests go out again over the same sign-in
+    expect(h.ws.sockets).toHaveLength(2)
+    expect((await h.s.api.call('history', HISTORY_BODY, HistorySchema)).rows).toHaveLength(1)
+    // had the revoke in fact landed, the next refresh says so and the TV is signed out
+    h.fake.revokeAll()
+    const failed = h.s.api.call('history', HISTORY_BODY, HistorySchema).catch((e: unknown) => e)
+    await jest.advanceTimersByTimeAsync(2_000)
+    expect(await failed).toMatchObject({ kind: 'SignedOut' })
+    expect(h.onSignedOut).toHaveBeenCalledTimes(1)
+    expect(h.kv.data.has(SIGNED_OUT_NOTICE_KEY)).toBe(true)
+  })
+
+  test('no refresh token held: no_token, and nothing is sent', async () => {
+    const h = setup()
+    h.secure.data.clear()
+    expect(await h.s.signOut.revokeAtServer()).toBe('no_token')
+    expect(h.fake.stats.revokes).toBe(0)
+    expect(h.fake.fetch.calls).toHaveLength(0)
   })
 })
