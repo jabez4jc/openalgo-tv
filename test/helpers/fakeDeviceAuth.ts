@@ -3,12 +3,10 @@
 // detection, and the /api/v1 gate in front of scripted routes (a Bearer request gets the account's
 // key substituted, as the real gate does). Tokens and codes are made at run time from random bytes:
 // no literal token is committed (design 14).
-//
-// OpenAlgo TV, milestone 1: the phone's `fixedSocketAuth` is left out until core/realtime/wsClient
-// (whose SocketAuth it implements, for wsClient's own tests) is copied with the live feed.
 import { randomBytes } from 'node:crypto'
 import type { DeviceScope } from '~/core/auth/contract'
 import type { RequestAuth } from '~/core/http/client'
+import type { SocketAuth } from '~/core/realtime/wsClient'
 import { type Route, type ScriptedRequest, scriptedFetch } from './fakeFetch'
 
 const urlSafe = (bytes: number) => randomBytes(bytes).toString('base64url')
@@ -39,6 +37,21 @@ export function fixedTokenAuth(
     bearer: token,
     credential: async () => ({ kind: 'bearer', token }),
     rejected: async () => ({ kind: 'bearer', token }),
+  }
+}
+
+/**
+ * A socket credential that always answers one token, for a test that builds a feed directly:
+ * `bearer` is what every authenticate frame must carry as `access_token`.
+ */
+export function fixedSocketAuth(
+  token: string = fakeAccessToken(),
+  reauthInMs = 3_600_000,
+): SocketAuth & { bearer: string } {
+  return {
+    bearer: token,
+    token: async () => ({ token, reauthInMs }),
+    confirmRevocation: async () => 'ok',
   }
 }
 

@@ -14,6 +14,23 @@ module.exports = {
       to: { path: `${SRC}(features|app|ui)/` },
     },
     {
+      name: 'market-no-features',
+      severity: 'error',
+      comment: 'The shared market logic cannot depend on features or app.',
+      from: { path: `${SRC}market/` },
+      to: { path: `${SRC}(features|app)/` },
+    },
+    {
+      name: 'dom-protocol-no-runtime-imports',
+      severity: 'error',
+      comment:
+        'Every DOM page loads the bridge protocol, and the DOM rules check only their own imports, ' +
+        'so the protocol imports nothing at run time: no zod (that is dom/bridge/schemas.ts, native ' +
+        'only), no package, no other module. An import type is erased, so it stays allowed.',
+      from: { path: `${SRC}dom/bridge/protocol\\.ts$` },
+      to: { dependencyTypesNot: ['type-only'] },
+    },
+    {
       name: 'no-cross-feature',
       severity: 'error',
       comment: "A feature may import another feature's index.ts only, never its internals.",

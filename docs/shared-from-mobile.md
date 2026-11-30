@@ -86,7 +86,7 @@ client: it asks for `read:market read:charts` only, never `read:account` or `wri
 | `src/core/chartsync/contract.test.tsx` | `77b8a83` | `src/core/chartsync/contract.test.tsx` | Test changed: assertions that need `src/dom` (`CHART_NATIVE_PATHS`, `DROPPED_REASONS`, `MAX_VALUE`) and the React-seam cases left until the whole file is copied. |
 | `test/helpers/memoryKV.ts` | `77b8a83` | `test/helpers/memoryKV.ts` | Unchanged. |
 | `test/helpers/fakeFetch.ts` | `77b8a83` | `test/helpers/fakeFetch.ts` | Unchanged. |
-| `test/helpers/fakeDeviceAuth.ts` | `77b8a83` | `test/helpers/fakeDeviceAuth.ts` | `fixedSocketAuth` and its `~/core/realtime/wsClient` type import removed until `wsClient` is copied. |
+| `test/helpers/fakeDeviceAuth.ts` | `77b8a83` | `test/helpers/fakeDeviceAuth.ts` | Unchanged since milestone 2, task 2, which put `fixedSocketAuth` and its `~/core/realtime/wsClient` type import back (milestone 1 had left them out until `wsClient` was copied). |
 | `test/helpers/fakeSocket.ts` | `77b8a83` | `test/helpers/fakeSocket.ts` | Unchanged. |
 | `test/helpers/consoleLogs.ts` | `77b8a83` | `test/helpers/consoleLogs.ts` | Unchanged. |
 | `test/fixtures/openalgo-docs/funds.json` | `77b8a83` | `test/fixtures/openalgo-docs/funds.json` | Unchanged. |
@@ -110,7 +110,7 @@ and `test/helpers/signedIn.ts` (only `lock.test.ts` uses it).
 | `biome.json` | `77b8a83` | `biome.json` | Excludes of phone-only files (`src/ui/tokens.ts`, the registries, the frontend CSS, `spike`, `test/golden`, `public/chart-runtime`, `openalgo`) and the CSS Tailwind option removed. |
 | `jest.config.js` | `77b8a83` | `jest.config.js` | One `jest-expo` project (the phone has a native and a DOM project), no Reanimated resolver, no `@/` mapper, no ESM transform list. |
 | `jest.setup.ts` | `77b8a83` | `jest.setup.ts` | The AsyncStorage mock only (the phone's NetInfo, gesture handler, worklets, Reanimated and expo-symbols mocks removed). |
-| `.dependency-cruiser.cjs` | `77b8a83` | `.dependency-cruiser.cjs` | The rules `core-no-features`, `no-cross-feature`, `no-unresolvable`, `no-circular` and (task 3) `core-logic-pure`, word for word; the DOM, market, frontend and chart-library rules come with those folders. |
+| `.dependency-cruiser.cjs` | `77b8a83` | `.dependency-cruiser.cjs` | The rules `core-no-features`, `no-cross-feature`, `no-unresolvable`, `no-circular`, (task 3) `core-logic-pure` and (milestone 2, task 2) `dom-protocol-no-runtime-imports`, word for word, and `market-no-features` with "trading" read as "market" in its comment; the other DOM, frontend and chart-library rules come with those folders. |
 | `expo-env.d.ts` | `77b8a83` | `expo-env.d.ts` | Unchanged. |
 | `plugins/withGwpAsanNever.js` | `77b8a83` | `plugins/withGwpAsanNever.js` | Unchanged. |
 | `plugins/gwpAsan.js` | `77b8a83` | `plugins/gwpAsan.js` | Unchanged. |
@@ -175,3 +175,47 @@ are new for the TV, built with the TV kit. `src/ui/tv/TvTextField.tsx` (not a co
 | `src/features/onboarding/components/DeviceCodePanel.tsx`, `screens/DeviceScreen.tsx`, `copy.ts` (`DEVICE_COPY`, `expiresInText`, `startErrorText`, `pollFailedText`, `scopesMissingText`) | `77b8a83` | `src/features/onboarding/DeviceCodeTv.tsx`, `src/app/(onboarding)/device.tsx`, `src/features/onboarding/copy.ts` | Behaviour and wording only; built new with the TV kit: code left, QR right, buttons bottom right, no "open approval page" button, the TV's fixed scopes (no scopes argument to `start`), the remote's Back ends the poll, no broker check or live-feed step (a later task), save then replace to `/(app)`. |
 | `src/features/onboarding/flow.ts` (`saveOnboarding`) | `77b8a83` | `src/features/onboarding/saveSignIn.ts` | Trimmed: the profile, then `kit.save`; no capability store, feed mode test or http warning. |
 | `src/core/services/deps.ts` (`defaultDeviceKit`) | `77b8a83` | `src/core/services/deps.ts` | Only the device kit is built (no app deps, lock, chart sync files or expo-crypto: `core/config/uuid.ts` makes the profile id). |
+
+## Live data, the bridge contract and the signed-in services (milestone 2, task 2)
+
+The phone's live feed with its polling fallback, the chart's calendar and interval reads, the bridge protocol the chart
+page and native share, and a services container trimmed to what a charting TV runs. The TV never asks for the order
+stream and holds no `read:account`.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/core/realtime/subscriptions.ts` | `77b8a83` | `src/core/realtime/subscriptions.ts` | Unchanged. |
+| `src/core/realtime/subscriptions.test.ts` | `77b8a83` | `src/core/realtime/subscriptions.test.ts` | Unchanged. |
+| `src/core/realtime/tickStore.ts` | `77b8a83` | `src/core/realtime/tickStore.ts` | Unchanged. |
+| `src/core/realtime/tickStore.test.ts` | `77b8a83` | `src/core/realtime/tickStore.test.ts` | Unchanged. |
+| `src/core/realtime/polling.ts` | `77b8a83` | `src/core/realtime/polling.ts` | Unchanged. |
+| `src/core/realtime/polling.test.ts` | `77b8a83` | `src/core/realtime/polling.test.ts` | Unchanged. |
+| `src/core/realtime/marketHours.ts` | `77b8a83` | `src/core/realtime/marketHours.ts` | Unchanged. |
+| `src/core/realtime/marketHours.test.ts` | `77b8a83` | `src/core/realtime/marketHours.test.ts` | Unchanged. |
+| `src/core/realtime/staleness.ts` | `77b8a83` | `src/core/realtime/staleness.ts` | Unchanged. |
+| `src/core/realtime/staleness.test.ts` | `77b8a83` | `src/core/realtime/staleness.test.ts` | Unchanged. |
+| `src/core/realtime/useScreenActive.ts` | `77b8a83` | `src/core/realtime/useScreenActive.ts` | Unchanged. |
+| `src/core/realtime/wsClient.ts` | `77b8a83` | `src/core/realtime/wsClient.ts` | `caps` is `Pick<WsCapsStore, 'ws' \| 'setWs'>` from `./wsCaps` (the phone's `CapabilityStore`). No order stream: the order subscribe after `auth_ok`, the `orders_ack` and `order_update` handling (both frames are now dropped), the order-update dedupe and the `onOrderUpdate` dependency are removed; a `NOT_PERMITTED` always leaves the refused symbols to polling (the phone's `account` branch turned the order stream off); an `INVALID_ACTION` only turns ping off. `onResync`'s comment no longer names the books. |
+| `src/core/realtime/wsClient.test.ts` | `77b8a83` | `src/core/realtime/wsClient.test.ts` | Test changed: the setup uses `createWsCaps()` (with `close1012` off, as the phone's fixture starts) and passes no `onOrderUpdate`; the B3 `auth_ok` case expects no order subscribe; the phone's order-ack case is "the feed never asks for orders, on every connection"; the order-update dedupe case is "an `order_update` frame is dropped"; the `INVALID_ACTION` case names another action than the order subscribe. |
+| `src/core/realtime/wsClient.device.test.ts` | `77b8a83` | `src/core/realtime/wsClient.device.test.ts` | Test changed: the setup uses `createWsCaps()` with ping off and passes no `onOrderUpdate`; the `auth_ok` fixture's scopes are the TV's; the phone's "NOT_PERMITTED on the order subscribe" case is "no order stream is asked for; a NOT_PERMITTED subscribe leaves its symbols to polling". |
+| `src/market/instruments/exchanges.ts` | `77b8a83` | `src/market/instruments/exchanges.ts` | Trimmed to `QUOTE_ONLY`, `isQuoteOnly`, `exchangeLabel`, `ALL_EXCHANGES` and `searchExchanges`: `DERIVATIVE_EXCHANGES`, `usesLots`, `productOptionsFor`, `defaultProduct` and the `../types` import are removed (the lot and product rules belong to orders). |
+| `src/market/instruments/exchanges.test.ts` | `77b8a83` | `src/market/instruments/exchanges.test.ts` | Test changed: the products and lots cases left with the code they tested. |
+| `src/market/chart/calendar.ts` | `77b8a83` | `src/market/chart/calendar.ts` | Unchanged. |
+| `src/market/chart/calendar.test.ts` | `77b8a83` | `src/market/chart/calendar.test.ts` | Unchanged. |
+| `src/market/chart/intervals.ts` | `77b8a83` | `src/market/chart/intervals.ts` | Unchanged. |
+| `src/market/chart/intervals.test.ts` | `77b8a83` | `src/market/chart/intervals.test.ts` | Unchanged. |
+| `src/market/chart/schemas.ts` | `77b8a83` | `src/market/chart/schemas.ts` | `optValue` and `lenientRows` are defined here, word for word from the phone's `src/market/books/schemas.ts` (not copied: the books are trading screens); `optNum` is imported for them. |
+| `src/market/chart/schemas.test.ts` | `77b8a83` | `src/market/chart/schemas.test.ts` | Unchanged. |
+| `src/market/chart/queries.ts` | `77b8a83` | `src/market/chart/sources.ts` | Rewritten without TanStack Query: `createChartSources(api).get(now, polling)` reads `intervals` and the calendars once per IST day, and after a failure keeps the fallback list or the default calendars for 5 minutes (the phone's staleTime for them). |
+| `src/dom/bridge/protocol.ts` | `77b8a83` | `src/dom/bridge/protocol.ts` | The TV's contract. Kept: `JSONValue`, `BRIDGE_VERSION`, `NATIVE_KEY`, `DOM_ORIGIN`, `DOM_WS_URL`, `Inst`, `DROPPED_REASONS` (with `DroppedReason`), `DroppedStudy`, `CUSTOM_JS_PROBES` (with `CustomJsProbe`), `DomRequest`, `DomAbort`, `DomSocketMsg`, `DomReply`, `NativeToDom`, `CalendarSpecJson`, `CHART_NATIVE_PATHS`, `ChartModuleRef`, `ChartScriptRef`, `ChartSetupInit`, `DomHandle`, `DomEntryProps`, `isNativeToDomBatch`, unchanged. Removed: `ChartIntent`, `ChartReady`, `DomStorageMsg`, `DomIntentMsg`, `ChartMeta`, `ChartInit`, `ChartOrder`, `ChartPosition`, `CHART_TOPICS`, `ChartDomProps` and every tool-page type (`TOOL_PAGE_IDS`, `TOOL_TOPICS`, `ToolInit`, `ToolReady`, `SAVE_MIMES`, intents and the rest). New: `GRID_TOPICS`, `GridDomProps`, `PaneDrawings`, `GridInit`, `GridCommand`, `PaneStudy`, `PaneInfo`, `CellRect`, `Catalog`, `PaneDropped`, `GridReady`, `MAX_SNAPSHOT_CHARS`; `DomEvent` is the grid's (`loaded`, `ready`, `pane`, `active`, `layout`, `snapshot`, `error` with an optional `pane`, `link`) and `DomToNative` has no storage or intent kind. |
+| `src/dom/bridge/protocol.test.ts` | `77b8a83` | `src/dom/bridge/protocol.test.ts` | Test changed: the phone's guard cases without `NativeToDomBatchSchema` (`schemas.ts` comes with the gateway, task 5); the tool-page and broker-caps cases left with that code; new cases for `GRID_TOPICS`, a `grid.command` batch, a `storage` item refused, and (type checks) no storage or intent message. |
+| `src/dom/gateway/domStorage.ts` (`utf8Length`) | `77b8a83` | `src/core/http/utf8.ts` | `utf8Length` alone, unchanged, so chart sync and the gateway's chart routes need no page storage. |
+| `src/core/services/services.tsx` | `77b8a83` | `src/core/services/services.tsx` | Trimmed `createServices(profile, deps)`: no app lock (the cold start unlocks the session; no stored tokens calls `deps.onSignedOut`), no capability store (request fields kept in memory; the feed's caps are `createWsCaps()`), no query client, books, order events, auth control, server clock, chart sync (task 3), minute-by-minute broker recheck, re-probe, `learnBroker`, `useSession`/`bootSession`/`forgetStoredSignIn` or shell banners. `onBrokerError`, `on1012` and `onSilence` ask `check` (ping); `onResync` does nothing (no books); `isOnline` is always true; `serverReachable` uses the REST evidence as on the phone. Discovery read by the session updates the profile's endpoints and product. The session's sign-out also stops the polls, and `deps.onSignedOut` replaces the phone's `useSession` onboarding switch (once, never after disposal). `Lifecycle` is `coldStart()` and `appState(next)` (no `retryAfterBan`, `forgetSignIn`, `retrySignIn` or `cancelSignOut`: a ban lasts until the app opens again). New: `PlatformDeps`, `PlatformProvider` and `usePlatformDeps`, so the app group takes its platform from the root layout. |
+| `src/core/services/deps.ts` (`defaultDeps`) | `77b8a83` | `src/core/services/deps.ts` (`defaultAppDeps`) | `fetch`, `WebSocket`, the secure store, AsyncStorage, the clock and `allowDevHosts` (no lock, chart sync files or `uuid`); the device kit and the account deps are built from it. |
+| `src/app/(app)/_layout.tsx` (`useActiveServices`, `Lifecycle`) | `77b8a83` | `src/app/(app)/_layout.tsx` | One container per signed-in profile from `usePlatformDeps()`, inside the M1 `SignedInProvider`: `coldStart()` once, every AppState change to `appState`, disposed on unmount, `onSignedOut` replaces to `/server`. No lock overlay, splash, start-failed screen, query client or trading providers. |
+
+Written for the TV (not a copy): `src/core/realtime/wsCaps.ts` and `wsCaps.test.ts` (the feed's caps with `orderStream`
+always false), `src/core/http/utf8.test.ts`, `src/market/chart/sources.test.ts`, `src/core/services/services.test.ts`,
+the `PlatformProvider` in `src/app/_layout.tsx`, and in the tests: the seed's `ping` route, live-feed address and
+`platform` (`test/helpers/signedIn.ts`), the app group's services cases (`test/appRoutes.test.tsx`), and the sign-in
+cycle's platform and final unmount (`test/signInCycle.test.tsx`).

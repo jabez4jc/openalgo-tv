@@ -1,19 +1,26 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native'
 import { useState } from 'react'
-import { BackHandler } from 'react-native'
+import { AppState, type AppStateStatus, BackHandler } from 'react-native'
 import AppLayout from '~/app/(app)/_layout'
 import HomeRoute from '~/app/(app)/index'
 import SettingsRoute from '~/app/(app)/settings'
 import { createTokenStore } from '~/core/auth/tokenStore'
 import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
+import { PingSchema } from '~/core/http/schemas'
+import { useConnection } from '~/core/services/connection'
+import { PlatformProvider, type Services } from '~/core/services/services'
 import { AccountProvider, SignedInProvider } from '~/features/account/context'
 import { SETTINGS_COPY } from '~/features/account/copy'
 import { tokens } from '~/ui/tokens'
+import { expectLog, keepExpectedLogs } from './helpers/consoleLogs'
+import { AUTH_OK } from './helpers/fakeSocket'
 import { DEVICE_NAME, seedSignedIn } from './helpers/signedIn'
 
 const mockReplace = jest.fn()
 const mockPush = jest.fn()
+/** The services the app group's stack sees, each time it renders. */
+const mockSeen: { services: Services[] } = { services: [] }
 jest.mock('expo-router', () => ({
   useRouter: () => ({
     replace: mockReplace,
@@ -27,6 +34,9 @@ jest.mock('expo-router', () => ({
   },
   Stack: () => {
     const { Text } = require('react-native')
+    const { useServices } = require('~/core/services/services')
+    const s = useServices()
+    if (!mockSeen.services.includes(s)) mockSeen.services.push(s)
     return <Text testID="stack">stack</Text>
   },
 }))
@@ -62,43 +72,111 @@ const accountDeps = (s: Seed) => ({
 beforeEach(async () => {
   mockReplace.mockClear()
   mockPush.mockClear()
+  mockSeen.services = []
+  useConnection.getState().reset()
+  // the request, sign-in and feed lines (sign-out talks to the server; the app group runs a feed)
+  keepExpectedLogs({ info: /\[(http|ws|device)\]/, debug: /\[ws\]/ })
   await AsyncStorage.clear()
   usePrefs.setState({ ...PREFS_DEFAULTS })
 })
 afterEach(() => jest.restoreAllMocks())
 
+/** The app group as the root layout mounts it: the account's deps and the platform's. */
+const appGroup = (s: Seed) => (
+  <PlatformProvider value={s.platform}>
+    <AccountProvider deps={accountDeps(s)}>
+      <AppLayout />
+    </AccountProvider>
+  </PlatformProvider>
+)
+
 describe('cold start (the app group)', () => {
   test('no profile opens /server', async () => {
     const s = await seedSignedIn()
     s.kv.data.clear()
-    await render(
-      <AccountProvider deps={accountDeps(s)}>
-        <AppLayout />
-      </AccountProvider>,
-    )
+    await render(appGroup(s))
     expect(await screen.findByTestId('redirect')).toHaveTextContent('/server')
+    expect(mockSeen.services).toEqual([])
   })
 
   test('a profile whose tokens were deleted opens /server', async () => {
     const s = await seedSignedIn()
     await createTokenStore(s.secure, s.kv, s.profile.id).clear()
-    await render(
-      <AccountProvider deps={accountDeps(s)}>
-        <AppLayout />
-      </AccountProvider>,
-    )
+    await render(appGroup(s))
     expect(await screen.findByTestId('redirect')).toHaveTextContent('/server')
+    expect(mockSeen.services).toEqual([])
   })
 
-  test('a signed-in profile opens the app (Home)', async () => {
+  test('a signed-in profile opens the app (Home) inside its services', async () => {
     const s = await seedSignedIn()
-    await render(
-      <AccountProvider deps={accountDeps(s)}>
-        <AppLayout />
-      </AccountProvider>,
-    )
+    await render(appGroup(s))
     expect(await screen.findByTestId('stack')).toBeTruthy()
     expect(screen.queryByTestId('redirect')).toBeNull()
+    expect(mockSeen.services).toHaveLength(1)
+    // the cold start unlocked the stored sign-in and checked the broker with it
+    await waitFor(() => expect(s.fake.stats.lastAuth.ping).toBe('bearer'))
+    expect(mockSeen.services[0]?.session.has()).toBe(true)
+  })
+})
+
+describe('the services (the app group)', () => {
+  const WS_URL = 'ws://192.168.1.6:8765'
+
+  test('built once: the cold start opens the live feed with the stored token; unmount closes it', async () => {
+    const s = await seedSignedIn({ wsUrl: WS_URL })
+    const app = await render(appGroup(s))
+    await screen.findByTestId('stack')
+    await waitFor(() => expect(s.ws.sockets).toHaveLength(1))
+    const sock = s.ws.last()
+    expect(sock.url).toBe(WS_URL)
+    await act(async () => sock.serverOpen())
+    expect(sock.frames()).toEqual([{ action: 'authenticate', access_token: s.tokens.accessToken }])
+    await act(async () => sock.serverSend(AUTH_OK))
+    expect(mockSeen.services[0]?.realtime.status().state).toBe('live')
+    expect(mockSeen.services).toHaveLength(1)
+    await app.unmount()
+    expect(sock.closeCode).toBe(1000)
+    expect(mockSeen.services[0]?.session.has()).toBe(false)
+  })
+
+  test('AppState changes reach the services; the listener goes with the group', async () => {
+    let listeners: Array<(s: AppStateStatus) => void> = []
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_e, h) => {
+      listeners.push(h as (s: AppStateStatus) => void)
+      return {
+        remove: () => {
+          listeners = listeners.filter((x) => x !== h)
+        },
+      }
+    })
+    const s = await seedSignedIn()
+    const app = await render(appGroup(s))
+    await screen.findByTestId('stack')
+    const services = mockSeen.services[0]
+    expect(listeners).toHaveLength(1)
+    await act(async () => listeners[0]?.('background'))
+    expect(services?.scheduler.stats().paused).toBe(true)
+    await act(async () => listeners[0]?.('active'))
+    expect(services?.scheduler.stats().paused).toBe(false)
+    await app.unmount()
+    expect(listeners).toEqual([])
+  })
+
+  test('the server ending the sign-in sends the TV to /server', async () => {
+    const s = await seedSignedIn()
+    await render(appGroup(s))
+    await screen.findByTestId('stack')
+    await waitFor(() => expect(s.fake.stats.lastAuth.ping).toBe('bearer'))
+    const signedOut = expectLog('warn', /\[auth\] the server ended this sign-in/)
+    s.fake.revokeAll()
+    const e = await act(async () =>
+      mockSeen.services[0]?.api.call('ping', {}, PingSchema).catch((x: unknown) => x),
+    )
+    expect(e).toMatchObject({ kind: 'SignedOut' })
+    expect(mockReplace).toHaveBeenCalledTimes(1)
+    expect(mockReplace).toHaveBeenCalledWith('/server')
+    expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(false)
+    expect(signedOut).toHaveLength(1)
   })
 })
 

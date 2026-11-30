@@ -10,12 +10,17 @@ import type { DeviceKit } from '~/core/auth/contract'
 import { createTokenStore } from '~/core/auth/tokenStore'
 import { asyncStorageKV } from '~/core/config/bindings'
 import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
+import type { PlatformDeps } from '~/core/services/services'
 import type { AccountDeps } from '~/features/account/signedIn'
 import { keepExpectedLogs } from './helpers/consoleLogs'
 import { ORIGIN, seedSignedIn } from './helpers/signedIn'
 
 // What the root layout provides in the app (core/services/deps.ts binds the native ones).
-const mockApp: { kit: DeviceKit | null; deps: AccountDeps | null } = { kit: null, deps: null }
+const mockApp: {
+  kit: DeviceKit | null
+  deps: AccountDeps | null
+  platform: PlatformDeps | null
+} = { kit: null, deps: null, platform: null }
 jest.mock('~/core/services/deps', () => ({
   get defaultDeviceKit() {
     return mockApp.kit
@@ -23,12 +28,15 @@ jest.mock('~/core/services/deps', () => ({
   get defaultAccountDeps() {
     return mockApp.deps
   },
+  get defaultAppDeps() {
+    return mockApp.platform
+  },
 }))
 
 const realFetch = globalThis.fetch
 
 beforeEach(async () => {
-  keepExpectedLogs({ info: /\[(http|device)\]/ })
+  keepExpectedLogs({ info: /\[(http|device|ws)\]/ })
   await AsyncStorage.clear()
   usePrefs.setState({ ...PREFS_DEFAULTS })
 })
@@ -36,6 +44,7 @@ afterEach(() => {
   globalThis.fetch = realFetch
   mockApp.kit = null
   mockApp.deps = null
+  mockApp.platform = null
   jest.useRealTimers()
   jest.restoreAllMocks()
 })
@@ -50,6 +59,8 @@ test('sign out, then sign in again: the app group starts over and Home says wher
     now: () => Date.now(),
     allowDevHosts: false,
   }
+  // the app group's services, on the same fake OpenAlgo
+  mockApp.platform = s.platform
   // the onboarding layout calls the global fetch
   globalThis.fetch = s.fake.fetch
 
@@ -97,4 +108,10 @@ test('sign out, then sign in again: the app group starts over and Home says wher
   )
   expect(s.fake.grants()).toHaveLength(2)
   expect(s.fake.grants()[1]?.revoked).toBe(false)
+  // the second group's services stop with it, inside the test: under renderRouter's fake timers
+  // React's act would leave the unmount for a timer that only runs after the test
+  jest.useRealTimers()
+  await app.unmount()
+  await new Promise((r) => setTimeout(r, 0))
+  expect(screen.queryByTestId('home-signed-in')).toBeNull()
 })
