@@ -8,6 +8,7 @@ import { createTokenStore } from '~/core/auth/tokenStore'
 import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
 import { AccountProvider, SignedInProvider } from '~/features/account/context'
 import { SETTINGS_COPY } from '~/features/account/copy'
+import { tokens } from '~/ui/tokens'
 import { memoryKV } from './helpers/memoryKV'
 import { DEVICE_NAME, seedSignedIn } from './helpers/signedIn'
 
@@ -117,6 +118,14 @@ describe('Home', () => {
     expect(screen.getByTestId('top-watchlist').props.accessibilityState?.disabled).toBe(true)
     await fireEvent.press(screen.getByTestId('top-settings'))
     expect(mockPush).toHaveBeenCalledWith('/settings')
+  })
+
+  test('a muted line under the top bar says Watchlist, Chart and Option chain come next', async () => {
+    await home()
+    const line = screen.getByTestId('home-coming')
+    expect(line.props.children).toBe('Watchlist, Chart and Option chain come in the next update.')
+    // muted, as the disabled items are (the theme is dark by default)
+    expect(line).toHaveStyle({ color: tokens.dark.mutedForeground })
   })
 
   test('Settings has the one preferred focus', async () => {

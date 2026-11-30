@@ -1,6 +1,7 @@
 // Home, a placeholder until the watchlist and chart arrive: which server this TV is signed in to
 // and the top bar (design 5.2). Watchlist, Chart and Option chain are shown and not yet
-// selectable; Settings is, and holds the first focus.
+// selectable (they take no focus), and a muted line under the bar says they come next; Settings
+// is selectable, and holds the first focus.
 import { useRouter } from 'expo-router'
 import { StyleSheet, View } from 'react-native'
 import { useSignedInState } from '~/features/account/context'
@@ -42,6 +43,9 @@ export default function HomeRoute() {
           <Text style={styles.item}>Settings</Text>
         </Focusable>
       </View>
+      <Text testID="home-coming" variant="caption" tone="muted" style={styles.coming}>
+        {HOME_COPY.comingNext}
+      </Text>
       <Text testID="home-signed-in" variant="title" style={styles.line}>
         {HOME_COPY.signedIn(hostOf(profile.restOrigin))}
       </Text>
@@ -53,5 +57,6 @@ const styles = StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   brand: { flex: 1 },
   item: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  coming: { marginTop: spacing.sm, textAlign: 'right' },
   line: { marginTop: spacing.xl },
 })
