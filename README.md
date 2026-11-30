@@ -8,6 +8,7 @@ boxes and Fire TV), driven by the TV remote.
 - **Your web chart setup.** The layout, indicators, OpenScript studies, chart settings and drawings you set up on
   OpenAlgo web `/trading`, with live prices, on openalgo-charts.
 - **Your web watchlists** and the **option chain**, with live prices and Greeks.
+- **Search by voice.** Say a symbol or a company name with Google's voice input on the TV.
 - **Charting only.** The app cannot place, modify or cancel orders. It asks your OpenAlgo server for market data and
   your chart setup only.
 

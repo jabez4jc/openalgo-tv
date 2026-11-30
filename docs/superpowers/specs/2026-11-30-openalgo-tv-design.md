@@ -25,6 +25,8 @@ client `openalgo-tv` ("OpenAlgo TV", `utils/device_auth/clients.py:40`).
 6. Live data over the OpenAlgo WebSocket, falling back to polling as the phone does.
 7. The OpenAlgo logo for the launcher icon and the Android TV banner, as openalgo-mobile uses it (owner, 2026-11-30).
 8. Everything a remote can reach with the D-pad, Select and Back alone.
+9. Voice search for symbols with Google's voice input on the TV (owner, 2026-11-30: "symbols should be searched with
+   ok google ... in tv"), section 5.6.
 
 **Non-goals (0.1.0)**
 - Orders of any kind, positions, holdings, funds, order books, GTT, baskets, strategies, the assistant, alerts.
@@ -157,6 +159,30 @@ session-only scalping routes a device cannot call).
 Server and its version, signed-in account, theme (dark by default; light), check for updates (GitHub releases of
 `marketcalls/openalgo-tv`), sign out (revokes the device), about with licences and the AGPL source link.
 
+### 5.6 Voice search (owner, 2026-11-30)
+
+Symbols are searched by voice, with Google's voice input on the TV.
+
+- **In the app (0.1.0).** Every symbol search (the chart's pane menu, the option chain's underlying picker, and a
+  Search item in the top bar) opens with a focused microphone button. Select on it, or the remote's search or
+  microphone key where the system hands that key to the app, starts Google's voice input through Android's
+  `RecognizerIntent` (Google's own "Speak now" overlay; the app itself needs no microphone permission). The spoken
+  text becomes the search query.
+- **From the spoken words to a symbol.** OpenAlgo's `/api/v1/search` already matches every word against the symbol,
+  the broker symbol and the company name, all words required (`database/symbol.py` `enhanced_search_symbols`), so
+  "HDFC bank" finds HDFCBANK and "nifty bank" finds BANKNIFTY. The app tidies the words first: it drops filler
+  ("show", "open", "chart of"), turns "call" into CE, "put" into PE, "futures" into FUT and a spoken month into its
+  three-letter code, and keeps the digits the recognizer returns ("nifty 24000 call December").
+- **Result.** One clear match (the symbol or the company name exactly) opens its chart in the active pane at once;
+  otherwise the results list opens with the first result focused, and the spoken words stay in the search field.
+- **Where it is missing.** On a device with no Google voice input (some Fire TV models), the microphone button is not
+  shown and the TV keyboard's own voice input, if any, still fills the field.
+- **From outside the app.** "Ok Google, open OpenAlgo TV" opens the app on any Google TV or Android TV. Asking Google
+  for a symbol from the home screen ("Ok Google, Reliance on OpenAlgo TV") depends on the launcher's global search,
+  which Android TV offers to an app's searchable content provider but Google TV may not route to a non-media app.
+  The builder spikes this on the owner's TV first: if it works, the provider ships in 0.1.0 with a deep link
+  `openalgo-tv://chart?symbol=...&exchange=...`; if not, in-app voice search stands alone.
+
 ## 6. The chart
 
 ### 6.1 The page
@@ -213,6 +239,10 @@ reaches the WebView, a bridge message, a log, a crash report or a backup (`allow
 bundled page, blocks navigation and runs a CSP; OpenScript runs as on the phone. The TV requests only `read:market` and
 `read:charts`. Sign out revokes the device on the server.
 
+Voice search hands the microphone to Google's voice input (section 5.6): the app holds no microphone permission,
+never records, and receives only the recognized text, which it sends to the trader's own OpenAlgo server as a search.
+The About screen says that spoken searches are processed by Google.
+
 ## 10. Code shared with openalgo-mobile
 
 Copied from openalgo-mobile's released **v0.2.0** (its merge commit on `main`, released 2026-11-30; Claude's call, so
@@ -260,3 +290,4 @@ new TV key kept beside the phone's, outside every repository.
 4. The OpenAlgo logo, as openalgo-mobile uses it.
 5. openalgo-mobile's engineering practices apply.
 6. Watchlists come from the web, through a small OpenAlgo server change (2.0.3.9).
+7. Symbols are searched by voice with Google's voice input on the TV.
