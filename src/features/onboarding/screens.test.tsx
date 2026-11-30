@@ -5,6 +5,8 @@ import NotReadyRoute from '~/app/(onboarding)/not-ready'
 import ServerRoute from '~/app/(onboarding)/server'
 import UpdateRoute from '~/app/(onboarding)/update'
 import { DISCOVERY_PATH } from '~/core/auth/contract'
+import { createProfileRepo } from '~/core/config/profile'
+import type { KV } from '~/core/config/storage'
 import { scriptedFetch } from '../../../test/helpers/fakeFetch'
 import { memoryKV } from '../../../test/helpers/memoryKV'
 import { type Draft, OnboardingProvider } from './context'
@@ -40,10 +42,11 @@ function renderScreen(
   ui: React.ReactElement,
   fetch: typeof globalThis.fetch,
   initial?: Partial<Draft>,
+  kv: KV = memoryKV(),
 ) {
   return render(
     <OnboardingProvider
-      deps={{ fetch, allowDevHosts: false, kv: memoryKV(), uuid: () => 'u-1' }}
+      deps={{ fetch, allowDevHosts: false, kv, uuid: () => 'u-1' }}
       initial={initial}
     >
       {ui}
@@ -60,12 +63,46 @@ beforeEach(() => {
 describe('server screen', () => {
   test('is pre-filled http://192.168. with the hint, and the field has the first focus', async () => {
     await renderScreen(<ServerRoute />, scriptedFetch({}))
-    expect(screen.getByTestId('server-url').props.value).toBe('http://192.168.')
+    expect((await screen.findByTestId('server-url')).props.value).toBe('http://192.168.')
     expect(
       screen.getByText('The address you open OpenAlgo at, for example http://192.168.1.10:5000'),
     ).toBeTruthy()
     expect(screen.getByTestId('server-url').props.hasTVPreferredFocus).toBe(true)
     expect(screen.getByTestId('server-continue').props.hasTVPreferredFocus).toBeFalsy()
+  })
+
+  test('after a sign-out the field holds the last server address, and Continue checks it', async () => {
+    // sign-out deletes the tokens and keeps the profile (signOut.ts)
+    const kv = memoryKV()
+    await createProfileRepo(kv).save({
+      id: 'p0123456789ab',
+      restOrigin: ORIGIN,
+      wsUrl: null,
+      feedMode: 'polling',
+      httpWarningAcked: false,
+      serverVersion: '2.0.3.9',
+      serverProduct: 'web',
+      broker: null,
+      createdAt: 1,
+      lastFeedRetryAt: null,
+    })
+    const fetch = scriptedFetch({ [`GET ${DISCOVERY_PATH}`]: json(onDoc), ...APP_INFO })
+    await renderScreen(<ServerRoute />, fetch, undefined, kv)
+    const field = await screen.findByTestId('server-url')
+    expect(field.props.value).toBe(ORIGIN)
+    expect(field.props.hasTVPreferredFocus).toBe(true)
+    await fireEvent.press(screen.getByTestId('server-continue'))
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/device'))
+    expect(fetch.calls[0]?.url).toBe(`${ORIGIN}${DISCOVERY_PATH}`)
+  })
+
+  test('a store that cannot be read pre-fills http://192.168.', async () => {
+    const kv = memoryKV()
+    kv.get = async () => {
+      throw new Error('storage')
+    }
+    await renderScreen(<ServerRoute />, scriptedFetch({}), undefined, kv)
+    expect((await screen.findByTestId('server-url')).props.value).toBe('http://192.168.')
   })
 
   test.each([['192.168.1.6:5000 '], ['http://192.168.1.6:5000/']])(

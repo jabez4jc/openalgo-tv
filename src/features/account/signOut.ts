@@ -1,7 +1,8 @@
 // Sign out of this TV (design 5.5, device sign-in design 12.4): the device is signed out on
 // OpenAlgo first, then its tokens and marker are deleted whether or not the server answered. The
-// profile stays, so the address is there for the next sign-in. The TV has no running services
-// container, so the device session is built here just for its refresh token and its wipe.
+// profile stays, so the server step pre-fills its address for the next sign-in (server.tsx). The
+// TV has no running services container, so the device session is built here just for its refresh
+// token and its wipe.
 
 import { readDiscovery } from '~/core/auth/discovery'
 import { createDeviceSession } from '~/core/auth/session'
