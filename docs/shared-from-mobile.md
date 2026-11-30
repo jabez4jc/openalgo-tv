@@ -19,8 +19,8 @@ client: it asks for `read:market read:charts` only, never `read:account` or `wri
 | `src/core/config/bindings.ts` | `77b8a83` | `src/core/config/bindings.ts` | Unchanged. |
 | `src/core/config/constants.ts` | `77b8a83` | `src/core/config/constants.ts` | `DEFAULT_LOCK_AFTER_MS` removed (no app lock). |
 | `src/core/config/constants.test.ts` | `77b8a83` | `src/core/config/constants.test.ts` | Unchanged. |
-| `src/core/config/prefs.ts` | `77b8a83` | `src/core/config/prefs.ts` | Removed: `appLock`, `lockAfterMs` (no app lock), `chartOneTap`, `oneTapDefaults` with its types, `liveRiskAck` (trading), `volSurfaceMode` (no tools). Kept: `theme`, `hideContentAndroid`, `updateCheck`, `disclosureAck`. |
-| `src/core/config/prefs.test.ts` | `77b8a83` | `src/core/config/prefs.test.ts` | Test changed: the cases of the removed prefs left with them; the defaults, `setPrefs` and invalid-values cases use the prefs the TV keeps. |
+| `src/core/config/prefs.ts` | `77b8a83` | `src/core/config/prefs.ts` | Theme changed (ruling R7): `z.enum(['dark', 'light']).catch('dark')`, default dark, so a stored `system` reads as dark (the TV is dark by default and has no system scheme). Removed: `appLock`, `lockAfterMs` (no app lock), `chartOneTap`, `oneTapDefaults` with its types, `liveRiskAck` (trading), `volSurfaceMode` (no tools). Kept: `theme`, `hideContentAndroid`, `updateCheck`, `disclosureAck`. |
+| `src/core/config/prefs.test.ts` | `77b8a83` | `src/core/config/prefs.test.ts` | Test changed: the default theme is dark, a stored `system` reads as dark, the invalid-theme case loads dark; the cases of the removed prefs left with them; the defaults, `setPrefs` and invalid-values cases use the prefs the TV keeps. |
 | `src/core/config/product.ts` | `77b8a83` | `src/core/config/product.ts` | Unchanged. |
 | `src/core/config/product.test.ts` | `77b8a83` | `src/core/config/product.test.ts` | Unchanged. |
 | `src/core/config/profile.ts` | `77b8a83` | `src/core/config/profile.ts` | Unchanged. |
@@ -139,3 +139,19 @@ and `test/helpers/signedIn.ts` (only `lock.test.ts` uses it).
 |---|---|---|---|
 | `.gitignore` | matches `77b8a83` | `.gitignore` | Unchanged. |
 | `.gitleaks.toml` | matches `77b8a83` | `.gitleaks.toml` | The title is `openalgo-tv`; a comment names openalgo-mobile's commit 462599c. |
+
+## Interface kit (milestone 1, task 4)
+
+The colours, theme, text and QR code the TV screens use. The TV-only components (`src/ui/tv/Screen.tsx`, `Focusable.tsx`,
+`TvTextField.tsx`) are new, not copied.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/ui/tokens.ts` | `77b8a83` | `src/ui/tokens.ts` | Kept `light`, `dark` and `trade`; the `analyzer` and `status` groups are removed. Added `spacing` (48/27 dp safe area), `type` (10-foot sizes) and `focus` (3 dp ring, scale 1.05). |
+| `src/ui/theme.tsx` | `77b8a83` | `src/ui/theme.tsx` | No `useColorScheme` or `system` (dark by default, the preference is the scheme); `analyzer` and `status` removed; `focus` colour added (the palette's `primary`: the phone's `accent` is `#262626` on a `#0a0a0a` background, too faint for a ring). |
+| `src/ui/Text.tsx` | `77b8a83` | `src/ui/Text.tsx` | Sizes from the TV `type` tokens; `mono` variant replaced by `code` (large, for the device code). |
+| `src/ui/QrCode.tsx` | `77b8a83` | `src/ui/QrCode.tsx` | Unchanged. |
+| `src/ui/QrCode.test.tsx` | `77b8a83` | `src/ui/QrCode.test.tsx` | Unchanged. |
+| `src/ui/qr/encode.ts` | `77b8a83` | `src/ui/qr/encode.ts` | Unchanged. |
+| `src/ui/qr/encode.test.ts` | `77b8a83` | `src/ui/qr/encode.test.ts` | Unchanged. |
+| `src/ui/qr/vectors.json` | `77b8a83` | `src/ui/qr/vectors.json` | Unchanged. |

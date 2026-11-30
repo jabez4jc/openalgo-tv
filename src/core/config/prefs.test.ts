@@ -12,7 +12,7 @@ beforeEach(async () => {
 
 test('defaults', () => {
   expect(PREFS_DEFAULTS).toEqual({
-    theme: 'system',
+    theme: 'dark',
     hideContentAndroid: false,
     updateCheck: true,
     disclosureAck: false,
@@ -50,6 +50,12 @@ test('owner 2026-11-28: a stored confirmLiveWrites from an older install is drop
   expect('confirmLiveWrites' in stored.state).toBe(false)
 })
 
+test("a stored 'system' theme from an older install reads as dark", async () => {
+  await kv.set('oa.prefs.v1', JSON.stringify({ state: { theme: 'system' }, version: 0 }))
+  await usePrefs.persist.rehydrate()
+  expect(usePrefs.getState().theme).toBe('dark')
+})
+
 test('a stored pref without updateCheck loads as on', async () => {
   await kv.set('oa.prefs.v1', JSON.stringify({ state: { theme: 'dark' }, version: 0 }))
   await usePrefs.persist.rehydrate()
@@ -79,7 +85,7 @@ test('invalid saved values load back as the defaults', async () => {
   )
   await usePrefs.persist.rehydrate()
   expect(usePrefs.getState()).toMatchObject({
-    theme: 'system',
+    theme: 'dark',
     updateCheck: true,
     hideContentAndroid: true,
   })

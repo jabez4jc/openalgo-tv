@@ -7,11 +7,12 @@ import { persistStorage } from './bindings'
 
 // OpenAlgo TV: the phone's prefs without its trading switches (one-tap orders and their defaults,
 // the first-LIVE-order notice), its app lock (no biometrics on the TV) and Vol Surface's mode (no
-// tools on the TV).
+// tools on the TV). The theme has no 'system' choice: the TV is dark by default (a stored 'system'
+// reads as 'dark').
 
 /** Every field falls back to its default, so a corrupt stored value never reaches the app. */
 const PrefsSchema = z.object({
-  theme: z.enum(['system', 'dark', 'light']).catch('system'),
+  theme: z.enum(['dark', 'light']).catch('dark'),
   hideContentAndroid: z.boolean().catch(false),
   updateCheck: z.boolean().catch(true),
   /**
