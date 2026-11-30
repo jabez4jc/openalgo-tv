@@ -79,8 +79,8 @@ client: it asks for `read:market read:charts` only, never `read:account` or `wri
 | `src/core/services/connection.test.ts` | `77b8a83` | `src/core/services/connection.test.ts` | Unchanged. |
 | `src/core/realtime/handshake.ts` | `77b8a83` | `src/core/realtime/handshake.ts` | Unchanged. |
 | `src/core/realtime/handshake.test.ts` | `77b8a83` | `src/core/realtime/handshake.test.ts` | Unchanged. |
-| `src/core/realtime/protocol.ts` | `77b8a83` | `src/core/realtime/protocol.ts` | Unchanged. |
-| `src/core/realtime/protocol.test.ts` | `77b8a83` | `src/core/realtime/protocol.test.ts` | Unchanged. |
+| `src/core/realtime/protocol.ts` | `77b8a83` | `src/core/realtime/protocol.ts` | Milestone 2, task 4: the order stream's subscribe builder (`subscribeOrdersMsg`), its ack's parse case and the `orders_ack` inbound kind are removed (the TV never asks for the order stream; `scripts/no-orders.test.mjs` scans this folder). An `order_update` frame still parses, and the feed drops it. |
+| `src/core/realtime/protocol.test.ts` | `77b8a83` | `src/core/realtime/protocol.test.ts` | Milestone 2, task 4: the order subscribe's builder and ack cases left with that code. |
 | `src/core/realtime/types.ts` | `77b8a83` | `src/core/realtime/types.ts` | Unchanged. |
 | `src/core/chartsync/contract.ts` | `77b8a83` | `src/core/chartsync/contract.ts` | Milestone 1 kept constants and state types only. Milestone 2, task 3 made it the TV's whole contract (see that section). |
 | `src/core/chartsync/contract.test.tsx` | `77b8a83` | `src/core/chartsync/contract.test.tsx` | Milestone 1 left out the cases that need `src/dom` and the React seams. Milestone 2, task 3 brought them back for the TV's contract (see that section). |
@@ -195,7 +195,7 @@ stream and holds no `read:account`.
 | `src/core/realtime/staleness.ts` | `77b8a83` | `src/core/realtime/staleness.ts` | Unchanged. |
 | `src/core/realtime/staleness.test.ts` | `77b8a83` | `src/core/realtime/staleness.test.ts` | Unchanged. |
 | `src/core/realtime/useScreenActive.ts` | `77b8a83` | `src/core/realtime/useScreenActive.ts` | Unchanged. |
-| `src/core/realtime/wsClient.ts` | `77b8a83` | `src/core/realtime/wsClient.ts` | `caps` is `Pick<WsCapsStore, 'ws' \| 'setWs'>` from `./wsCaps` (the phone's `CapabilityStore`). No order stream: the order subscribe after `auth_ok`, the `orders_ack` and `order_update` handling (both frames are now dropped), the order-update dedupe and the `onOrderUpdate` dependency are removed; a `NOT_PERMITTED` always leaves the refused symbols to polling (the phone's `account` branch turned the order stream off); an `INVALID_ACTION` only turns ping off. `onResync`'s comment no longer names the books. |
+| `src/core/realtime/wsClient.ts` | `77b8a83` | `src/core/realtime/wsClient.ts` | (Task 4: the dropped `orders_ack` case went with that inbound kind.) `caps` is `Pick<WsCapsStore, 'ws' \| 'setWs'>` from `./wsCaps` (the phone's `CapabilityStore`). No order stream: the order subscribe after `auth_ok`, the `orders_ack` and `order_update` handling (both frames are now dropped), the order-update dedupe and the `onOrderUpdate` dependency are removed; a `NOT_PERMITTED` always leaves the refused symbols to polling (the phone's `account` branch turned the order stream off); an `INVALID_ACTION` only turns ping off. `onResync`'s comment no longer names the books. |
 | `src/core/realtime/wsClient.test.ts` | `77b8a83` | `src/core/realtime/wsClient.test.ts` | Test changed: the setup uses `createWsCaps()` (with `close1012` off, as the phone's fixture starts) and passes no `onOrderUpdate`; the B3 `auth_ok` case expects no order subscribe; the phone's order-ack case is "the feed never asks for orders, on every connection"; the order-update dedupe case is "an `order_update` frame is dropped"; the `INVALID_ACTION` case names another action than the order subscribe. |
 | `src/core/realtime/wsClient.device.test.ts` | `77b8a83` | `src/core/realtime/wsClient.device.test.ts` | Test changed: the setup uses `createWsCaps()` with ping off and passes no `onOrderUpdate`; the `auth_ok` fixture's scopes are the TV's; the phone's "NOT_PERMITTED on the order subscribe" case is "no order stream is asked for; a NOT_PERMITTED subscribe leaves its symbols to polling". |
 | `src/market/instruments/exchanges.ts` | `77b8a83` | `src/market/instruments/exchanges.ts` | Trimmed to `QUOTE_ONLY`, `isQuoteOnly`, `exchangeLabel`, `ALL_EXCHANGES` and `searchExchanges`: `DERIVATIVE_EXCHANGES`, `usesLots`, `productOptionsFor`, `defaultProduct` and the `../types` import are removed (the lot and product rules belong to orders). |
@@ -262,3 +262,62 @@ Settings' sign-out (`src/app/(app)/settings.tsx`), and the app-group Settings an
 
 Not copied, on purpose: `src/core/chartsync/project.ts` beyond its two key functions (the phone's single-widget
 projection and drawing budget) and `controller.customjs.test.ts` (custom JavaScript is never on the TV).
+
+## The grid page (milestone 2, task 4)
+
+The phone's chart page parts (an Expo DOM page with openalgo-charts' widget over the typed bridge, its feeds, the chart
+sync checks and OpenScript), adapted to one page that runs `createChartGrid` with up to `TV_MAX_PANES` cells in one
+WebView (TV design 6.1). The page holds no token, no server address and no socket, saves nothing (no `persist`, no
+storage or intent message), runs no custom JavaScript indicator and places nothing.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/dom/web/client.ts` | `77b8a83` | `src/dom/web/client.ts` | Unchanged. |
+| `src/dom/web/csp.ts` | `77b8a83` | `src/dom/web/csp.ts` | `DOM_CSP_CHART` and `DOM_CSP_CHART_DEV` removed: the TV's one page runs under `DOM_CSP` (no `blob:` script, no worker). Comments say one prelude. |
+| `src/dom/web/env.ts` | `77b8a83` | `src/dom/web/env.ts` | Unchanged. |
+| `src/dom/web/fetch.ts` | `77b8a83` | `src/dom/web/fetch.ts` | Unchanged. |
+| `src/dom/web/socket.ts` | `77b8a83` | `src/dom/web/socket.ts` | Unchanged. |
+| `src/dom/web/links.ts` | `77b8a83` | `src/dom/web/links.ts` | Unchanged (native refuses every `link` the page sends, task 5). |
+| `src/dom/web/memoryStorage.ts` | `77b8a83` | `src/dom/web/memoryStorage.ts` | Comment only: no `safeLocalStorage` (no chart journal on the TV). |
+| `src/dom/web/prelude.ts` | `77b8a83` | `src/dom/web/prelude.ts` | Comment only: the TV's one page imports it (no `preludeChart.ts`). |
+| `src/dom/web/web.test.ts` | `77b8a83` | `src/dom/web/web.test.ts` | Test changed: the env, csp (release, dev, WebRTC, prelude, probe), links, client, fetch and socket cases; the chart-policy, chart-prelude and storage cases left with that code; the client case's topics are `GRID_TOPICS`; the entry case expects one entry, `dom/chart/GridDom.tsx`, importing `prelude`; the release policy case also checks `worker-src 'none'` and no `DOM_CSP_CHART`. |
+| `src/dom/web/memoryStorage.test.ts` | `77b8a83` | `src/dom/web/memoryStorage.test.ts` | Test changed: the `safeLocalStorage` assertion left with `storage.ts`. |
+| `src/dom/chart/feeds.ts` | `77b8a83` | `src/dom/chart/feeds.ts` | Unchanged. |
+| `src/dom/chart/eagerChunks.ts` | `77b8a83` | `src/dom/chart/eagerChunks.ts` | Unchanged. |
+| `src/dom/chart/tiers.ts` | `77b8a83` | `src/dom/chart/tiers.ts` | Unchanged. |
+| `src/dom/chart/theme.ts` | `77b8a83` | `src/dom/chart/theme.ts` | `chartTheme` only: `keepAppPalette` removed (the TV's cells have no Theme control). |
+| `src/dom/chart/calendars.ts` | `77b8a83` | `src/dom/chart/calendars.ts` | Unchanged. |
+| `src/dom/chart/intervals.ts` | `77b8a83` | `src/dom/chart/intervals.ts` | Unchanged. |
+| `src/dom/chart/marker.ts` | `77b8a83` | `src/dom/chart/marker.ts` | Unchanged (`DOM_BUNDLE = 'oa-dom:chart'`). |
+| `src/dom/chart/nativeFile.ts` | `77b8a83` | `src/dom/chart/nativeFile.ts` | Unchanged. |
+| `src/dom/chart/nativeFile.test.ts` | `77b8a83` | `src/dom/chart/nativeFile.test.ts` | Unchanged. |
+| `src/dom/chart/openscript.ts` | `77b8a83` | `src/dom/chart/openscript.ts` | Unchanged. |
+| `src/dom/chart/openscript.test.ts` | `77b8a83` | `src/dom/chart/openscript.test.ts` | Unchanged. |
+| `src/dom/chart/testCanvas.ts` | `77b8a83` | `src/dom/chart/testCanvas.ts` | Unchanged. |
+| `src/dom/chart/runtime.ts` | `77b8a83` | `src/dom/chart/runtime.ts` | `RUNTIME_FILES = { openscript }`: no indicator worker file or its global. |
+| `src/dom/chart/runtime.test.ts` | `77b8a83` | `src/dom/chart/runtime.test.ts` | Test changed: the one file is OpenScript's; the worker cases left with it; the "sets no global" case runs on a fresh module. |
+| `src/dom/chart/charts.smoke.test.ts` | `77b8a83` | `src/dom/chart/charts.smoke.test.ts` | Unchanged. |
+| `src/dom/chart/chart.test.ts` | `77b8a83` | `src/dom/chart/chart.test.ts` | Its registries and tiers, intervals, theme (BUY green and SELL red in both schemes), feeds and calendars sections; the widget options, Theme control, `ChartDom` and chart sync sections left with that code (the grid page's are `grid.test.ts`). |
+| `src/dom/chart/testSync.ts` | `77b8a83` | `src/dom/chart/testSync.ts` | No custom indicator worker or module; `fixtureSetup` is `prepareGrid`'s (`settings: null`, custom JavaScript off, no indicator). New: `fixtureProjection` (the shared example's grid by the projection's rules; the contract test holds it to `projectGrid`), `fixtureGridInit`, `NSE`, `INTERVALS`. Removed: the widget-storage helpers (`fixtureState`, `fixtureInfyDrawings`, `fixtureStore`, `storageAnswer`). |
+| `src/dom/chart/setup.ts` | `77b8a83` | `src/dom/chart/setup.ts` | Per pane, for the grid: `filterWorkspace(ws, setup, reg, intervals)` (the phone's `filterState` checks pane by pane, with `whyNot`'s order; an unknown interval is the default, comparisons go, `widget.theme` goes, and a link group whose panes disagree on a linked channel has it off), `applyWithRetry(grid, ws, custom)` (the phone's `restoreWithRetry` on `applyWorkspace`, reading `<paneId>: <reason>`, else the pane's whole study list), `applyPaneSettings(grid, settings)` (field by field, every apply). `Registration` has no `modules` and `whyNot` drops every custom id as `custom_js_off`. Removed: the journal, the state taken out of storage, the settings marker and `startSetup` (the page saves nothing). |
+| `src/dom/chart/setup.test.ts` | `77b8a83` | `src/dom/chart/setup.test.ts` | Rewritten for the grid: the filter, the retry and the settings as pure cases and on a real grid; the journal, storage and marker cases left with that code. |
+| `scripts/lib/pins.mjs` | `77b8a83` | `scripts/lib/pins.mjs` | Unchanged. |
+| `scripts/lib/lazy-imports.mjs` | `77b8a83` | `scripts/lib/lazy-imports.mjs` | Unchanged. |
+| `scripts/pins.test.mjs` | `77b8a83` | `scripts/pins.test.mjs` | Unchanged. |
+| `scripts/eager-chunks.test.mjs` | `77b8a83` | `scripts/eager-chunks.test.mjs` | One eager list, the chart page's (no Strategy Builder copy). |
+| `scripts/boundaries.test.mjs` | `77b8a83` | `scripts/boundaries.test.mjs` | The TV's rules: no tool, routes or frontend cases, no `features-dom-bridge-only` yet (task 5); new cases for the gateway off limits to the page, and for `core-no-features`, `market-no-features`, `no-cross-feature` and `no-unresolvable`. |
+| `test/fixtures/boundaries/` (the files the TV's rules use) | `77b8a83` | `test/fixtures/boundaries/` | `dom/chart/ChartDom.tsx` is `GridDom.tsx`; `dom/tools/pure.ts` is `dom/web/pure.ts`; new `dom/chart/uses-gateway.ts`; the tool, routes and frontend fixtures are not copied. |
+| `.dependency-cruiser.cjs` (the DOM rules) | `77b8a83` | `.dependency-cruiser.cjs` | `dom-content-no-secrets`, `-reachable`, `-allowlist`, `-no-native-packages`, `ui-tokens-no-runtime-imports`, `dom-entries-only`, `dom-no-dynamic-import` and `chart-libraries-in-dom-pages`, with `DOM_CONTENT = src/dom/(chart\|web)/` and the frontend paths left out. |
+| `jest.config.js` (the `dom` project) | `77b8a83` | `jest.config.js` | Two projects: `native` (jest-expo, ignoring `src/dom/(web\|chart)/` and `test/contract/`) and `dom` (jsdom, the web caller, `openalgo-charts`, `openalgo-script` and `expo/build/dom` compiled), matching `src/dom/{web,chart}/**` and `test/contract/**`. |
+| `public/chart-runtime/openscript-0.9.0.js` | `77b8a83` | `public/chart-runtime/openscript-0.9.0.js` | Unchanged (707,461 bytes). The page's tests load it as the WebView does; task 6 brings `scripts/gen-chart-runtime.mjs`, whose `--check` rebuilds it. |
+
+Written for the TV (not a copy): `src/dom/chart/GridDom.tsx` (the phone's `ChartDom.tsx` lifecycle, without its trading,
+storage, alerts and footer styles), `grid.ts` (`openGridPage`), `gridOptions.ts` (the phone's `widgetOptions` for a
+grid: `maxBars` 10,000, every widget control off, no `persist`), `paneFeeds.ts`, `catalog.ts`, `commands.ts`,
+`grid.test.ts`, `paneFeeds.test.ts`, `test/contract/projectGrid.contract.test.ts` and `scripts/no-orders.test.mjs`.
+`test/fixtures/chartSync/state-reply-grid8.json`'s `p0` is at 15m like the rest of its interval-linked group (the real
+grid refused the first fixture, see its README).
+
+Not copied, on purpose: `src/dom/chart/ChartDom.tsx`, `widgetOptions.ts`, `customModules.ts` and its test (custom
+JavaScript is off on devices), `trading/`, `src/dom/web/storage.ts`, `preludeChart.ts`, `downloads.ts`, `network.ts`,
+`request.ts`, `webgl.ts`, `websocket.ts`, `xhr.ts`, `tools.test.ts`, and the indicator worker's runtime file.

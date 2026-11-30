@@ -1,0 +1,815 @@
+// The grid page (TV design 6.1, 7; plan decision 1): openalgo-charts' createChartGrid in one Expo
+// DOM page, built from `grid.init`. The "dom" project runs this in jsdom, built for web, so the
+// 'use dom' body is the page's own code; testCanvas.ts stands in for the canvas the WebView has.
+// Native's side of the bridge is the test's: it answers history with three closed candles, the
+// OpenScript source by its hash, and every socket message as accepted.
+import {
+  Chart,
+  DataLoadingController,
+  getIndicator,
+  OpenAlgoLiveDataFeed,
+  registerIndicator,
+} from 'openalgo-charts'
+import * as widgetModule from 'openalgo-charts/widget'
+import { type ChartGrid, type ChartGridCell, chartTypeChoices } from 'openalgo-charts/widget'
+import { act, createElement, type ReactElement } from 'react'
+import {
+  CHART_NATIVE_PATHS,
+  type DomReply,
+  type DomToNative,
+  GRID_TOPICS,
+  type GridReady,
+  type JSONValue,
+  NATIVE_KEY,
+  type PaneInfo,
+} from '~/dom/bridge/protocol'
+import { tokens } from '~/ui/tokens'
+import GridDom from './GridDom'
+import { gridOptions, LOADING } from './gridOptions'
+import { DOM_BUNDLE } from './marker'
+import { stubCanvas } from './testCanvas'
+import {
+  filesAnswer,
+  fixtureGridInit,
+  fixtureProjection,
+  INTERVALS,
+  NSE,
+  SYNC,
+  serveRuntime,
+} from './testSync'
+import { chartTheme } from './theme'
+
+type Obj = Record<string, unknown>
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
+const utc = (iso: string) => Date.parse(iso) / 1000
+/** Friday 27 November 2026, 10:30 IST. */
+const FRIDAY_1030 = utc('2026-11-27T05:00:00Z')
+
+const ACCEPTED: DomReply = { status: 202, body: null }
+const ok = (data: JSONValue): DomReply => ({ status: 200, body: { status: 'success', data } })
+
+/** Three closed 5-minute candles ending one bar before now. */
+function recentBars(): JSONValue {
+  const last = Math.floor(Date.now() / 300_000) * 300 - 300
+  return [2, 1, 0].map((k) => {
+    const t = last - 300 * k
+    return { timestamp: t, open: 100 + k, high: 102 + k, low: 99 + k, close: 101 + k, volume: 10 }
+  })
+}
+
+// The app has no @types/react-dom: the call this file makes, typed here.
+const { createRoot } = require('react-dom/client') as {
+  createRoot(container: Element): { render(node: ReactElement): void; unmount(): void }
+}
+
+type Answer = (m: DomToNative) => DomReply | Promise<DomReply> | undefined
+type Win = typeof window & {
+  ReactNativeWebView?: { postMessage: jest.Mock }
+  _domRefProxy?: { deliver?: unknown }
+  IS_REACT_ACT_ENVIRONMENT?: boolean
+}
+const win = window as Win
+
+const isHistory = (m: DomToNative) => m.kind === 'request' && m.path === '/api/v1/history'
+const historyOf = (m: DomToNative) =>
+  (m.kind === 'request' ? m.body : null) as { symbol?: string; interval?: string } | null
+
+/** Native as the gateway answers the page: history, the fixture's script, facts, the socket. */
+function standard(m: DomToNative): DomReply {
+  if (m.kind === 'request' && m.path === CHART_NATIVE_PATHS.instrument) {
+    return ok({
+      status: 'success',
+      instrument: { hasVolume: true, exchange: 'NSE', timezone: 'Asia/Kolkata' },
+    } as never)
+  }
+  const file = filesAnswer(m)
+  if (file) return file
+  if (m.kind === 'request') return ok(isHistory(m) ? recentBars() : [])
+  return ACCEPTED
+}
+
+/** Runs `code` as expo's wrapper does with injectJavaScript: a script in the page. */
+function inject(code: string) {
+  const script = document.createElement('script')
+  script.textContent = code
+  document.body.append(script)
+  script.remove()
+}
+
+const mounted: Array<() => Promise<void>> = []
+let grids: jest.SpyInstance
+/** The grid the page built last. */
+function builtGrid(): ChartGrid {
+  const made = grids.mock.results.at(-1)
+  if (made?.type !== 'return') throw new Error('the page built no grid')
+  return made.value as ChartGrid
+}
+
+async function mountGrid(o: { answer?: Answer; scheme?: 'dark' | 'light' } = {}) {
+  const sent: DomToNative[] = []
+  const atLoaded: { handle: boolean; registered: boolean }[] = []
+  const bridge = async (m: JSONValue): Promise<JSONValue> => {
+    const msg = m as DomToNative
+    sent.push(msg)
+    if (msg.kind === 'event' && msg.name === 'loaded') {
+      atLoaded.push({
+        handle: typeof win._domRefProxy?.deliver === 'function',
+        registered: (win.ReactNativeWebView?.postMessage.mock.calls.length ?? 0) > 0,
+      })
+    }
+    return (await o.answer?.(msg)) ?? standard(msg)
+  }
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const render = (scheme: 'dark' | 'light') =>
+    act(async () => {
+      root.render(createElement(GridDom, { scheme, bridge }))
+    })
+  await render(o.scheme ?? 'dark')
+  let gone = false
+  const unmount = async () => {
+    if (gone) return
+    gone = true
+    await act(async () => root.unmount())
+    container.remove()
+  }
+  mounted.push(unmount)
+  const events = () => sent.flatMap((m) => (m.kind === 'event' ? [m] : []))
+  const ready = () => events().find((e) => e.name === 'ready') as { info: GridReady } | undefined
+  return {
+    container,
+    sent,
+    atLoaded,
+    events,
+    ready,
+    info: () => ready()?.info as GridReady,
+    errors: () => events().flatMap((e) => (e.name === 'error' ? [e.message] : [])),
+    /** The errors that say the first load failed, the one kind native ends the page on. */
+    loadErrors: () =>
+      events().flatMap((e) => (e.name === 'error' && e.load === true ? [e.message] : [])),
+    paneEvents: () => events().flatMap((e) => (e.name === 'pane' ? [e.pane] : [])),
+    push: (topic: string, payload: JSONValue) =>
+      inject(`window._domRefProxy.deliver(${JSON.stringify([{ kind: 'push', topic, payload }])})`),
+    /** The grid this page built. */
+    grid: builtGrid,
+    cell: (id: string) =>
+      builtGrid()
+        .cells()
+        .find((c) => c.id === id) as ChartGridCell,
+    rerender: render,
+    unmount,
+  }
+}
+
+async function waitFor(check: () => unknown, ms = 8000): Promise<void> {
+  const until = Date.now() + ms
+  while (!check()) {
+    if (Date.now() > until) throw new Error('waitFor timed out')
+    await act(() => new Promise((r) => setTimeout(r, 10)))
+  }
+}
+const settle = (ms = 50) => act(() => new Promise((r) => setTimeout(r, ms)))
+
+let restoreCanvas: () => void
+beforeAll(() => {
+  restoreCanvas = stubCanvas()
+  win.IS_REACT_ACT_ENVIRONMENT = true
+})
+afterAll(() => restoreCanvas())
+beforeEach(() => {
+  // The page runs inside the WebView: expo's hook takes its native path, which registers the
+  // handle with this bridge from an effect.
+  win.ReactNativeWebView = { postMessage: jest.fn() }
+  // An enforcing browser refuses the CSP probe's image with a violation.
+  jest.spyOn(HTMLImageElement.prototype, 'src', 'set').mockImplementation(() => {
+    queueMicrotask(() =>
+      document.dispatchEvent(new Event('securitypolicyviolation', { bubbles: true })),
+    )
+  })
+  serveRuntime()
+  grids = jest.spyOn(widgetModule, 'createChartGrid')
+})
+afterEach(async () => {
+  for (const unmount of mounted.splice(0)) await unmount()
+  jest.restoreAllMocks()
+  delete win.ReactNativeWebView
+  delete win._domRefProxy
+})
+
+const studiesOf = (p: PaneInfo | undefined) => p?.studies.map((s) => s.indicatorId)
+
+test("grid options: each pane's loading, none of the widget's own chrome, nothing saved", () => {
+  const feed = () => ({ getBars: async () => [] })
+  const o = gridOptions(fixtureGridInit(), { scheme: 'dark', feed })
+  expect(LOADING).toEqual({
+    pollIntervalMs: 30_000,
+    refreshOnBarClose: true,
+    refreshOnGap: true,
+    refreshWindowBars: 5,
+    pageSize: 500,
+    maxEmptyPages: 4,
+    // TV design 6.3: each pane holds at most 10,000 bars and loads 500 at a time
+    maxBars: 10_000,
+    timeoutMs: 30_000,
+  })
+  expect(Object.isFrozen(LOADING)).toBe(true)
+  expect(o).toMatchObject({
+    // the grid's: no bar over or under the charts, never one chart at a time for width
+    toolbar: false,
+    bottombar: false,
+    compactWidth: 0,
+    // each cell's
+    topbar: false,
+    rail: false,
+    indicators: false,
+    panels: false,
+    typingNavigation: false,
+    shortcutsEditor: false,
+    fullscreen: false,
+    drawingToolbar: false,
+    eventDetails: false,
+    statusline: true,
+    mobile: 'never',
+    loading: LOADING,
+    lookbackBars: 500,
+    drawingScope: 'instrument',
+    // the fallback desk
+    symbol: 'NIFTY',
+    exchange: 'NSE_INDEX',
+    intervals: INTERVALS,
+    interval: '5m',
+    locale: 'en-IN',
+    sessionShading: true,
+    theme: chartTheme('dark'),
+  })
+  expect(o.feed).toBe(feed)
+  expect(o).not.toHaveProperty('persist')
+  expect(o).not.toHaveProperty('storage')
+  expect(
+    o.sessionCalendar({ symbol: 'NIFTY', exchange: 'NSE_INDEX' })?.sessionFrom(FRIDAY_1030)?.date,
+  ).toBe('2026-11-27')
+})
+
+test('posts loaded after its handle registers and marks its bundle', async () => {
+  const page = await mountGrid()
+  expect(page.events().map((e) => e.name)).toEqual(['loaded'])
+  expect(page.atLoaded).toEqual([{ handle: true, registered: true }])
+  expect(document.title).toBe(DOM_BUNDLE)
+  expect(DOM_BUNDLE).toBe('oa-dom:chart')
+  // the prelude ran first: the policy is in force and the literal is on the page
+  expect(document.documentElement.dataset.oaPrelude).toBe('oa-prelude:csp+env')
+})
+
+// Ruling M2-R7: a web layout that fits keeps the web's active pane (TV design 7); the shared
+// example's is p1.
+test("a grid.init with the shared example builds its cells in the web's slots, active p1; ready lists every pane `ready` with bars, `indicators >= 113`, and a catalog with every chart type", async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  const grid = page.grid()
+  expect(grid.layout()).toMatchObject({ rows: 1, columns: 2, columnWeights: [1, 1] })
+  expect(grid.cells().map((c) => [c.id, c.row, c.column])).toEqual([
+    ['p0', 0, 0],
+    ['p1', 0, 1],
+  ])
+  const info = page.info()
+  expect(info.active).toBe('p1')
+  expect(grid.active().id).toBe('p1')
+  expect(info.panes).toEqual([
+    {
+      id: 'p0',
+      symbol: 'NIFTY',
+      exchange: 'NSE_INDEX',
+      interval: '5m',
+      chartType: 'candlestick',
+      studies: [
+        { instanceId: 'i2', indicatorId: 'rsi', name: getIndicator('rsi').name },
+        {
+          instanceId: 'i3',
+          indicatorId: 'openscript:rsi_div',
+          name: getIndicator('openscript:rsi_div').name,
+        },
+      ],
+      status: 'ready',
+    },
+    {
+      id: 'p1',
+      symbol: 'INFY',
+      exchange: 'NSE',
+      interval: '15m',
+      chartType: 'line',
+      studies: [{ instanceId: 'j1', indicatorId: 'sma', name: getIndicator('sma').name }],
+      status: 'ready',
+    },
+  ])
+  // every built-in and the trader's OpenScript study
+  expect(info.indicators).toBeGreaterThanOrEqual(113)
+  expect(info.indicators).toBe(114)
+  expect(info.csp).toBe(true)
+  expect(info.customJs).toBe('off')
+  expect(info.catalog.chartTypes.map((t) => t.id)).toEqual(chartTypeChoices())
+  expect(info.catalog.chartTypes).toContainEqual({ id: 'candlestick', name: 'Candles' })
+  expect(info.catalog.studies).toHaveLength(114)
+  expect(info.catalog.studies).toContainEqual({
+    id: 'openscript:rsi_div',
+    name: getIndicator('openscript:rsi_div').name,
+    category: 'OpenScript',
+  })
+  // each pane loaded its own instrument at its own interval, once
+  expect(
+    page.sent.filter(isHistory).map((m) => [historyOf(m)?.symbol, historyOf(m)?.interval]),
+  ).toEqual(
+    expect.arrayContaining([
+      ['NIFTY', '5m'],
+      ['INFY', '15m'],
+    ]),
+  )
+  expect(page.sent.filter(isHistory)).toHaveLength(2)
+  expect(page.errors()).toEqual([])
+  expect(document.querySelectorAll('.oac-toast')).toHaveLength(0)
+})
+
+// Review Focus 2
+test("an unknown study, `ema` in custom_ids and a comparison are left out of their pane only; `ready.dropped` names each with its pane (`unknown_study`, `custom_js_off`); the pane's other studies stay", async () => {
+  const init = fixtureGridInit()
+  const ws = clone(init.workspace) as Obj & { panes: Array<Obj & { chart: { indicators: Obj[] } }> }
+  const p1 = ws.panes[1] as Obj & { chart: { indicators: Obj[] } }
+  p1.chart.indicators.push({
+    instanceId: 'j2',
+    indicatorId: 'supertrend-x',
+    paneIndex: 0,
+    visible: true,
+    settings: {},
+  })
+  p1.comparisons = [{ id: 'c1', symbol: 'TCS', exchange: 'NSE', visible: true }]
+  // and, in the same pane, a chart type this build lacks and an interval the server dropped
+  p1.chartType = 'hyper-candle'
+  p1.interval = '2h'
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, { ...init, workspace: ws } as unknown as JSONValue)
+  await waitFor(page.ready)
+  const info = page.info()
+  expect(info.dropped).toEqual([
+    { pane: 'p0', id: 'ema', reason: 'custom_js_off', file: 'my_ema.js' },
+    { pane: 'p0', id: 'vwap_bands', reason: 'custom_js_off', file: 'vwap_bands.js' },
+    { pane: 'p0', id: 'oi_feed', reason: 'custom_js_off', file: 'oi_feed.js' },
+    { pane: 'p1', id: 'supertrend-x', reason: 'unknown_study' },
+  ])
+  const [p0Info, p1Info] = info.panes
+  expect(studiesOf(p0Info)).toEqual(['rsi', 'openscript:rsi_div'])
+  expect(studiesOf(p1Info)).toEqual(['sma'])
+  expect(p1Info).toMatchObject({ symbol: 'INFY', chartType: 'candlestick', interval: '5m' })
+  expect(p0Info).toMatchObject({ symbol: 'NIFTY', chartType: 'candlestick', interval: '5m' })
+  expect(info.panes.map((p) => p.status)).toEqual(['ready', 'ready'])
+  // the comparison is not drawn: the pane's chart has its own series only
+  expect(
+    page
+      .grid()
+      .getWorkspace()
+      .panes.every((p) => p.comparisons.length === 0),
+  ).toBe(true)
+  expect(page.errors()).toEqual([])
+})
+
+test('a study the widget refuses is restored without it as `settings_mismatch`, and the other panes apply', async () => {
+  // an OpenScript study with a session input: its descriptor refuses a session it cannot read
+  registerIndicator({
+    id: 'openscript:sessions',
+    name: 'Sessions',
+    placement: 'onchart',
+    inputs: [{ key: 'session', type: 'session', label: 'Session', default: '0915-1530' }],
+    plots: [{ key: 'v', type: 'line' }],
+    calc: (bars: unknown[]) => ({ v: bars.map(() => null) }),
+  } as never)
+  const init = fixtureGridInit()
+  const ws = clone(init.workspace) as Obj & { panes: Array<Obj & { chart: { indicators: Obj[] } }> }
+  ws.panes[1]?.chart.indicators.push({
+    instanceId: 'bad',
+    indicatorId: 'openscript:sessions',
+    paneIndex: 0,
+    visible: true,
+    settings: { session: 'not a session' },
+  })
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, { ...init, workspace: ws } as unknown as JSONValue)
+  await waitFor(page.ready)
+  expect(page.info().dropped).toContainEqual({
+    pane: 'p1',
+    id: 'openscript:sessions',
+    reason: 'settings_mismatch',
+    detail: expect.stringMatching(/^Invalid study input "session"/),
+  })
+  expect(page.info().panes.map(studiesOf)).toEqual([['rsi', 'openscript:rsi_div'], ['sma']])
+  expect(
+    page
+      .grid()
+      .cells()
+      .map((c) => c.widget.symbol()),
+  ).toEqual(['NIFTY', 'INFY'])
+  expect(document.querySelectorAll('.oac-toast')).toHaveLength(0)
+})
+
+test("the web's pane settings apply (vertical grid lines off) and an unknown key is ignored", async () => {
+  const init = fixtureGridInit()
+  // the shared example's p0 turns vertical grid lines off; p1 gets an unknown key beside a known one
+  expect(init.settings).toEqual({ p0: { 'canvas.grid.vertLines': false } })
+  // p0's chart state says so too: without it, only the settings can turn them off
+  const ws = clone(init.workspace) as Obj & { panes: Array<Obj & { chart: Obj }> }
+  delete ws.panes[0]?.chart.grid
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, {
+    ...init,
+    workspace: ws,
+    settings: { ...init.settings, p1: { 'not.a.key': 1, 'canvas.grid.horzLines': false } },
+  } as unknown as JSONValue)
+  await waitFor(page.ready)
+  expect(page.cell('p0').widget.chart.gridOptions()).toMatchObject({
+    vertLines: false,
+    horzLines: true,
+  })
+  expect(page.cell('p1').widget.chart.gridOptions()).toMatchObject({
+    vertLines: true,
+    horzLines: false,
+  })
+  expect(page.errors()).toEqual([])
+})
+
+test("a pane saved with widget.theme light still draws BUY green and SELL red in the TV's dark scheme", async () => {
+  const init = fixtureGridInit()
+  const ws = clone(init.workspace) as Obj & { panes: Array<Obj & { settings: Obj }> }
+  // the active pane's theme is the one the library would give every chart
+  for (const pane of ws.panes) pane.settings = { ...pane.settings, 'widget.theme': 'light' }
+  const page = await mountGrid({ scheme: 'dark' })
+  page.push(GRID_TOPICS.init, { ...init, workspace: ws } as unknown as JSONValue)
+  await waitFor(page.ready)
+  const trade = tokens.trade.dark
+  for (const cell of page.grid().cells()) {
+    expect([cell.id, cell.widget.chart.theme()]).toEqual([
+      cell.id,
+      expect.objectContaining({
+        background: tokens.dark.background,
+        upColor: trade.buy,
+        downColor: trade.sell,
+        wickUpColor: trade.buy,
+        wickDownColor: trade.sell,
+        buy: trade.buy,
+        sell: trade.sell,
+      }),
+    ])
+  }
+  expect(trade.buy).toBe('#00a63e')
+  expect(trade.sell).toBe('#e7000b')
+  expect(page.grid().theme()).toBe('dark')
+})
+
+test('a new scheme restyles every cell, BUY green and SELL red in both', async () => {
+  const page = await mountGrid({ scheme: 'dark' })
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  await page.rerender('light')
+  for (const cell of page.grid().cells()) {
+    expect(cell.widget.chart.theme()).toMatchObject({
+      background: tokens.light.background,
+      upColor: tokens.trade.light.buy,
+      downColor: tokens.trade.light.sell,
+    })
+  }
+})
+
+test("p0 shows its NIFTY trendline, and `instrumentDrawings.document(NSE:INFY)` holds the web's INFY document", async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  const p0 = page.cell('p0').widget
+  await waitFor(() => p0.draw.drawings().length > 0)
+  expect(p0.draw.drawings().map((d) => [d.id, d.tool])).toEqual([['d1', 'trend-line']])
+  // p0's other instruments: the web's documents for them, shown when p0 moves there
+  const infy = p0.instrumentDrawings?.document({ exchange: 'NSE', symbol: 'INFY' })
+  expect(infy?.drawings.map((d) => [d.id, d.tool, d.points[0]?.price])).toEqual([
+    ['dshared', 'horizontal-line', 1520],
+  ])
+  const mm = p0.instrumentDrawings?.document({ exchange: 'NSE', symbol: 'M&M' })
+  expect(mm?.drawings.map((d) => d.id)).toEqual(['d3'])
+  // p1 shows its own INFY drawings, and keeps the web's NIFTY document for NIFTY
+  const p1 = page.cell('p1').widget
+  await waitFor(() => p1.draw.drawings().length > 0)
+  expect(p1.draw.drawings().map((d) => d.id)).toEqual(expect.arrayContaining(['dshared', 'd7']))
+  expect(
+    p1.instrumentDrawings
+      ?.document({ exchange: 'NSE_INDEX', symbol: 'NIFTY' })
+      ?.drawings.map((d) => d.id),
+  ).toEqual(['d1'])
+  // the projection carried them as the web wrote them
+  expect(fixtureProjection().drawings.p0?.map((d) => `${d.exchange}:${d.symbol}`)).toEqual([
+    'NSE:INFY',
+    'NSE:M&M',
+  ])
+})
+
+test('source none opens one pane on NSE_INDEX:NIFTY at 5m', async () => {
+  const page = await mountGrid()
+  page.push(
+    GRID_TOPICS.init,
+    fixtureGridInit({
+      source: 'none',
+      workspace: null,
+      settings: {},
+      drawings: {},
+      setup: null,
+    }) as unknown as JSONValue,
+  )
+  await waitFor(page.ready)
+  expect(page.grid().cells()).toHaveLength(1)
+  const info = page.info()
+  expect(info.panes).toEqual([
+    {
+      id: expect.any(String),
+      symbol: 'NIFTY',
+      exchange: 'NSE_INDEX',
+      interval: '5m',
+      chartType: 'candlestick',
+      studies: [],
+      status: 'ready',
+    },
+  ])
+  expect(info.active).toBe(info.panes[0]?.id)
+  // no setup: nothing left out, and no custom JavaScript check
+  expect(info.dropped).toEqual([])
+  expect(info).not.toHaveProperty('customJs')
+  expect(page.sent.filter(isHistory).map(historyOf)).toEqual([
+    expect.objectContaining({ symbol: 'NIFTY', exchange: 'NSE_INDEX', interval: '5m' }),
+  ])
+  // no OpenScript runtime was asked for
+  expect(page.sent.some((m) => m.kind === 'request' && m.path.startsWith('/native/'))).toBe(false)
+})
+
+test("one pane's history 400 marks that pane error with its message; the page is still ready", async () => {
+  const page = await mountGrid({
+    answer: (m) =>
+      isHistory(m) && historyOf(m)?.symbol === 'INFY'
+        ? { status: 400, body: { status: 'error', message: 'Bad interval' } }
+        : undefined,
+  })
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  const [p0, p1] = page.info().panes
+  expect(p0?.status).toBe('ready')
+  // the library keeps only the status (openalgo-rest.ts:170)
+  expect(p1).toMatchObject({
+    id: 'p1',
+    status: 'error',
+    message: 'openalgo-charts: history request failed (400)',
+  })
+  expect(page.loadErrors()).toEqual([])
+})
+
+test('a grid that cannot be built sends error with load: true', async () => {
+  grids.mockImplementation(() => {
+    throw new Error('openalgo-charts grid: no room')
+  })
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(() => page.loadErrors().length > 0)
+  expect(page.loadErrors()).toEqual(['openalgo-charts grid: no room'])
+  expect(page.ready()).toBeUndefined()
+})
+
+test('a workspace the grid refuses whole opens the fallback pane and says why', async () => {
+  const init = fixtureGridInit()
+  const ws = clone(init.workspace) as Obj & { layout: Obj }
+  ws.layout = { ...ws.layout, columns: 9 }
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, { ...init, workspace: ws } as unknown as JSONValue)
+  await waitFor(page.ready)
+  expect(page.info().panes.map((p) => [p.symbol, p.exchange, p.interval])).toEqual([
+    ['NIFTY', 'NSE_INDEX', '5m'],
+  ])
+  expect(page.errors()).toEqual([
+    'The OpenAlgo web layout could not be shown: unsupported grid size',
+  ])
+  expect(page.loadErrors()).toEqual([])
+})
+
+test('no `.oac-topbar`, `.oac-rail`, `.oac-grid__bar`, `.oac-bottombar` exists; every cell is desktop chrome', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  // the widget keeps an empty, hidden slot for its top bar; nothing of any of them shows
+  const shown = (selector: string) =>
+    [...page.container.querySelectorAll(selector)].filter(
+      (el) => el.closest('[hidden]') === null || el.childElementCount > 0,
+    ).length
+  for (const selector of [
+    '.oac-topbar',
+    '.oac-rail',
+    '.oac-grid__bar',
+    '.oac-bottombar',
+    '.oac-grid__foot',
+    '.oac-grid__tabs',
+    '.oac-drawing-toolbar',
+  ]) {
+    expect([selector, shown(selector)]).toEqual([selector, 0])
+  }
+  const cells = page.grid().cells()
+  expect(cells).toHaveLength(2)
+  for (const cell of cells) expect(cell.widget.root.dataset.mobile).toBe('false')
+  // the status line stays: it names each pane's instrument
+  expect(page.container.querySelectorAll('.oac-statusline').length).toBe(2)
+})
+
+test('history the chart asks for goes over the bridge with the placeholder key', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  const history = page.sent.filter(isHistory)
+  expect(history.length).toBeGreaterThan(0)
+  for (const m of history) {
+    expect(m).toMatchObject({ method: 'POST', body: { apikey: NATIVE_KEY } })
+  }
+  // one emulated socket for every pane, never a network one
+  const opens = page.sent.filter((m) => m.kind === 'socket' && m.op === 'open')
+  expect(opens).toEqual([
+    { v: 1, kind: 'socket', sid: expect.any(Number), op: 'open', url: 'wss://native.invalid/ws' },
+  ])
+  // nothing the page sent names a server or a key other than the placeholder
+  const text = JSON.stringify(page.sent)
+  expect(text).not.toMatch(/https?:\/\/(?!native\.invalid)/)
+})
+
+test('grid.visible false releases every live subscription and stops polls; true subscribes again and refreshes each pane once', async () => {
+  let live = 0
+  const real = OpenAlgoLiveDataFeed.prototype.subscribeBars
+  jest.spyOn(OpenAlgoLiveDataFeed.prototype, 'subscribeBars').mockImplementation(function (
+    this: OpenAlgoLiveDataFeed,
+    ...args: Parameters<OpenAlgoLiveDataFeed['subscribeBars']>
+  ) {
+    const off = real.apply(this, args)
+    live++
+    let done = false
+    return () => {
+      if (!done) live--
+      done = true
+      off()
+    }
+  })
+  const visible = jest.spyOn(DataLoadingController.prototype, 'setVisible')
+  const refresh = jest.spyOn(DataLoadingController.prototype, 'refresh')
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  await waitFor(() => live === 2)
+  visible.mockClear()
+
+  page.push(GRID_TOPICS.visible, false)
+  expect(live).toBe(0)
+  expect(visible.mock.calls).toEqual([[false], [false]])
+  const loads = page.sent.filter(isHistory).length
+  refresh.mockClear()
+
+  page.push(GRID_TOPICS.visible, true)
+  expect(live).toBe(2)
+  expect(visible.mock.calls.slice(2)).toEqual([[true], [true]])
+  expect(refresh).toHaveBeenCalledTimes(2)
+  await waitFor(() => page.sent.filter(isHistory).length === loads + 2)
+  // shown again while shown: nothing more
+  page.push(GRID_TOPICS.visible, true)
+  expect(live).toBe(2)
+  expect(refresh).toHaveBeenCalledTimes(2)
+})
+
+test('a calendars push reaches every cell; redraw reloads a cell in error', async () => {
+  const applied = jest.spyOn(Chart.prototype, 'setSessionCalendar')
+  let fail = true
+  const page = await mountGrid({
+    answer: (m) =>
+      isHistory(m) && fail && historyOf(m)?.symbol === 'INFY'
+        ? { status: 504, body: { status: 'error' } }
+        : undefined,
+  })
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  expect(page.info().panes.map((p) => p.status)).toEqual(['ready', 'error'])
+
+  // a holiday that Friday: both NSE panes take it on their own charts
+  applied.mockClear()
+  page.push(GRID_TOPICS.calendars, { NSE: { ...NSE, exceptions: { '2026-11-27': [] } } })
+  const charts = new Set(applied.mock.contexts)
+  expect(charts).toEqual(
+    new Set(
+      page
+        .grid()
+        .cells()
+        .map((c) => c.widget.chart),
+    ),
+  )
+  for (const call of applied.mock.calls) {
+    expect(call[0]?.sessionFrom(FRIDAY_1030)?.date).toBe('2026-11-30')
+  }
+
+  const loads = () =>
+    page.sent.filter((m) => isHistory(m) && historyOf(m)?.symbol === 'INFY').length
+  const before = loads()
+  const nifty = page.sent.filter((m) => isHistory(m) && historyOf(m)?.symbol === 'NIFTY').length
+  fail = false
+  page.push(GRID_TOPICS.redraw, null)
+  await waitFor(() => loads() > before)
+  // the pane that recovered says so
+  await waitFor(() => page.paneEvents().some((p) => p.id === 'p1' && p.status === 'ready'))
+  // the pane that was not in error was left alone
+  await settle()
+  expect(page.sent.filter((m) => isHistory(m) && historyOf(m)?.symbol === 'NIFTY')).toHaveLength(
+    nifty,
+  )
+})
+
+test('a calendars push that comes while the grid is being built is the one it opens with', async () => {
+  const applied = jest.spyOn(Chart.prototype, 'setSessionCalendar')
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  // the page is still registering the trader's OpenScript study: there is no grid yet
+  page.push(GRID_TOPICS.calendars, { NSE: { ...NSE, exceptions: { '2026-11-27': [] } } })
+  await waitFor(page.ready)
+  expect(applied.mock.calls.at(-1)?.[0]?.sessionFrom(FRIDAY_1030)?.date).toBe('2026-11-30')
+})
+
+test('a command before Task 7 changes nothing and says why, with its pane', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  page.push(GRID_TOPICS.command, { op: 'zoom', pane: 'p9', dir: 1 })
+  expect(page.events().filter((e) => e.name === 'error')).toEqual([
+    { v: 1, kind: 'event', name: 'error', message: 'There is no chart p9.', pane: 'p9' },
+  ])
+})
+
+test('links go to native; errors and rejections in the page are reported', async () => {
+  const page = await mountGrid()
+  const a = document.createElement('a')
+  a.href = 'https://openalgo.in/discord'
+  document.body.append(a)
+  a.click()
+  a.remove()
+  expect(page.events().find((e) => e.name === 'link')).toMatchObject({
+    url: 'https://openalgo.in/discord',
+  })
+
+  const rejection = Object.assign(new Event('unhandledrejection'), { reason: new Error('lost') })
+  window.dispatchEvent(rejection)
+  expect(page.errors()).toEqual(['lost'])
+  // a page's own error is not a failed load
+  expect(page.loadErrors()).toEqual([])
+})
+
+test("Chromium's ResizeObserver warning is dropped, and at most one page error a second goes", async () => {
+  let now = 1_000_000
+  jest.spyOn(Date, 'now').mockImplementation(() => now)
+  const page = await mountGrid()
+  const raise = (message: string, error: unknown = null) =>
+    window.dispatchEvent(new ErrorEvent('error', { message, error }))
+  raise('ResizeObserver loop completed with undelivered notifications.')
+  raise('ResizeObserver loop limit exceeded')
+  expect(page.errors()).toEqual([])
+
+  // a throw on every frame: one report a second
+  for (let i = 0; i < 60; i++) {
+    raise('Script error.', new Error(`frame ${i}`))
+    now += 16
+  }
+  expect(page.errors()).toEqual(['frame 0'])
+  now += 1_000
+  raise('Script error.', new Error('later'))
+  expect(page.errors()).toEqual(['frame 0', 'later'])
+  expect(page.loadErrors()).toEqual([])
+})
+
+test("a push that throws out of deliver, inside expo's injected script, is reported", async () => {
+  const page = await mountGrid()
+  // jsdom would print the uncaught error; the page's own listener runs first.
+  const quiet = (e: Event) => e.preventDefault()
+  window.addEventListener('error', quiet)
+  try {
+    page.push(GRID_TOPICS.init, { fallback: null })
+  } finally {
+    window.removeEventListener('error', quiet)
+  }
+  expect(page.errors()).toEqual(['openalgo-tv: grid.init is not a GridInit'])
+})
+
+test('the fixture is the one the page is told about', () => {
+  // the shared example's grid: p0 NIFTY with five studies, p1 INFY, the web's active p1
+  expect(SYNC.workspace.panes.map((p) => p.id)).toEqual(['p0', 'p1'])
+  expect(fixtureGridInit().workspace?.activePaneId).toBe('p1')
+})
+
+test('the page saves nothing: no storage or intent message, and no persist', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  await settle(100)
+  const kinds = new Set(page.sent.map((m) => m.kind as string))
+  expect([...kinds].sort()).toEqual(['event', 'request', 'socket'])
+  const options = grids.mock.calls[0]?.[1] as Obj
+  expect(options.persist).toBeUndefined()
+  expect(options.storage).toBeUndefined()
+})

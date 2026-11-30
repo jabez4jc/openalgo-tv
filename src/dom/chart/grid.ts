@@ -1,0 +1,317 @@
+// The grid page once mounted (TV design 6.1, 7): the grid is built on `grid.init`, then follows
+// native's pushes. All panes share one bar cache over one live feed on one emulated socket; each
+// pane's live feed can be switched off. The page holds no token, no server address and no socket,
+// it saves nothing, and it places nothing.
+//
+// On `grid.init`:
+// 1. the trader's OpenScript studies register (custom JavaScript is off on the TV);
+// 2. the web's workspace is filtered per pane (setup.ts) and the grid is built, on the fallback
+//    pane when there is no workspace, else empty and then given the workspace (with a retry
+//    without what it refuses), each pane's flat settings, and each pane's drawings for its other
+//    instruments;
+// 3. ready, once every pane's first load has settled, its candles are painted, and the policy is
+//    seen to be in force: every pane's state, what was left out with its pane, and the catalog.
+import { type DataFeed, type OpenAlgoLiveDataFeed, registeredIndicators } from 'openalgo-charts'
+import { type ChartGrid, type ChartGridCell, createChartGrid } from 'openalgo-charts/widget'
+import {
+  type CalendarSpecJson,
+  type ChartSetupInit,
+  type DomEvent,
+  GRID_TOPICS,
+  type GridInit,
+  type GridReady,
+  type PaneDropped,
+} from '~/dom/bridge/protocol'
+import type { DomClient } from '~/dom/web/client'
+import { probeCsp } from '~/dom/web/csp'
+import type { SessionCalendars } from './calendars'
+import { catalog, type PaneStatus, paneInfo } from './catalog'
+import { isGridCommand, runCommand } from './commands'
+import { createChartFeeds } from './feeds'
+import { gridOptions } from './gridOptions'
+import { createFacts, registerScripts } from './openscript'
+import { createPaneFeeds, type PaneFeeds } from './paneFeeds'
+import {
+  applyPaneSettings,
+  applyWithRetry,
+  filterWorkspace,
+  NOTHING_REGISTERED,
+  type Registration,
+} from './setup'
+import { chartTheme } from './theme'
+
+type Scheme = 'dark' | 'light'
+
+/** The bridge's cap on an event message (MAX_MESSAGE in dom/bridge/schemas.ts, native only). */
+export const MAX_MESSAGE = 500
+/** The most dropped studies `ready` carries (dom/bridge/schemas.ts). */
+const DROPPED_MAX = 256
+const ignore = () => {}
+
+export const messageOf = (x: unknown): string =>
+  (x instanceof Error ? x.message : String(x)).slice(0, MAX_MESSAGE)
+
+const isObj = (x: unknown): x is Record<string, unknown> =>
+  typeof x === 'object' && x !== null && !Array.isArray(x)
+
+/** A chart sync setup as the page reads it (design 11.4); anything else is no setup. */
+function isSetup(x: unknown): x is ChartSetupInit {
+  return (
+    isObj(x) &&
+    Number.isInteger(x.epoch) &&
+    isObj(x.customIds) &&
+    isObj(x.modules) &&
+    Array.isArray(x.modules.openscript)
+  )
+}
+
+/** The fields of grid.init the page reads before it builds anything. */
+function isGridInit(x: unknown): x is GridInit {
+  return (
+    isObj(x) &&
+    Array.isArray(x.intervals) &&
+    x.intervals.every((c) => typeof c === 'string') &&
+    isObj(x.calendars) &&
+    (x.workspace === null || isObj(x.workspace)) &&
+    isObj(x.settings) &&
+    isObj(x.drawings) &&
+    isObj(x.fallback) &&
+    typeof x.fallback.symbol === 'string' &&
+    typeof x.fallback.exchange === 'string'
+  )
+}
+
+/** Two frames: the first paints the candles, the second runs after that paint. */
+const twoFrames = () =>
+  new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  )
+
+/** Each pane's drawings for its other instruments, shown when the pane moves there. */
+function setOtherDrawings(grid: ChartGrid, drawings: GridInit['drawings']) {
+  for (const cell of grid.cells()) {
+    const docs = drawings[cell.id]
+    if (!Array.isArray(docs)) continue
+    for (const d of docs) {
+      try {
+        cell.widget.instrumentDrawings?.setDocument(
+          { symbol: d.symbol, exchange: d.exchange },
+          d.doc,
+        )
+      } catch {
+        // a document the library cannot read leaves that instrument without drawings
+      }
+    }
+  }
+}
+
+export type GridPage = { setScheme(scheme: Scheme): void; dispose(): void }
+
+export function openGridPage(
+  client: DomClient,
+  root: HTMLElement,
+  scheme: () => Scheme,
+  send: (e: DomEvent) => void,
+): GridPage {
+  let started = false
+  let disposed = false
+  let grid: ChartGrid | null = null
+  let live: OpenAlgoLiveDataFeed | null = null
+  let feeds: PaneFeeds | null = null
+  let calendars: SessionCalendars | null = null
+  // A calendars push that comes before the grid exists, for the grid to open with.
+  let pendingCalendars: Record<string, CalendarSpecJson> | null = null
+  // The chart screen is showing: while it is not, every pane is off.
+  let visible = true
+  let ready = false
+  // Each pane's load, by pane id, and the listeners on each pane's chart.
+  const statuses = new Map<string, PaneStatus>()
+  const cellOffs: Array<() => void> = []
+  // The first load could not be built: the one error that ends the page (a window error does not).
+  const fail = (e: unknown) =>
+    send({ v: 1, kind: 'event', name: 'error', message: messageOf(e), load: true })
+
+  const statusOf = (cell: ChartGridCell): PaneStatus =>
+    statuses.get(cell.id) ?? { status: 'loading' }
+
+  /** Each pane live while the screen shows and the pane is shown; its polls stop when not. */
+  function applyLive() {
+    if (feeds === null) return
+    if (grid === null || grid.isDestroyed) return feeds.setAllLive(visible)
+    const maxed = grid.maximized()
+    for (const cell of grid.cells()) {
+      const on = visible && (maxed === null || maxed === cell.id)
+      feeds.setLive(cell.id, on)
+      cell.widget.dataController?.setVisible(on)
+    }
+  }
+
+  /** Every pane's first load, settled: each pane ready, empty or in error with its message. */
+  function firstLoads(g: ChartGrid): Promise<void> {
+    return Promise.all(
+      g.cells().map(
+        (cell) =>
+          new Promise<void>((resolve) => {
+            const off = cell.widget.on('data', (e) => {
+              const next: PaneStatus =
+                e.error !== undefined || 'error' in e
+                  ? {
+                      status: 'error',
+                      message: e.error ?? 'The chart could not load this instrument.',
+                    }
+                  : { status: e.bars > 0 ? 'ready' : 'empty' }
+              const was = statuses.get(cell.id)
+              statuses.set(cell.id, next)
+              resolve()
+              // after ready, a pane whose load changed says so
+              if (ready && (was?.status !== next.status || was.message !== next.message)) {
+                send({ v: 1, kind: 'event', name: 'pane', pane: paneInfo(cell, next) })
+              }
+            })
+            cellOffs.push(off)
+          }),
+      ),
+    ).then(ignore)
+  }
+
+  /** The trader's OpenScript studies; custom JavaScript indicators never run on the TV. */
+  async function register(setup: ChartSetupInit | null): Promise<Registration> {
+    if (setup === null) return NOTHING_REGISTERED
+    const scripts = await registerScripts(client, setup.modules.openscript, createFacts(client))
+    return { customJs: 'off', scripts }
+  }
+
+  async function build(init: GridInit) {
+    // a setup the page cannot read is none: the grid builds as without chart sync
+    const setup = isSetup(init.setup) ? init.setup : null
+    const reg = await register(setup).catch(() => NOTHING_REGISTERED)
+    if (disposed) return
+    const shared = createChartFeeds(client)
+    live = shared.live
+    const paneFeeds = createPaneFeeds(shared.cached)
+    feeds = paneFeeds
+    paneFeeds.setAllLive(visible)
+    const feed = (c: { id: string }): DataFeed => paneFeeds.forPane(c.id)
+    const options = gridOptions(init, { scheme: scheme(), feed })
+    calendars = options.sessionCalendar
+    if (pendingCalendars) calendars.replace(pendingCalendars)
+    const filtered = filterWorkspace(init.workspace, setup, reg, options.intervals ?? [])
+    const dropped: PaneDropped[] = [...filtered.dropped]
+    // With a workspace, the grid starts with no instrument, so nothing loads before it lands.
+    const g = createChartGrid(
+      root,
+      filtered.workspace === null ? options : { ...options, symbol: undefined },
+    )
+    grid = g
+    if (filtered.workspace !== null) {
+      const custom = (id: string) =>
+        (setup !== null && Object.hasOwn(setup.customIds, id)) || id.startsWith('openscript:')
+      const applied = applyWithRetry(g, filtered.workspace, custom)
+      dropped.push(...applied.dropped)
+      if (applied.applied) {
+        applyPaneSettings(g, init.settings)
+        setOtherDrawings(g, init.drawings)
+      } else {
+        // the web's layout cannot be shown at all: the fallback pane, and why
+        g.active().widget.setSymbol(init.fallback.symbol, init.fallback.exchange)
+        send({
+          v: 1,
+          kind: 'event',
+          name: 'error',
+          message: messageOf(`The OpenAlgo web layout could not be shown: ${applied.reason}`),
+        })
+      }
+    }
+    applyLive()
+    await firstLoads(g)
+    await twoFrames()
+    const csp = disposed ? null : await probeCsp(window)
+    if (csp === null || disposed) return
+    const info: GridReady = {
+      panes: g.cells().map((cell) => paneInfo(cell, statusOf(cell))),
+      active: g.active().id,
+      csp,
+      indicators: registeredIndicators().length,
+      dropped: dropped.slice(0, DROPPED_MAX),
+      ...(setup === null ? {} : { customJs: reg.customJs }),
+      catalog: catalog(),
+    }
+    ready = true
+    send({ v: 1, kind: 'event', name: 'ready', info })
+  }
+
+  function setCalendars(next: Record<string, CalendarSpecJson>) {
+    if (calendars === null) {
+      pendingCalendars = next
+      return
+    }
+    calendars.replace(next)
+    const g = grid
+    if (g === null || g.isDestroyed) return
+    for (const cell of g.cells()) {
+      const w = cell.widget
+      if (!w.isDestroyed) {
+        w.chart.setSessionCalendar(calendars({ symbol: w.symbol(), exchange: w.exchange() }))
+      }
+    }
+  }
+
+  // Back in front after a load failed (a request held while the screen was hidden times out in
+  // the library): load each pane in error again, and refresh each stale one.
+  function redraw() {
+    const g = grid
+    if (g === null || g.isDestroyed) return
+    for (const cell of g.cells()) {
+      const w = cell.widget
+      const status = w.dataController?.getState().status
+      if (status === 'error') w.reload().catch(ignore)
+      else if (status === 'stale') w.dataController?.refresh().catch(ignore)
+    }
+  }
+
+  const offs = [
+    client.onPush(GRID_TOPICS.init, (p) => {
+      // Thrown here, out of deliver, where the page's error handler reports it.
+      if (!isGridInit(p)) throw new Error('openalgo-tv: grid.init is not a GridInit')
+      if (started) return
+      started = true
+      build(p).catch(fail)
+    }),
+    client.onPush(GRID_TOPICS.calendars, (p) => {
+      if (isObj(p)) setCalendars(p as Record<string, CalendarSpecJson>)
+    }),
+    client.onPush(GRID_TOPICS.visible, (p) => {
+      if (typeof p !== 'boolean' || p === visible) return
+      visible = p
+      applyLive()
+    }),
+    client.onPush(GRID_TOPICS.redraw, redraw),
+    client.onPush(GRID_TOPICS.command, (p) => {
+      if (!isGridCommand(p)) throw new Error('openalgo-tv: grid.command is not a GridCommand')
+      const r = runCommand({ grid: () => grid }, p)
+      if (!r.ok) {
+        send({
+          v: 1,
+          kind: 'event',
+          name: 'error',
+          message: messageOf(r.reason ?? 'The chart could not do that.'),
+          ...(p.pane === null ? {} : { pane: p.pane }),
+        })
+      }
+    }),
+  ]
+
+  return {
+    setScheme(next) {
+      if (grid && !grid.isDestroyed) grid.setTheme(chartTheme(next))
+    },
+    dispose() {
+      disposed = true
+      for (const off of offs) off()
+      for (const off of cellOffs.splice(0)) off()
+      grid?.destroy()
+      feeds?.close()
+      live?.close()
+    },
+  }
+}
