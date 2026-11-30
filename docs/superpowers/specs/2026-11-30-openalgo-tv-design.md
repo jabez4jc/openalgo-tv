@@ -1,0 +1,241 @@
+# OpenAlgo TV: design
+
+**Status:** draft for the owner's approval · **Date:** 2026-11-30 · **Release:** 0.1.0 · **Repository:** `marketcalls/openalgo-tv` (public, AGPL-3.0)
+
+## 1. Intent
+
+OpenAlgo TV puts a trader's OpenAlgo charts on a television. It is a **charting-only** app for Android TV (Google TV,
+Android TV boxes, Fire TV), driven by the TV remote. The trader signs in once with a code they approve on OpenAlgo web,
+and the TV shows the same chart layout, indicators, drawings and watchlists they set up on OpenAlgo web `/trading`, with
+live prices. It never places, modifies or cancels an order (owner, 2026-11-30: "it is only a charting app").
+
+Why: a trader wants their markets on the big screen beside the desk, without a PC, and without typing a 64-character API
+key on a remote. Device sign-in (OpenAlgo 2.0.3.7+) was built for exactly this: its server already registers the
+client `openalgo-tv` ("OpenAlgo TV", `utils/device_auth/clients.py:40`).
+
+## 2. Goals, non-goals, anti-goals
+
+**Goals (0.1.0)**
+1. Sign in with device sign-in: the TV shows a code and a QR code, the trader approves on OpenAlgo web `/device`.
+2. The chart: the latest openalgo-charts (2.7.5), with the chart setup synced one way from OpenAlgo web: the web
+   layout's panes, studies and their settings, chart type, chart settings, interval favourites and drawings.
+3. Indicators: the 113 built-ins and the trader's OpenScript studies; add or remove studies with the remote.
+4. Watchlists: the web's own watchlists, read-only, with live prices (owner, 2026-11-30: "Web's lists").
+5. Option chain: pick an underlying and expiry, see strikes around the ATM with LTP, OI, IV and Greeks; open any leg's chart.
+6. Live data over the OpenAlgo WebSocket, falling back to polling as the phone does.
+7. The OpenAlgo logo for the launcher icon and the Android TV banner, as openalgo-mobile uses it (owner, 2026-11-30).
+8. Everything a remote can reach with the D-pad, Select and Back alone.
+
+**Non-goals (0.1.0)**
+- Orders of any kind, positions, holdings, funds, order books, GTT, baskets, strategies, the assistant, alerts.
+- Creating or editing drawings on the TV (synced drawings are shown).
+- Writing anything back to the server: chart setup and watchlists flow one way, from the web (as the phone's chart sync, owner 2 of the chart sync decisions).
+- Custom JS indicators: the server lists them as `not_on_devices` for every device.
+- Replay, backtest, the OpenScript editor, data export, snapshots.
+- Apple TV (react-native-tvos supports tvOS; a later release can add it).
+- Phones and tablets: the TV app declares itself TV-only.
+
+**Anti-goals** (it fails even if it works, if...)
+- ...the device token or any key reaches the chart's WebView, a bridge message, a log or a backup.
+- ...the app asks for the Trading scope, or shows any control that could place an order.
+- ...a screen leaves the remote with no visible focus, or a place the remote cannot leave.
+- ...a cheap TV box (2 GB RAM) stutters with the web's layout open: the grid is capped (section 6.3) before that happens.
+
+## 3. Constraints
+
+- **Server:** OpenAlgo 2.0.3.7+ with device sign-in turned on under Admin, Device sign-in. Chart sync needs the server's
+  `chart_sync` discovery block. Web watchlists need OpenAlgo **2.0.3.9** (section 8); older servers get a default list.
+  OpenAlgo Desktop 1.0.x has no device sign-in: the TV shows the phone's Desktop "not yet" screen.
+- **Plain HTTP** only on the local network (the server refuses device sign-in over HTTP from the internet or an unknown
+  network, 2.0.3.8). A TV on the LAN reaches `http://<lan-ip>:5000` and `ws://<lan-ip>:8765`.
+- **Scopes:** the TV requests `read:market read:charts` only (the server's `parse_requested` narrows the client's
+  defaults `read:market read:account read:charts`). No `read:account`, never `write:orders`.
+- **Tokens:** access tokens last 15 minutes, refresh tokens 30 days and rotate. Both live only in the Android Keystore via
+  expo-secure-store, as on the phone.
+- **Hardware:** the target floor is a 2 GB RAM Android TV device (Chromecast with Google TV class, Fire TV Stick 4K
+  class) with Android System WebView 120+. The UI is laid out for 960x540 dp (1080p at xhdpi) inside the TV safe area
+  (48 dp left and right, 27 dp top and bottom).
+- **Licences:** this repository is AGPL-3.0, like openalgo-mobile, from which it copies code (section 10).
+  openalgo-charts is Apache-2.0, which AGPL-3.0 can include.
+
+## 4. Approaches (how it is built)
+
+| Approach | What it means | Trade-off |
+|---|---|---|
+| **A. Expo 58 + react-native-tvos 0.88.1 (picked)** | The phone's stack (React Native 0.88.1, Expo 58) built for TV through `react-native-tvos@0.88.1-0` and `@react-native-tvos/config-tv`. The phone's device sign-in, chart sync, live data, Desktop detection and Expo DOM chart page are copied and kept in step. | Most reuse: the hard parts (sign-in, sync, the chart page and its bridge) are already built, tested and released. Focus handling is React Native's TV focus engine, less mature than Compose's. |
+| B. Kotlin + Compose for TV, chart in a WebView | A native TV app; the chart page is a bundled web page. | The best focus handling, but sign-in, sync, live data and the chart bridge are rewritten in Kotlin and kept in step by hand with the phone. |
+| C. A web app in the TV's browser | `/trading` itself, or a TV page, opened in a TV browser. | No install, but Android TV ships no good browser, the remote cannot drive `/trading`, and the web session is not a device sign-in. |
+
+The owner handed over the how ("help me build it", "create the project commit and push periodically, create CI"), so
+**A is Claude's call**: it builds on what openalgo-mobile already ships and keeps one behaviour across phone and TV.
+
+## 5. What the trader sees
+
+### 5.1 First run
+
+1. **Server address.** One field with the TV keyboard, pre-filled `http://192.168.` and a hint
+   "The address you open OpenAlgo at, for example http://192.168.1.10:5000". The app reads
+   `/.well-known/openalgo-device` and branches as the phone does: device sign-in on, turned off (tells the admin where
+   to turn it on), server not ready, OpenAlgo Desktop (not yet), not OpenAlgo.
+2. **Sign in.** The phone's device screen at TV size:
+
+```
++--------------------------------------------------------------------------------+
+|  OpenAlgo TV                                                                   |
+|                                                                                |
+|   On your phone or computer, open                +-------------+               |
+|   http://192.168.1.10:5000/device                |  [QR code]  |               |
+|   and enter                                      |             |               |
+|                                                  +-------------+               |
+|        WDJB-MJHT                                                               |
+|                                                                                |
+|   This TV asks to: see market data, see your chart setup.                      |
+|   Code expires in 9:41                    [ Get a new code ]   [ Change server ]|
++--------------------------------------------------------------------------------+
+```
+
+3. On approval the TV loads the chart setup (one way, section 7) and the watchlists, then opens Home.
+
+### 5.2 Home: watchlists
+
+```
++--------------------------------------------------------------------------------+
+| OpenAlgo TV        [ Watchlist ]  [ Chart ]  [ Option chain ]  [ Settings ]     |
+|--------------------------------------------------------------------------------|
+|  [ Nifty 50 ]  [ Banks ]  [ F&O ]                    from OpenAlgo web          |
+|                                                                                |
+|  > NIFTY            NSE_INDEX     24,112.95   +0.42%                            |
+|    BANKNIFTY        NSE_INDEX     52,310.40   -0.18%                            |
+|    RELIANCE         NSE            1,285.60   +1.10%                            |
+|    ...                                                                          |
++--------------------------------------------------------------------------------+
+```
+
+- Up and Down move through the rows, Left and Right through the lists, Select opens the chart for that symbol.
+- On a server without web watchlists the tab reads "Default list" and the line says
+  "Update OpenAlgo to 2.0.3.9 to see your web watchlists".
+
+### 5.3 Chart
+
+- The web layout's panes in their grid (single, two columns, two rows, one-and-two, four), each with its symbol,
+  interval, chart type, studies and drawings from the web. Larger web grids (six, eight) show their first four panes and
+  say so (section 6.3).
+- A thin top bar for the focused pane: symbol, interval, chart type, "Chart setup comes from OpenAlgo web".
+- Remote:
+  - D-pad moves focus between panes. Select on a pane **enters the pane**:
+    - Left and Right scroll the time axis.
+    - Up and Down zoom.
+    - Select opens the pane menu: symbol (watchlists and search), interval, chart type, studies (add from the list, remove), full screen, fit.
+    - Back leaves the pane.
+  - Back on the grid returns to Home.
+  - Media play/pause, where the remote has it, toggles full screen for the focused pane.
+- Changes made on the TV last until the app is opened again, as on the phone.
+
+### 5.4 Option chain
+
+The phone's option chain at TV size: an underlying picker (watchlist symbols and search), an expiry row, and strikes
+around the ATM with call and put LTP, change, OI, IV and Greeks. Select on a leg opens its chart. It uses
+`/api/v1/expiry`, `/api/v1/search` and `/api/v1/optionchain` with `with_greeks`, all `read:market` (the web's panel uses
+session-only scalping routes a device cannot call).
+
+### 5.5 Settings
+
+Server and its version, signed-in account, theme (dark by default; light), check for updates (GitHub releases of
+`marketcalls/openalgo-tv`), sign out (revokes the device), about with licences and the AGPL source link.
+
+## 6. The chart
+
+### 6.1 The page
+
+The phone's chart page (`src/dom/chart` in openalgo-mobile: an Expo DOM component with openalgo-charts' widget, its
+typed bridge, the feeds over the bridge, OpenScript, the chart setup runner) is copied and extended with
+`createChartGrid` from `openalgo-charts/widget`, which lays out one widget per cell with maximize and swap. The page holds
+no token, no server address and no socket: history, search and live ticks cross the bridge, as on the phone.
+
+### 6.2 The remote inside the chart
+
+The WebView never takes D-pad focus on its own. Native code owns focus and sends the page typed commands (focus pane,
+pan, zoom, fit, maximize, open a menu) over the bridge; the page answers with events. The widget's own toolbar and
+dialogs are hidden on TV; the TV's menus are native and focusable.
+
+### 6.3 Performance
+
+The grid is capped at four live panes on TV (Claude's call; the builder may raise it after measuring a 2 GB device or
+its emulator profile). Panes share one bar cache and one bridge. A hidden or off-screen pane unsubscribes its live feed.
+
+## 7. Chart sync (one way)
+
+The phone's design (`openalgo-mobile/docs/superpowers/specs/2026-11-29-chart-sync-app-design.md`) applies unchanged
+except where noted: OpenAlgo web is the single source of truth; the first sign-in imports its setup; every app open
+(cold start, or return after more than two minutes away) syncs again; nothing is written back; alerts never sync; reads use
+the device token with `read:charts` (`GET /chart-sync/api/state`, `/api/modules/<sha256>`, `/api/instrument`).
+**TV difference:** the phone follows the web layout's first chart; the TV renders the layout's panes (section 5.3).
+
+## 8. Watchlists (OpenAlgo 2.0.3.9 server change)
+
+Today `/watchlist/api/*` accepts the web session only. OpenAlgo gains one read-only route for devices:
+
+- `GET /watchlist/api/device/lists`: the signed-in account's lists, in their order, each with its items in order
+  (`symbol`, `exchange`), bounded by the existing limits (50 lists, 250 items each). ETag and 304 like chart sync.
+- Auth: a device bearer token with **`read:charts`** (the web's workspace setup, which the TV already holds; no new
+  scope, no change to the approval page). Session, API key and every other route unchanged.
+- Discovery: `/.well-known/openalgo-device` gains `"watchlists": {"path": "/watchlist/api/device/lists"}` so the app
+  knows the server has it.
+- Tests in OpenAlgo; a PRD note in `docs/prd/`; userguide and openalgo-docs pages; a 2.0.3.9 release following
+  OpenAlgo's release process. Merge and release need the owner's OK.
+
+The TV reads the lists on every app open, with the chart setup. No edits on the TV.
+
+## 9. Security
+
+The phone's rules hold, word for word: the token lives only in the Android Keystore through expo-secure-store; it never
+reaches the WebView, a bridge message, a log, a crash report or a backup (`allowBackup` off); the WebView loads only the
+bundled page, blocks navigation and runs a CSP; OpenScript runs as on the phone. The TV requests only `read:market` and
+`read:charts`. Sign out revokes the device on the server.
+
+## 10. Code shared with openalgo-mobile
+
+Copied from openalgo-mobile at `77b8a83` (branch `phase1/v0.2.0`), each file's origin recorded in `docs/shared-from-mobile.md`
+with its mobile path and commit, so later fixes can be carried across:
+
+- `src/core/{auth,chartsync,config,credentials,http,log,platform,query,realtime,update}`: sign-in, discovery, Desktop
+  detection, tokens, the HTTP client, the WebSocket client and its fallback, update checks.
+- `src/dom/{bridge,chart,web}`: the chart page, its bridge and the WebView host.
+- `src/market/{optionChain,instruments,history,chart,master}` as the option chain and chart need them.
+- The phone's tooling: biome, TypeScript, jest, the import boundary check, bundle budgets, secret scans, the release check.
+
+Not copied: orders, account, GTT, tools, arbitrage, portfolio, backup, the phone's screens. A shared package is a later
+option once both apps are stable.
+
+## 11. Engineering practices
+
+`CLAUDE.md` at the root lists them; they are openalgo-mobile's, adapted. CI runs on every push to `main` and on pull
+requests:
+
+- **Checks:** lint (`biome ci`), types, unit tests, script tests, import boundaries, Expo dependency versions, bundle
+  budgets, gitleaks over the history and over the exported bundles.
+- **Android TV APK:** a release build (unsigned until the signing key is decided) uploaded as an artifact.
+- **Android TV e2e** (once the screens exist): Maestro flows on an Android TV emulator, driven by D-pad keys, against
+  the phone's mock OpenAlgo server; at 1080p, dark and light.
+
+## 12. Release
+
+0.1.0 ships as an APK on this repository's GitHub Releases, like the phone (no store). Application id `in.openalgo.tv`,
+version 0.1.0, version code 1. **Owner decision needed before the first release:** the signing key. Claude recommends a
+new TV key kept beside the phone's, outside every repository.
+
+## 13. Left to the builder
+
+- The exact grid cap after measurement (section 6.3), pane focus styling, and the pane menu's order.
+- How the D-pad maps to pan and zoom steps.
+- The Maestro TV emulator image and API level.
+- The default watchlist's symbols for old servers (the phone's default list is the starting point).
+
+## 14. Owner decisions (2026-11-30)
+
+1. Build OpenAlgo TV at `/Users/openalgo/openmobile/openalgo-tv`, public, AGPL-3.0; commit and push as work goes; create CI.
+2. Charting only: the chart with sync and indicators, watchlist, option chain; no orders.
+3. The latest openalgo-charts, as `/trading` uses it.
+4. The OpenAlgo logo, as openalgo-mobile uses it.
+5. openalgo-mobile's engineering practices apply.
+6. Watchlists come from the web, through a small OpenAlgo server change (2.0.3.9).

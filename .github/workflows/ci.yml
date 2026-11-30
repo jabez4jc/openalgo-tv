@@ -1,0 +1,64 @@
+# Quality gates for OpenAlgo TV. The app's checks, the Android TV APK build and the TV e2e
+# flows join this workflow as the app is built (design section 11).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -sSfL -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum -c -
+          tar -xzf gitleaks.tgz gitleaks
+          sudo mv gitleaks /usr/local/bin/gitleaks
+          rm gitleaks.tgz
+
+      - name: Secret scan (git history)
+        run: gitleaks git --redact .
+
+      - name: No emojis in the repository
+        # CLAUDE.md: no emojis in code, docs, commits or release notes.
+        run: |
+          git ls-files -z | python3 -c '
+          import re, sys
+          emoji = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F]")
+          bad = []
+          for name in sys.stdin.read().split("\0"):
+              if not name:
+                  continue
+              try:
+                  text = open(name, encoding="utf-8").read()
+              except (UnicodeDecodeError, IsADirectoryError):
+                  continue
+              if emoji.search(text):
+                  bad.append(name)
+          for name in bad:
+              print(f"{name}: contains an emoji")
+          sys.exit(1 if bad else 0)
+          '
