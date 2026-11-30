@@ -408,7 +408,6 @@ export function createRealtime(d: RealtimeDeps): Realtime {
       case 'tick':
         return onTick(m)
       // Never asked for (no order subscribe is sent): dropped.
-      case 'orders_ack':
       case 'order_update':
         return
       case 'pong':
