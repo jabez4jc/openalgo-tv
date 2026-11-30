@@ -1,10 +1,10 @@
 // Settings (design 5.5, as far as the sign-in milestone goes): the server, its version, this app's
-// version, the theme and Sign out. Sign out signs this TV out on OpenAlgo, deletes its tokens and
-// opens the server address step; when OpenAlgo could not be told (ruling R3) the tokens are deleted
-// all the same and the screen says so, with the device's name for the web's Connected devices page,
-// before the server step.
+// version, the theme and Sign out. Sign out asks first (Cancel has the focus, and Back cancels),
+// then signs this TV out on OpenAlgo, deletes its tokens and opens the server address step; when
+// OpenAlgo could not be told (ruling R3) the tokens are deleted all the same and the screen says
+// so, with the device's name for the web's Connected devices page, before the server step.
 import { useRouter } from 'expo-router'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { BackHandler, StyleSheet, View } from 'react-native'
 import { usePrefs } from '~/core/config/prefs'
 import { log } from '~/core/log/logger'
@@ -42,7 +42,29 @@ export default function SettingsRoute() {
   const [error, setError] = useState<string | null>(null)
   /** The device's name, once the server could not be told and the tokens are deleted. */
   const [unreachable, setUnreachable] = useState<string | null>(null)
+  /** Sign out was selected: the confirm shows in its place. */
+  const [confirming, setConfirming] = useState(false)
+  /** A Cancel took the confirm (and the focus) away: Sign out takes the focus back. */
+  const [signOutFocus, setSignOutFocus] = useState(false)
   const running = useRef(false)
+
+  const cancel = useCallback(() => {
+    setConfirming(false)
+    setError(null)
+    setSignOutFocus(true)
+  }, [])
+
+  // Back on the confirm is Cancel. Not while the sign-out runs: Back then leaves Settings, and Home
+  // opens the server step once the tokens are gone.
+  const backCancels = confirming && !busy
+  useEffect(() => {
+    if (!backCancels) return
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      cancel()
+      return true
+    })
+    return () => sub.remove()
+  }, [backCancels, cancel])
 
   // The tokens are gone while the notice shows: Back does what Continue does, so no path leads
   // back into the app group.
@@ -109,7 +131,7 @@ export default function SettingsRoute() {
         </Text>
         <Focusable
           testID="settings-theme"
-          preferred
+          preferred={!confirming && !signOutFocus}
           onPress={() => setPrefs({ theme: theme === 'dark' ? 'light' : 'dark' })}
         >
           <Text style={styles.button}>{theme === 'dark' ? 'Dark' : 'Light'}</Text>
@@ -124,13 +146,37 @@ export default function SettingsRoute() {
           {error}
         </Text>
       ) : null}
-      <View style={styles.actions}>
-        <Focusable testID="settings-sign-out" disabled={busy} onPress={() => void run()}>
-          <Text style={[styles.button, { color: c.destructive }]}>
-            {busy ? SETTINGS_COPY.signingOut : SETTINGS_COPY.signOut}
+      {confirming ? (
+        <>
+          <Text testID="settings-confirm" style={styles.line}>
+            {SETTINGS_COPY.confirm}
           </Text>
-        </Focusable>
-      </View>
+          <View style={styles.actions}>
+            <Focusable testID="settings-cancel" preferred disabled={busy} onPress={cancel}>
+              <Text style={styles.button}>{SETTINGS_COPY.cancel}</Text>
+            </Focusable>
+            <Focusable
+              testID="settings-confirm-sign-out"
+              disabled={busy}
+              onPress={() => void run()}
+            >
+              <Text style={[styles.button, { color: c.destructive }]}>
+                {busy ? SETTINGS_COPY.signingOut : SETTINGS_COPY.signOut}
+              </Text>
+            </Focusable>
+          </View>
+        </>
+      ) : (
+        <View style={styles.actions}>
+          <Focusable
+            testID="settings-sign-out"
+            preferred={signOutFocus}
+            onPress={() => setConfirming(true)}
+          >
+            <Text style={[styles.button, { color: c.destructive }]}>{SETTINGS_COPY.signOut}</Text>
+          </Focusable>
+        </View>
+      )}
     </Screen>
   )
 }

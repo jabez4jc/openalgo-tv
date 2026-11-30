@@ -45,6 +45,12 @@ function HomeUnderSettings() {
   )
 }
 
+/** Select on Sign out, then on the confirm's Sign out. */
+async function signOutConfirmed() {
+  await fireEvent.press(screen.getByTestId('settings-sign-out'))
+  await fireEvent.press(screen.getByTestId('settings-confirm-sign-out'))
+}
+
 type Seed = Awaited<ReturnType<typeof seedSignedIn>>
 const accountDeps = (s: Seed) => ({
   kv: s.kv,
@@ -203,9 +209,61 @@ describe('Settings', () => {
     expect(screen.getByTestId('settings-sign-out').props.hasTVPreferredFocus).toBeFalsy()
   })
 
-  test('Sign out revokes at the server, deletes the tokens and opens /server', async () => {
+  test('Select on Sign out asks first: Cancel has the first focus, and nothing is sent yet', async () => {
     const s = await settings()
     await fireEvent.press(screen.getByTestId('settings-sign-out'))
+    expect(screen.getByTestId('settings-confirm')).toHaveTextContent(
+      'Sign out of OpenAlgo on this TV?',
+    )
+    expect(screen.getByTestId('settings-cancel')).toHaveTextContent('Cancel')
+    expect(screen.getByTestId('settings-confirm-sign-out')).toHaveTextContent('Sign out')
+    expect(screen.getByTestId('settings-cancel').props.hasTVPreferredFocus).toBe(true)
+    expect(screen.getByTestId('settings-confirm-sign-out').props.hasTVPreferredFocus).toBeFalsy()
+    expect(screen.getByTestId('settings-theme').props.hasTVPreferredFocus).toBeFalsy()
+    expect(s.fake.stats.revokes).toBe(0)
+    expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(true)
+  })
+
+  test('Cancel does nothing: no revoke, the tokens stay, and Sign out has the focus again', async () => {
+    const s = await settings()
+    await fireEvent.press(screen.getByTestId('settings-sign-out'))
+    await fireEvent.press(screen.getByTestId('settings-cancel'))
+    expect(screen.queryByTestId('settings-confirm')).toBeNull()
+    expect(screen.getByTestId('settings-sign-out').props.hasTVPreferredFocus).toBe(true)
+    expect(screen.getByTestId('settings-theme').props.hasTVPreferredFocus).toBeFalsy()
+    await act(async () => {})
+    expect(s.fake.stats.revokes).toBe(0)
+    expect([...s.secure.data.keys()]).not.toEqual([])
+    expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(true)
+    expect(mockReplace).not.toHaveBeenCalled()
+  })
+
+  test('Back on the confirm cancels it, and nothing is signed out', async () => {
+    let backs: Array<() => boolean> = []
+    jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_e, h) => {
+      backs.push(h as () => boolean)
+      return {
+        remove: () => {
+          backs = backs.filter((x) => x !== h)
+        },
+      }
+    })
+    const s = await settings()
+    expect(backs).toEqual([])
+    await fireEvent.press(screen.getByTestId('settings-sign-out'))
+    expect(backs).toHaveLength(1)
+    await act(async () => {
+      expect(backs.at(-1)?.()).toBe(true)
+    })
+    expect(screen.queryByTestId('settings-confirm')).toBeNull()
+    expect(backs).toEqual([])
+    expect(s.fake.stats.revokes).toBe(0)
+    expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(true)
+  })
+
+  test('Sign out revokes at the server, deletes the tokens and opens /server', async () => {
+    const s = await settings()
+    await signOutConfirmed()
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/server'))
     expect(s.fake.stats.revokes).toBe(1)
     expect([...s.secure.data.keys()]).toEqual([])
@@ -216,7 +274,7 @@ describe('Settings', () => {
   test('with the server unreachable the tokens are deleted and the message shows before /server', async () => {
     const s = await settings()
     s.fake.control.failNext.set('/oauth/device/revoke', 'throw')
-    await fireEvent.press(screen.getByTestId('settings-sign-out'))
+    await signOutConfirmed()
     const msg = await screen.findByTestId('settings-unreachable')
     expect(msg).toHaveTextContent(
       `Could not reach OpenAlgo to sign this TV out there. It will be signed out on this TV only; remove '${DEVICE_NAME}' on the OpenAlgo web's Connected devices page.`,
@@ -251,7 +309,7 @@ describe('Settings', () => {
     )
     expect(screen.getByTestId('home-signed-in')).toBeTruthy()
     s.fake.control.failNext.set('/oauth/device/revoke', 'throw')
-    await fireEvent.press(screen.getByTestId('settings-sign-out'))
+    await signOutConfirmed()
     await screen.findByTestId('settings-unreachable')
     expect(screen.queryByTestId('home-signed-in')).toBeNull()
     expect(screen.getByTestId('redirect')).toHaveTextContent('/server')
@@ -281,11 +339,13 @@ describe('Settings', () => {
         </SignedInProvider>
       </AccountProvider>,
     )
-    await fireEvent.press(screen.getByTestId('settings-sign-out'))
-    expect(screen.getByTestId('settings-sign-out')).toHaveTextContent(SETTINGS_COPY.signingOut)
+    await signOutConfirmed()
+    expect(screen.getByTestId('settings-confirm-sign-out')).toHaveTextContent(
+      SETTINGS_COPY.signingOut,
+    )
     // Back pops Settings while the revoke is out: Home is on screen again
     await act(async () => popSettings.current())
-    expect(screen.queryByTestId('settings-sign-out')).toBeNull()
+    expect(screen.queryByTestId('settings-confirm-sign-out')).toBeNull()
     expect(screen.getByTestId('home-signed-in')).toBeTruthy()
     await act(async () => release())
     await waitFor(async () =>
@@ -301,7 +361,7 @@ describe('Settings', () => {
   test('with no refresh token nothing is sent and the unreachable sentence is not shown', async () => {
     const s = await settings()
     s.secure.data.clear()
-    await fireEvent.press(screen.getByTestId('settings-sign-out'))
+    await signOutConfirmed()
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/server'))
     expect(s.fake.stats.revokes).toBe(0)
     expect(screen.queryByTestId('settings-unreachable')).toBeNull()
@@ -311,7 +371,7 @@ describe('Settings', () => {
     const s = await settings()
     jest.spyOn(s.secure, 'del').mockRejectedValue(new Error('keystore'))
     jest.spyOn(console, 'warn').mockImplementation(() => {})
-    await fireEvent.press(screen.getByTestId('settings-sign-out'))
+    await signOutConfirmed()
     expect(await screen.findByTestId('settings-error')).toHaveTextContent(SETTINGS_COPY.failed)
     expect(mockReplace).not.toHaveBeenCalled()
     await act(async () => {})

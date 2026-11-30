@@ -10,6 +10,8 @@ export const SETTINGS_COPY = {
   theme: 'Theme',
   unknown: 'Unknown',
   signOut: 'Sign out',
+  confirm: 'Sign out of OpenAlgo on this TV?',
+  cancel: 'Cancel',
   signingOut: 'Signing out…',
   failed: 'Could not sign out. Try again.',
   revokeFailed: (name: string) =>
