@@ -8,8 +8,8 @@ import { createTokenStore } from '~/core/auth/tokenStore'
 import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
 import { AccountProvider, SignedInProvider } from '~/features/account/context'
 import { SETTINGS_COPY } from '~/features/account/copy'
-import { memoryKV } from '../../../test/helpers/memoryKV'
-import { DEVICE_NAME, seedSignedIn } from '../../../test/helpers/signedIn'
+import { memoryKV } from './helpers/memoryKV'
+import { DEVICE_NAME, seedSignedIn } from './helpers/signedIn'
 
 const mockReplace = jest.fn()
 const mockPush = jest.fn()
