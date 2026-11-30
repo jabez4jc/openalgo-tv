@@ -6,6 +6,7 @@ import ServerRoute from '~/app/(onboarding)/server'
 import UpdateRoute from '~/app/(onboarding)/update'
 import { DISCOVERY_PATH } from '~/core/auth/contract'
 import { scriptedFetch } from '../../../test/helpers/fakeFetch'
+import { memoryKV } from '../../../test/helpers/memoryKV'
 import { type Draft, OnboardingProvider } from './context'
 import { COPY } from './copy'
 
@@ -39,7 +40,10 @@ function renderScreen(
   initial?: Partial<Draft>,
 ) {
   return render(
-    <OnboardingProvider deps={{ fetch, allowDevHosts: false }} initial={initial}>
+    <OnboardingProvider
+      deps={{ fetch, allowDevHosts: false, kv: memoryKV(), uuid: () => 'u-1' }}
+      initial={initial}
+    >
       {ui}
     </OnboardingProvider>,
   )

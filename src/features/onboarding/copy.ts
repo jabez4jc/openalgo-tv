@@ -1,10 +1,17 @@
 // What onboarding says on the TV, by case (design 5.1). Copied from the phone's onboarding copy and
 // trimmed to the server step and the discovery outcomes; "phone" is "TV", "tap" is "select", and
 // there is no browser button (a TV has none): a screen names the page and its address instead.
-import type { DeviceAvailability } from '~/core/auth/contract'
+import {
+  type DeviceAvailability,
+  type DeviceEndpoints,
+  type DeviceScope,
+  type StartResult,
+  TV_SCOPES,
+} from '~/core/auth/contract'
 import { MIN_SERVER_VERSION } from '~/core/config/constants'
 import { type ServerProduct, serverName } from '~/core/config/product'
 import type { UrlCheck } from '~/core/config/urlRules'
+import { userMessage } from '~/core/http/errors'
 
 export type UrlError = Extract<UrlCheck, { ok: false }>['reason']
 
@@ -193,3 +200,62 @@ export const updateVersionText = (version: string | null) =>
   version
     ? `This server runs OpenAlgo ${version}.`
     : 'This server does not say which OpenAlgo it runs.'
+
+/** The code screen (design 5.1): the sketch's lines and the states of the poll. */
+export const DEVICE_COPY = {
+  open: 'On your phone or computer, open',
+  enter: 'and enter',
+  gettingCode: 'Getting a code…',
+  waiting: 'Waiting for approval…',
+  stillTrying: "Can't reach the server. Still trying…",
+  expired: 'Code expired',
+  restart: 'Get a new code',
+  changeServer: 'Change server',
+  denied: 'Sign-in was denied on the OpenAlgo web.',
+  saving: 'Approved. Signing in…',
+  tooMany: 'Too many sign-in requests are waiting. Try again in a few minutes.',
+  unreachable: "Can't reach the server. Check your connection and try again.",
+  gone: 'This server no longer offers device sign-in.',
+  saveFailed: "Approved, but this TV couldn't save the sign-in. Get a new code to try again.",
+  qrLabel: 'QR code of the approval page',
+} as const
+
+const ASKS: Record<DeviceScope, string> = {
+  'read:market': 'see market data',
+  'read:charts': 'see your chart setup',
+  'read:account': 'see your account',
+  'write:orders': 'trade',
+}
+
+/** `device-scopes`: what the code asks for, of what the server offers (never Account or Trading). */
+export function deviceScopesLine(e: Pick<DeviceEndpoints, 'scopes'>): string {
+  const asked = TV_SCOPES.filter((s) => e.scopes.includes(s)).map((s) => ASKS[s])
+  return `This TV asks to: ${asked.join(', ')}.`
+}
+
+/** `device-expiry`: minutes and seconds, no time zone. */
+export function expiresInText(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000))
+  const m = Math.floor(total / 60)
+  const s = total % 60
+  return `Code expires in ${m}:${String(s).padStart(2, '0')}`
+}
+
+/** Why no code came (a refusal other than 429 is final: trying again cannot help). */
+export function startErrorText(r: Exclude<StartResult, { kind: 'ok' } | { kind: 'gone' }>): string {
+  if (r.kind === 'failed') {
+    const k = r.error.kind
+    return k === 'Network' || k === 'Server' ? DEVICE_COPY.unreachable : userMessage(r.error)
+  }
+  if (r.error === 'temporarily_unavailable') return DEVICE_COPY.tooMany
+  if (r.error === 'invalid_request' && r.message) return r.message
+  return `This server's device sign-in did not accept this app (${r.error}).`
+}
+
+/** A poll refused with an OAuth error the loop does not know. */
+export const pollFailedText = (r: { error: string; message: string | null }) =>
+  `Sign-in failed: ${(r.message ?? r.error).replace(/\.$/, '')}.`
+
+/** The approval left out a permission the TV cannot work without. */
+export const scopesMissingText = (missing: readonly DeviceScope[]) =>
+  `This TV needs ${missing.map((s) => ASKS[s]).join(' and ')}, and the approval left it out.`

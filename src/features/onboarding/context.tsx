@@ -5,8 +5,15 @@
 import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from 'react'
 import type { DeviceAvailability } from '~/core/auth/contract'
 import type { ServerProduct } from '~/core/config/product'
+import type { KV } from '~/core/config/storage'
 
-export type OnboardingDeps = { fetch: typeof fetch; allowDevHosts: boolean }
+export type OnboardingDeps = {
+  fetch: typeof fetch
+  allowDevHosts: boolean
+  /** Where the profile is saved (the kit's own store), and the source of a new profile's id. */
+  kv: KV
+  uuid: () => string
+}
 
 /** From the server step: the address, its host as entered, and what discovery and app-info said. */
 export type ServerFound = {
