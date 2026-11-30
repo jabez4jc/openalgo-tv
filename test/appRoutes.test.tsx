@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native'
+import { useState } from 'react'
 import { BackHandler } from 'react-native'
 import AppLayout from '~/app/(app)/_layout'
 import HomeRoute from '~/app/(app)/index'
@@ -30,6 +31,19 @@ jest.mock('expo-router', () => ({
     return <Text testID="stack">stack</Text>
   },
 }))
+
+/** Home with Settings pushed over it, as the app group's stack has them; Back pops Settings. */
+const popSettings = { current: () => {} }
+function HomeUnderSettings() {
+  const [settings, setSettings] = useState(true)
+  popSettings.current = () => setSettings(false)
+  return (
+    <>
+      <HomeRoute />
+      {settings ? <SettingsRoute /> : null}
+    </>
+  )
+}
 
 type Seed = Awaited<ReturnType<typeof seedSignedIn>>
 const accountDeps = (s: Seed) => ({
@@ -240,9 +254,48 @@ describe('Settings', () => {
     await fireEvent.press(screen.getByTestId('settings-sign-out'))
     await screen.findByTestId('settings-unreachable')
     expect(screen.queryByTestId('home-signed-in')).toBeNull()
+    expect(screen.getByTestId('redirect')).toHaveTextContent('/server')
     const back = backs.at(-1)
     expect(back?.()).toBe(true)
     expect(mockReplace).toHaveBeenCalledWith('/server')
+  })
+
+  test('Back while the sign-out is in flight: once the tokens are gone Home opens /server, not a blank screen', async () => {
+    const s = await seedSignedIn()
+    // the revoke waits until the test lets it go, then finds no server
+    let release = () => {}
+    const held = new Promise<void>((r) => {
+      release = r
+    })
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (String(input).endsWith('/oauth/device/revoke')) {
+        await held
+        throw new TypeError('Network request failed')
+      }
+      return s.fake.fetch(input, init)
+    }
+    await render(
+      <AccountProvider deps={{ ...accountDeps(s), fetch }}>
+        <SignedInProvider profile={s.profile}>
+          <HomeUnderSettings />
+        </SignedInProvider>
+      </AccountProvider>,
+    )
+    await fireEvent.press(screen.getByTestId('settings-sign-out'))
+    expect(screen.getByTestId('settings-sign-out')).toHaveTextContent(SETTINGS_COPY.signingOut)
+    // Back pops Settings while the revoke is out: Home is on screen again
+    await act(async () => popSettings.current())
+    expect(screen.queryByTestId('settings-sign-out')).toBeNull()
+    expect(screen.getByTestId('home-signed-in')).toBeTruthy()
+    await act(async () => release())
+    await waitFor(async () =>
+      expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(false),
+    )
+    // nothing signed in shows, and Home sends the TV to the server step itself (Settings, gone,
+    // could not show its notice or navigate)
+    expect(await screen.findByTestId('redirect')).toHaveTextContent('/server')
+    expect(screen.queryByTestId('home-signed-in')).toBeNull()
+    expect(mockReplace).not.toHaveBeenCalled()
   })
 
   test('with no refresh token nothing is sent and the unreachable sentence is not shown', async () => {

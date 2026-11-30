@@ -2,7 +2,7 @@
 // and the top bar (design 5.2). Watchlist, Chart and Option chain are shown and not yet
 // selectable (they take no focus), and a muted line under the bar says they come next; Settings
 // is selectable, and holds the first focus.
-import { useRouter } from 'expo-router'
+import { Redirect, useRouter } from 'expo-router'
 import { StyleSheet, View } from 'react-native'
 import { useSignedInState } from '~/features/account/context'
 import { HOME_COPY } from '~/features/account/copy'
@@ -16,8 +16,10 @@ const hostOf = (origin: string) => origin.replace(/^https?:\/\//, '')
 export default function HomeRoute() {
   const router = useRouter()
   const { profile, wiped } = useSignedInState()
-  // After a sign-out nothing in this group may look signed in (Back from Settings' notice).
-  if (wiped) return null
+  // After a sign-out nothing in this group may look signed in, and Home is never left blank: Back
+  // from Settings' notice, or Back while a sign-out was still in flight, lands here once the tokens
+  // are gone, so Home sends the TV to the server step itself.
+  if (wiped) return <Redirect href="/server" />
   return (
     <Screen>
       <View style={styles.bar}>
