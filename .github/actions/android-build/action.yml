@@ -53,7 +53,16 @@ runs:
           if ! grep -qF -- "$3" "$2"; then echo "::error::APK check failed: $1 ($3)"; fail=1; fi
         }
         need "package, version name and version code" "$WORK/badging.txt" "package: name='in.openalgo.tv' versionCode='1' versionName='0.1.0'"
-        need "leanback feature" "$WORK/manifest.txt" 'android.software.leanback'
+        # The TV-only declaration (design: phones and tablets are not offered the app): leanback is
+        # required, touchscreen is not. Each uses-feature prints name then required as adjacent lines.
+        feature_required() { # feature_required <feature name> -> prints the android:required value
+          grep -A2 "\"$1\"" "$WORK/manifest.txt" | grep -o 'android:required([^=]*)=[^ ]*' | head -1 || true
+        }
+        LEANBACK=$(feature_required android.software.leanback)
+        TOUCH=$(feature_required android.hardware.touchscreen)
+        echo "leanback: $LEANBACK ; touchscreen: $TOUCH"
+        case "$LEANBACK" in *=true*|*=0xffffffff*) ;; *) echo "::error::APK check failed: android.software.leanback must be required=true (TV-only)"; fail=1 ;; esac
+        case "$TOUCH" in *=false*|*=0x0*) ;; *) echo "::error::APK check failed: android.hardware.touchscreen must be required=false"; fail=1 ;; esac
         need "a launcher activity for the TV home screen (LEANBACK_LAUNCHER)" "$WORK/badging.txt" "leanback-launchable-activity:"
         need "the TV banner" "$WORK/badging.txt" "banner='res/"
         if grep -qF "android.permission.RECORD_AUDIO" "$WORK/badging.txt"; then

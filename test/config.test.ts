@@ -16,7 +16,7 @@ describe('app.config', () => {
   it('builds for TV', () => {
     expect(config.plugins).toContainEqual([
       '@react-native-tvos/config-tv',
-      { isTV: true, androidTVBanner: './assets/images/tv-banner.png' },
+      { isTV: true, androidTVRequired: true, androidTVBanner: './assets/images/tv-banner.png' },
     ])
   })
 

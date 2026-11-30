@@ -42,7 +42,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ],
     [
       '@react-native-tvos/config-tv',
-      { isTV: true, androidTVBanner: './assets/images/tv-banner.png' },
+      { isTV: true, androidTVRequired: true, androidTVBanner: './assets/images/tv-banner.png' },
     ],
     // GWP-ASan off: its free-site stack walk faults on Hermes' own stacks (plugins/gwpAsan.js)
     './plugins/withGwpAsanNever',
