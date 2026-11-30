@@ -109,9 +109,10 @@ test('sign out, then sign in again: the app group starts over and Home says wher
   expect(s.fake.grants()).toHaveLength(2)
   expect(s.fake.grants()[1]?.revoked).toBe(false)
   // the second group's services stop with it, inside the test: under renderRouter's fake timers
-  // React's act would leave the unmount for a timer that only runs after the test
+  // React's act would leave the unmount for a timer that only runs after the test. React finishes
+  // it on its scheduler's own turn (setImmediate in Node), which a loaded machine may run after one
+  // setTimeout, so the test waits for the tree to go rather than for one turn.
   jest.useRealTimers()
   await app.unmount()
-  await new Promise((r) => setTimeout(r, 0))
-  expect(screen.queryByTestId('home-signed-in')).toBeNull()
+  await waitFor(() => expect(screen.queryByTestId('home-signed-in')).toBeNull())
 })
