@@ -3,6 +3,7 @@
 import type { DeviceEndpoints, DeviceKit, DeviceSignIn, TokenSet } from '~/core/auth/contract'
 import { createDeviceKit } from '~/core/auth/kit'
 import { createProfileRepo } from '~/core/config/profile'
+import type { KV } from '~/core/config/storage'
 import type { SignedInProfile } from '~/features/account/signedIn'
 import { saveSignIn } from '~/features/onboarding/saveSignIn'
 import { fakeDeviceAuth } from './fakeDeviceAuth'
@@ -22,12 +23,13 @@ export const endpointsFor = (origin: string): DeviceEndpoints => ({
   websocket: { url: null, reachableFromNetwork: true },
 })
 
-export async function seedSignedIn(
-  o: { version?: string | null; origin?: string; kv?: ReturnType<typeof memoryKV> } = {},
+/** `kv` defaults to a memory store; a test of the real routes passes the app's own (AsyncStorage). */
+export async function seedSignedIn<K extends KV = ReturnType<typeof memoryKV>>(
+  o: { version?: string | null; origin?: string; kv?: K } = {},
 ) {
   const origin = o.origin ?? ORIGIN
   const fake = fakeDeviceAuth({ origin })
-  const kv = o.kv ?? memoryKV()
+  const kv = o.kv ?? (memoryKV() as KV as K)
   const secure = memoryKV()
   const kit: DeviceKit = createDeviceKit({
     fetch: fake.fetch,
