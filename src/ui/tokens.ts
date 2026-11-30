@@ -1,0 +1,73 @@
+// OpenAlgo TV: the phone's colours (light, dark, trade) as generated from openalgo c8b2896ca8e9cb2d0200be29fbb3e9a162ac5276 (frontend/src/index.css) by scripts/gen-tokens.mjs.; the analyzer and status groups are not copied.
+export const tokens = {
+  light: {
+    background: '#ffffff',
+    foreground: '#0a0a0a',
+    card: '#ffffff',
+    cardForeground: '#0a0a0a',
+    popover: '#ffffff',
+    popoverForeground: '#0a0a0a',
+    primary: '#171717',
+    primaryForeground: '#fafafa',
+    secondary: '#f5f5f5',
+    secondaryForeground: '#171717',
+    muted: '#f5f5f5',
+    mutedForeground: '#737373',
+    accent: '#f5f5f5',
+    accentForeground: '#171717',
+    destructive: '#e7000b',
+    border: '#e5e5e5',
+    input: '#e5e5e5',
+    ring: '#a1a1a1',
+  },
+  dark: {
+    background: '#0a0a0a',
+    foreground: '#fafafa',
+    card: '#171717',
+    cardForeground: '#fafafa',
+    popover: '#171717',
+    popoverForeground: '#fafafa',
+    primary: '#e5e5e5',
+    primaryForeground: '#171717',
+    secondary: '#262626',
+    secondaryForeground: '#fafafa',
+    muted: '#262626',
+    mutedForeground: '#a1a1a1',
+    accent: '#262626',
+    accentForeground: '#fafafa',
+    destructive: '#ff6467',
+    border: '#ffffff1a',
+    input: '#ffffff26',
+    ring: '#737373',
+  },
+  trade: {
+    light: {
+      profit: '#00a63e',
+      loss: '#e7000b',
+      buy: '#00a63e',
+      sell: '#e7000b',
+      onBuy: '#ffffff',
+      onSell: '#ffffff',
+    },
+    dark: {
+      profit: '#05df72',
+      loss: '#ff6467',
+      buy: '#00a63e',
+      sell: '#e7000b',
+      onBuy: '#ffffff',
+      onSell: '#ffffff',
+    },
+  },
+} as const
+
+export type Palette = typeof tokens.light
+export type TradePalette = typeof tokens.trade.light
+
+/** Layout for 960x540 dp inside the TV safe area (design 5; CLAUDE.md). */
+export const spacing = { safeX: 48, safeY: 27, xs: 4, sm: 8, md: 16, lg: 24, xl: 32 } as const
+
+/** Type sizes in sp, set for a 10-foot view. */
+export const type = { title: 34, heading: 26, body: 20, caption: 16, code: 44 } as const
+
+/** The focus ring: 3 dp, and the focused element grows to 1.05. */
+export const focus = { ringWidth: 3, scale: 1.05 } as const

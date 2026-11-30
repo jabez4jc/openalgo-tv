@@ -1,0 +1,26 @@
+import type { ConfigContext } from 'expo/config'
+import createConfig from '../app.config'
+
+const config = createConfig({ config: {} } as ConfigContext)
+
+describe('app.config', () => {
+  it('is the TV app', () => {
+    expect(config.android?.package).toBe('in.openalgo.tv')
+    expect(config.name).toBe('OpenAlgo TV')
+    expect(config.version).toBe('0.1.0')
+    expect(config.android?.versionCode).toBe(1)
+    expect(config.scheme).toBe('openalgo-tv')
+    expect(config.android?.allowBackup).toBe(false)
+  })
+
+  it('builds for TV', () => {
+    expect(config.plugins).toContainEqual([
+      '@react-native-tvos/config-tv',
+      { isTV: true, androidTVRequired: true, androidTVBanner: './assets/images/tv-banner.png' },
+    ])
+  })
+
+  it('never asks for the microphone', () => {
+    expect(config.android?.blockedPermissions).toContain('android.permission.RECORD_AUDIO')
+  })
+})

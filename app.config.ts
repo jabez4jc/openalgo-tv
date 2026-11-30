@@ -1,0 +1,53 @@
+import type { ConfigContext, ExpoConfig } from 'expo/config'
+import pkg from './package.json'
+
+export default ({ config }: ConfigContext): ExpoConfig => ({
+  ...config,
+  name: 'OpenAlgo TV',
+  slug: 'openalgo-tv',
+  version: pkg.version,
+  scheme: 'openalgo-tv',
+  orientation: 'landscape',
+  icon: './assets/images/icon.png',
+  userInterfaceStyle: 'dark',
+  android: {
+    package: 'in.openalgo.tv',
+    versionCode: 1,
+    allowBackup: false,
+    // Voice search uses RecognizerIntent, never the microphone permission (design 5.6). The rest
+    // are added by libraries and used by nothing.
+    blockedPermissions: [
+      'android.permission.RECORD_AUDIO',
+      'android.permission.READ_EXTERNAL_STORAGE',
+      'android.permission.WRITE_EXTERNAL_STORAGE',
+      'android.permission.READ_MEDIA_IMAGES',
+      'android.permission.SYSTEM_ALERT_WINDOW',
+    ],
+    // The white OpenAlgo mark on black; the images arrive with the brand task.
+    adaptiveIcon: {
+      backgroundColor: '#000000',
+      foregroundImage: './assets/images/android-icon-foreground.png',
+      monochromeImage: './assets/images/android-icon-monochrome.png',
+    },
+  },
+  plugins: [
+    'expo-router',
+    [
+      'expo-splash-screen',
+      {
+        backgroundColor: '#000000',
+        image: './assets/images/splash-icon.png',
+        imageWidth: 200,
+      },
+    ],
+    [
+      '@react-native-tvos/config-tv',
+      { isTV: true, androidTVRequired: true, androidTVBanner: './assets/images/tv-banner.png' },
+    ],
+    // GWP-ASan off: its free-site stack walk faults on Hermes' own stacks (plugins/gwpAsan.js)
+    './plugins/withGwpAsanNever',
+    // Plain HTTP to an OpenAlgo server on the LAN (design 3); the URL rule in app code gates the rest.
+    ['expo-build-properties', { android: { usesCleartextTraffic: true } }],
+  ],
+  experiments: { typedRoutes: true, reactCompiler: true },
+})

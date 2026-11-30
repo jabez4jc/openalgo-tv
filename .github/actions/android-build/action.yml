@@ -1,0 +1,98 @@
+name: Android TV build
+description: Prebuild the Android TV project, assemble a release APK (debug key until the TV signing key is decided, design section 12) and check what the APK declares.
+inputs:
+  abis:
+    description: Comma-separated ABIs to build (the owner's TV is 32-bit ARM, so armeabi-v7a is required)
+    required: false
+    default: armeabi-v7a,arm64-v8a
+  artifact:
+    description: Name of the uploaded artifact
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Set up Java
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: "17"
+        cache: gradle
+        cache-dependency-path: package-lock.json
+
+    - name: Generate the Android TV project
+      shell: bash
+      env:
+        EXPO_TV: "1"
+      run: npx expo prebuild --platform android --clean --no-install
+
+    - name: Build release APK
+      shell: bash
+      working-directory: android
+      env:
+        ABIS: ${{ inputs.abis }}
+      run: ./gradlew assembleRelease -PreactNativeArchitectures="$ABIS" --no-daemon
+
+    - name: Check what the APK declares
+      shell: bash
+      run: |
+        set -euo pipefail
+        APK=android/app/build/outputs/apk/release/app-release.apk
+        TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+        WORK="$RUNNER_TEMP/apk-check"
+        mkdir -p "$WORK"
+        "$TOOLS/aapt2" dump badging "$APK" > "$WORK/badging.txt"
+        "$TOOLS/aapt2" dump xmltree --file AndroidManifest.xml "$APK" > "$WORK/manifest.txt"
+        unzip -l "$APK" > "$WORK/libs.txt"
+        grep -E '^(package|sdk|uses-feature|uses-permission|leanback-launchable-activity|launchable-activity|application:|native-code)' "$WORK/badging.txt" || true
+        echo "--- features in the manifest"
+        grep -B1 -A3 'android.software.leanback' "$WORK/manifest.txt" || true
+        echo "--- native libraries"
+        grep -oE 'lib/[^ ]+\.so' "$WORK/libs.txt" | sort || true
+        fail=0
+        need() { # need <description> <file> <fixed text that must appear in it>
+          if ! grep -qF -- "$3" "$2"; then echo "::error::APK check failed: $1 ($3)"; fail=1; fi
+        }
+        need "package, version name and version code" "$WORK/badging.txt" "package: name='in.openalgo.tv' versionCode='1' versionName='0.1.0'"
+        # The TV-only declaration (design: phones and tablets are not offered the app): leanback is
+        # required, touchscreen is not. Each uses-feature prints name then required as adjacent lines.
+        feature_required() { # feature_required <feature name> -> prints the android:required value
+          grep -A2 "\"$1\"" "$WORK/manifest.txt" | grep -o 'android:required([^=]*)=[^ ]*' | head -1 || true
+        }
+        LEANBACK=$(feature_required android.software.leanback)
+        TOUCH=$(feature_required android.hardware.touchscreen)
+        echo "leanback: $LEANBACK ; touchscreen: $TOUCH"
+        case "$LEANBACK" in *=true*|*=0xffffffff*) ;; *) echo "::error::APK check failed: android.software.leanback must be required=true (TV-only)"; fail=1 ;; esac
+        case "$TOUCH" in *=false*|*=0x0*) ;; *) echo "::error::APK check failed: android.hardware.touchscreen must be required=false"; fail=1 ;; esac
+        need "a launcher activity for the TV home screen (LEANBACK_LAUNCHER)" "$WORK/badging.txt" "leanback-launchable-activity:"
+        need "the TV banner" "$WORK/badging.txt" "banner='res/"
+        if grep -qF "android.permission.RECORD_AUDIO" "$WORK/badging.txt"; then
+          echo "::error::APK check failed: android.permission.RECORD_AUDIO is declared"; fail=1
+        fi
+        for abi in armeabi-v7a arm64-v8a; do
+          if ! grep -qE "lib/$abi/libhermes[^ ]*\.so" "$WORK/libs.txt"; then
+            echo "::error::APK check failed: no lib/$abi/libhermes*.so"; fail=1
+          fi
+        done
+        if grep -q "lib/x86" "$WORK/libs.txt"; then
+          echo "::error::APK check failed: an x86 library is present"; fail=1
+        fi
+        exit "$fail"
+
+    - name: Rename APK
+      shell: bash
+      run: |
+        VERSION=$(node -p "require('./package.json').version")
+        {
+          echo "### Android TV APK (debug key)"
+          echo "Signed with the debug key until the TV signing key is decided (design section 12)."
+        } >> "$GITHUB_STEP_SUMMARY"
+        mkdir -p dist
+        cp android/app/build/outputs/apk/release/app-release.apk "dist/openalgo-tv-${VERSION}-${GITHUB_SHA::7}-debugkey.apk"
+
+    - name: Upload APK
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: dist/*.apk
+        if-no-files-found: error
+        retention-days: 30

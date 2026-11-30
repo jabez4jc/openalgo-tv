@@ -1,4 +1,4 @@
-# Quality gates for OpenAlgo TV. The app's checks, the Android TV APK build and the TV e2e
+# Quality gates for OpenAlgo TV. The app's checks and the Android TV APK build are here; the TV e2e
 # flows join this workflow as the app is built (design section 11).
 name: CI
 
@@ -11,6 +11,11 @@ on:
 
 permissions:
   contents: read
+
+env:
+  NODE_VERSION: "26"
+  CI: "1"
+  EXPO_NO_TELEMETRY: "1"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -27,6 +32,33 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npx jest --ci
+
+      - name: Script tests
+        run: npm run test:scripts
+
+      - name: Import boundaries
+        run: npm run boundaries
+
+      - name: Expo dependency versions
+        run: npx expo install --check
 
       - name: Install gitleaks
         env:
@@ -62,3 +94,32 @@ jobs:
               print(f"{name}: contains an emoji")
           sys.exit(1 if bad else 0)
           '
+
+  android-tv:
+    name: Android TV APK
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Free disk space
+        # NDK, Gradle caches and two ABIs of native builds need roughly 10 GB.
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build APK
+        uses: ./.github/actions/android-build
+        with:
+          artifact: android-tv-apk
