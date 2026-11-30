@@ -1,5 +1,5 @@
 // The server step as the screens run it (design 5.1): check the address, then go where discovery
-// says. Copied from the phone's hook and trimmed to the TV's four routes. An answer counts only
+// says. Copied from the phone's hook and trimmed to the TV's five routes. An answer counts only
 // while the screen that asked is still there and asked nothing since: one that comes after its
 // screen has gone changes nothing and goes nowhere.
 import { type Href, useRouter } from 'expo-router'
