@@ -110,7 +110,8 @@ test('readDiscovery, start, poll: the flow end to end against the device endpoin
   expect(await h.kit.poll(e, code)).toEqual({ kind: 'pending' })
   h.fake.approve(['read:market', 'read:account'])
   const r = await h.kit.poll(e, code)
-  expect(r.kind === 'approved' && r.tokens.scopes).toEqual(['read:market', 'read:account'])
+  // the TV keeps TV_SCOPES of what was granted: never read:account
+  expect(r.kind === 'approved' && r.tokens.scopes).toEqual(['read:market'])
   expect(h.fake.stats.mcpHits).toEqual([])
 })
 

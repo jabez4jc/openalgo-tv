@@ -57,8 +57,9 @@ export const DEVICE_SCOPES = ['read:market', 'read:account', 'write:orders', 're
 export type DeviceScope = (typeof DEVICE_SCOPES)[number]
 /**
  * What the TV asks for, of whatever discovery's scopes_supported holds (design 3): market data and
- * the chart setup. Never `read:account`, never `write:orders`: the TV is charting only, so every
- * order write and every account read is refused unsent (core/auth/scopes.ts).
+ * the chart setup, and all it keeps of any grant (wire.ts). Never `read:account`, never
+ * `write:orders`: the TV is charting only, so every order write and every account read is refused
+ * unsent (core/auth/scopes.ts).
  */
 export const TV_SCOPES = ['read:market', 'read:charts'] as const satisfies readonly DeviceScope[]
 /**
@@ -147,7 +148,7 @@ export type TokenSet = {
   accessToken: string
   refreshToken: string
   expiresInS: number
-  /** The granted `scope`, in DEVICE_SCOPES order; unknown names are dropped. */
+  /** TV_SCOPES of the granted `scope`, in TV_SCOPES order; any other name is dropped (wire.ts). */
   scopes: readonly DeviceScope[]
   /** The grant's public id (`device_id`): not a secret, never logged. */
   deviceId: string

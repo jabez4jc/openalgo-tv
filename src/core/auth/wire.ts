@@ -10,7 +10,6 @@ import { log } from '~/core/log/logger'
 import {
   DEVICE_CLIENT_ID,
   DEVICE_PATHS,
-  DEVICE_SCOPES,
   type DeviceEndpoints,
   type DeviceScope,
   type PollResult,
@@ -117,10 +116,14 @@ export function requestedScopes(e: Pick<DeviceEndpoints, 'scopes'>): DeviceScope
   return TV_SCOPES.filter((s) => REQUIRED.includes(s) || e.scopes.includes(s))
 }
 
-/** The granted scopes in DEVICE_SCOPES order; names this app does not know are dropped. */
+/**
+ * The granted scopes the TV keeps: TV_SCOPES that were granted, in TV_SCOPES order. A server that
+ * grants more (`read:account`, `write:orders`) is never taken up on it, on the first token or on a
+ * refresh (defence in depth: the TV never asks for them); names this app does not know are dropped.
+ */
 function scopesOf(scope: unknown): DeviceScope[] {
   const names = typeof scope === 'string' ? scope.split(/\s+/) : []
-  return DEVICE_SCOPES.filter((s) => names.includes(s))
+  return TV_SCOPES.filter((s) => names.includes(s))
 }
 
 function tokensOf(json: unknown, receivedAt: number): TokenSet | null {

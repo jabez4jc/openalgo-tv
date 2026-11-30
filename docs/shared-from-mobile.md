@@ -58,14 +58,14 @@ client: it asks for `read:market read:charts` only, never `read:account` or `wri
 | `src/core/http/serverClock.ts` | `77b8a83` | `src/core/http/serverClock.ts` | Unchanged. |
 | `src/core/http/serverClock.test.ts` | `77b8a83` | `src/core/http/serverClock.test.ts` | Unchanged. |
 | `src/core/auth/bindings.ts` | `77b8a83` | `src/core/auth/bindings.ts` | Unchanged. |
-| `src/core/auth/contract.ts` | `77b8a83` | `src/core/auth/contract.ts` | `DEVICE_CLIENT_ID` is `'openalgo-tv'`. New `TV_SCOPES = ['read:market', 'read:charts']`. `REQUIRED_SCOPES` is `['read:market']` (the phone's also needs `read:account`, which the TV never asks for). `DeviceKit.start` takes `{ deviceName }` only: no caller chooses scopes. Docs of `check`, `deviceName`, `viewOnly` (always true on a signed-in TV). `DEVICE_SCOPES`, `DeviceScope`, `SCOPE_LABELS` and `AuthState.viewOnly` kept: they name what a server may offer or grant. |
+| `src/core/auth/contract.ts` | `77b8a83` | `src/core/auth/contract.ts` | `DEVICE_CLIENT_ID` is `'openalgo-tv'`. New `TV_SCOPES = ['read:market', 'read:charts']`, also all the TV keeps of a grant (`TokenSet.scopes`, final review fix). `REQUIRED_SCOPES` is `['read:market']` (the phone's also needs `read:account`, which the TV never asks for). `DeviceKit.start` takes `{ deviceName }` only: no caller chooses scopes. Docs of `check`, `deviceName`, `viewOnly` (always true on a signed-in TV). `DEVICE_SCOPES`, `DeviceScope`, `SCOPE_LABELS` and `AuthState.viewOnly` kept: they name what a server may offer or grant. |
 | `src/core/auth/contract.test.tsx` | `77b8a83` | `src/core/auth/contract.test.tsx` | Unchanged. |
 | `src/core/auth/control.ts` | `77b8a83` | `src/core/auth/control.ts` | Unchanged. |
 | `src/core/auth/deviceName.ts` | `77b8a83` | `src/core/auth/deviceName.ts` | `FALLBACK_DEVICE_NAME` is `'OpenAlgo TV'`; `deviceNameFrom` gives `'OpenAlgo TV (<model>)'` within 40 characters (the phone sends the bare model). |
 | `src/core/auth/discovery.ts` | `77b8a83` | `src/core/auth/discovery.ts` | Unchanged. |
 | `src/core/auth/discovery.test.ts` | `77b8a83` | `src/core/auth/discovery.test.ts` | Test changed: `clients_supported: ['openalgo-mobile']` is unusable (the phone's case was `['openalgo-tv']`); `unusable: scopes` only without `read:market`, and a server without `read:account` is on. |
 | `src/core/auth/kit.ts` | `77b8a83` | `src/core/auth/kit.ts` | `check` sends `ping` alone (the phone: `funds`, then `ping`); a 403 "Invalid openalgo apikey" from ping is the broker logged out. `FundsSchema` import removed. |
-| `src/core/auth/kit.test.ts` | `77b8a83` | `src/core/auth/kit.test.ts` | Test changed: device-name expectations are the TV's; `start` without scopes; `check` expects `ping` alone and reads the broker logged out from ping's 403; the `funds` route left the setup. |
+| `src/core/auth/kit.test.ts` | `77b8a83` | `src/core/auth/kit.test.ts` | Test changed: device-name expectations are the TV's; `start` without scopes; an approval of `read:market read:account` keeps `read:market` only; `check` expects `ping` alone and reads the broker logged out from ping's 403; the `funds` route left the setup. |
 | `src/core/auth/notice.ts` | `77b8a83` | `src/core/auth/notice.ts` | Unchanged. |
 | `src/core/auth/scopes.ts` | `77b8a83` | `src/core/auth/scopes.ts` | Unchanged. |
 | `src/core/auth/scopes.test.ts` | `77b8a83` | `src/core/auth/scopes.test.ts` | Test changed: the phone's view-only case (Trading sentence) is the TV's grant: with `TV_SCOPES` every order write and every account read is refused unsent; market reads and `ping` are sent. |
@@ -73,8 +73,8 @@ client: it asks for `read:market read:charts` only, never `read:account` or `wri
 | `src/core/auth/session.test.ts` | `77b8a83` | `src/core/auth/session.test.ts` | Unchanged. |
 | `src/core/auth/tokenStore.ts` | `77b8a83` | `src/core/auth/tokenStore.ts` | Unchanged. |
 | `src/core/auth/tokenStore.test.ts` | `77b8a83` | `src/core/auth/tokenStore.test.ts` | Unchanged. |
-| `src/core/auth/wire.ts` | `77b8a83` | `src/core/auth/wire.ts` | New `requestedScopes(e)`: `TV_SCOPES` the server offers, and always `REQUIRED_SCOPES`, so `scope` is never empty. The code request sends it; `DeviceWire.start` takes `{ deviceName }` only (the phone sends the caller's `scopes`). |
-| `src/core/auth/wire.test.ts` | `77b8a83` | `src/core/auth/wire.test.ts` | Test changed: `client_id=openalgo-tv`; the code request's `scope` is `read:market` of what the fixture offers (no `read:account`, no `write:orders`); `start` without scopes. |
+| `src/core/auth/wire.ts` | `77b8a83` | `src/core/auth/wire.ts` | New `requestedScopes(e)`: `TV_SCOPES` the server offers, and always `REQUIRED_SCOPES`, so `scope` is never empty. The code request sends it; `DeviceWire.start` takes `{ deviceName }` only (the phone sends the caller's `scopes`). `scopesOf` keeps `TV_SCOPES` of the granted `scope` (the phone keeps every `DEVICE_SCOPES` name), on the first token and on every refresh, so a server that grants `read:account` or `write:orders` is never taken up on it and the session's `onScopes` never adopts them (defence in depth, final review fix). |
+| `src/core/auth/wire.test.ts` | `77b8a83` | `src/core/auth/wire.test.ts` | Test changed: `client_id=openalgo-tv`; the code request's `scope` is `read:market` of what the fixture offers (no `read:account`, no `write:orders`); `start` without scopes; an approval granting all four keeps `read:market read:charts`. |
 | `src/core/services/connection.ts` | `77b8a83` | `src/core/services/connection.ts` | Unchanged. |
 | `src/core/services/connection.test.ts` | `77b8a83` | `src/core/services/connection.test.ts` | Unchanged. |
 | `src/core/realtime/handshake.ts` | `77b8a83` | `src/core/realtime/handshake.ts` | Unchanged. |
@@ -95,7 +95,7 @@ client: it asks for `read:market read:charts` only, never `read:account` or `wri
 | `test/fixtures/openalgo-docs/analyzer-live.json` | `77b8a83` | `test/fixtures/openalgo-docs/analyzer-live.json` | Unchanged. |
 | `test/fixtures/openalgo-docs/depth.json` | `77b8a83` | `test/fixtures/openalgo-docs/depth.json` | Unchanged. |
 
-Written for the TV (not a copy): `src/core/auth/tv.test.ts`.
+Written for the TV (not a copy): `src/core/auth/tv.test.ts` (with the scopes a TV keeps when a server grants all four).
 
 Not copied, on purpose: `src/core/credentials/lock.ts` and `lock.test.ts` (the app lock's biometrics; the TV has none),
 and `test/helpers/signedIn.ts` (only `lock.test.ts` uses it).

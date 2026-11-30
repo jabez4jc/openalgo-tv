@@ -1,16 +1,26 @@
 // The TV as a device sign-in client (design 3 and 9; CLAUDE.md "Charting only"): it signs in as
 // `openalgo-tv`, asks for market data and charts only whatever else the server offers, names
 // itself "OpenAlgo TV", and a server that does not list it as a client cannot sign it in.
+import { createProfileRepo } from '~/core/config/profile'
 import { keepExpectedLogs } from '../../../test/helpers/consoleLogs'
 import { fakeDeviceAuth, fakeDeviceCode } from '../../../test/helpers/fakeDeviceAuth'
 import { scriptedFetch } from '../../../test/helpers/fakeFetch'
 import { fakeSockets } from '../../../test/helpers/fakeSocket'
 import { memoryKV } from '../../../test/helpers/memoryKV'
-import { DEVICE_CLIENT_ID, DEVICE_SCOPES, REQUIRED_SCOPES, TV_SCOPES } from './contract'
+import {
+  DEVICE_CLIENT_ID,
+  DEVICE_SCOPES,
+  type DeviceScope,
+  REQUIRED_SCOPES,
+  TV_SCOPES,
+} from './contract'
 import { deviceNameFrom, FALLBACK_DEVICE_NAME } from './deviceName'
 import { parseDiscovery } from './discovery'
 import { createDeviceKit, type DeviceKitDeps } from './kit'
-import { requestedScopes } from './wire'
+import { refusalFor } from './scopes'
+import { createDeviceSession } from './session'
+import { createTokenStore } from './tokenStore'
+import { createDeviceWire, requestedScopes } from './wire'
 
 const ORIGIN = 'http://192.168.1.20:5000'
 
@@ -146,6 +156,103 @@ describe('the device-code request the kit sends', () => {
       'openalgo-tv',
       'openalgo-tv',
     ])
+  })
+})
+
+// Defence in depth: a server that grants more than the TV asked for (all four scopes) is never
+// taken up on it. What the poll, the saved sign-in and every refresh keep is TV_SCOPES, so order
+// writes and account reads are refused unsent.
+describe('the scopes a TV keeps are TV_SCOPES, whatever the server grants', () => {
+  const PID = 'p0123456789ab'
+
+  async function grantedAll() {
+    const fake = fakeDeviceAuth({ origin: ORIGIN, scopesSupported: [...DEVICE_SCOPES] })
+    const kv = memoryKV()
+    const secureKV = memoryKV()
+    // the kit's clock is 5 s after the epoch: the saved access token has long lapsed
+    const kit = kitOver(fake.fetch, { kv, secureKV })
+    const a = await kit.readDiscovery(ORIGIN)
+    if (a.kind !== 'on') throw new Error(`discovery is ${a.kind}`)
+    const started = await kit.start(a.endpoints, { deviceName: kit.deviceName() })
+    if (started.kind !== 'ok') throw new Error(`start is ${started.kind}`)
+    fake.approve([...DEVICE_SCOPES])
+    const polled = await kit.poll(a.endpoints, started.authorization.deviceCode)
+    if (polled.kind !== 'approved') throw new Error(`poll is ${polled.kind}`)
+    return { fake, kv, secureKV, kit, endpoints: a.endpoints, tokens: polled.tokens }
+  }
+
+  test('the approval and the saved sign-in hold read:market read:charts only', async () => {
+    const g = await grantedAll()
+    expect(g.fake.grants()[0]?.scopes).toEqual([...DEVICE_SCOPES])
+    expect(g.tokens.scopes).toEqual([...TV_SCOPES])
+    await createProfileRepo(g.kv).save({
+      id: PID,
+      restOrigin: ORIGIN,
+      wsUrl: null,
+      feedMode: 'polling',
+      httpWarningAcked: false,
+      serverVersion: '2.0.3.9',
+      serverProduct: 'web',
+      broker: null,
+      createdAt: 5_000,
+      lastFeedRetryAt: null,
+    })
+    await g.kit.save(PID, { tokens: g.tokens, endpoints: g.endpoints, deviceName: 'OpenAlgo TV' })
+    const stored = (await createProfileRepo(g.kv).load())?.auth?.scopes ?? []
+    expect(stored).toEqual([...TV_SCOPES])
+    expect(refusalFor('placeorder', stored)).toMatchObject({ kind: 'NotPermitted', status: 0 })
+    expect(refusalFor('funds', stored)).toMatchObject({ kind: 'NotPermitted', status: 0 })
+    expect(refusalFor('quotes', stored)).toBeNull()
+  })
+
+  test('a refresh that answers all four keeps TV_SCOPES, and the session refuses orders and account reads unsent', async () => {
+    const g = await grantedAll()
+    const wire = createDeviceWire({ fetch: g.fake.fetch, now: () => Date.now() })
+    const refreshed = await wire.refresh(g.endpoints, g.tokens.refreshToken)
+    expect(refreshed.kind === 'ok' && refreshed.tokens.scopes).toEqual([...TV_SCOPES])
+
+    // the session's own refresh (the stored access token has lapsed) adopts nothing wider
+    const store = createTokenStore(g.secureKV, g.kv, PID)
+    if (refreshed.kind !== 'ok') throw new Error(`refresh is ${refreshed.kind}`)
+    await store.write({
+      refresh: refreshed.tokens.refreshToken,
+      access: refreshed.tokens.accessToken,
+      expiresInS: 900,
+      receivedAt: 5_000,
+    })
+    await store.mark()
+    let held: readonly DeviceScope[] = [...TV_SCOPES]
+    const adopted: (readonly DeviceScope[])[] = []
+    const session = createDeviceSession({
+      store,
+      wire,
+      endpoints: () => g.endpoints,
+      scopes: () => held,
+      onScopes: (next) => {
+        adopted.push(next)
+        held = next
+      },
+      readDiscovery: async () => ({ kind: 'on', endpoints: g.endpoints }),
+      deviceName: () => 'OpenAlgo TV',
+      signedOut: { halt: () => {}, notice: async () => {}, leave: () => {} },
+      now: () => Date.now(),
+    })
+    try {
+      await session.unlock()
+      const before = g.fake.stats.refreshes
+      await session.requestAuth.credential('quotes', { order: false })
+      expect(g.fake.stats.refreshes).toBe(before + 1)
+      expect(adopted).toEqual([])
+      expect(held).toEqual([...TV_SCOPES])
+      await expect(
+        session.requestAuth.credential('placeorder', { order: true }),
+      ).rejects.toMatchObject({ kind: 'NotPermitted', status: 0 })
+      await expect(session.requestAuth.credential('funds', { order: false })).rejects.toMatchObject(
+        { kind: 'NotPermitted', status: 0 },
+      )
+    } finally {
+      session.dispose()
+    }
   })
 })
 

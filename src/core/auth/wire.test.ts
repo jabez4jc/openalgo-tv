@@ -249,11 +249,13 @@ describe('poll (the device-code grant)', () => {
     expect(down.kind === 'failed' && down.error.kind).toBe('Server')
   })
 
-  test('approved: the token set, scopes in DEVICE_SCOPES order, unknown names dropped', async () => {
+  test('approved: the token set, scopes kept to TV_SCOPES in their order, others dropped', async () => {
     expect(
       await poll({
         status: 200,
-        body: tokenBody({ scope: 'write:orders read:account read:market write:charts' }),
+        body: tokenBody({
+          scope: 'read:charts write:orders read:account read:market write:charts',
+        }),
       }),
     ).toEqual({
       kind: 'approved',
@@ -261,7 +263,8 @@ describe('poll (the device-code grant)', () => {
         accessToken: ACCESS,
         refreshToken: REFRESH,
         expiresInS: 900,
-        scopes: ['read:market', 'read:account', 'write:orders'],
+        // never read:account or write:orders, though granted (defence in depth)
+        scopes: ['read:market', 'read:charts'],
         deviceId: 'grant-1',
         receivedAt: T0,
       },
