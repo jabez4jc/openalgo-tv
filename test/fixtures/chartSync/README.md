@@ -32,3 +32,8 @@ layout of `p0` to `p7` with uneven column weights, the panes listed out of readi
 `p2`, and `workspace_context` a named workspace (`ws:5a1c3e7f9b2d4c6e`) whose entry for `p1`'s INFY differs from
 `grid`'s, so a pane takes its on-screen context's drawings over `grid`'s and falls back to `grid` where the context has
 none. Its manifest is what a device gets: no indicator, `vwap_bands.js` skipped as `not_on_devices`.
+
+Group `a` links intervals, so its panes share one (15m), as the web's grid keeps them: the first `state-reply-grid8.json`
+had `p0` at 5m beside `p1` and `p4` at 15m, a group the library's grid refuses whole ("linked intervals differ between
+charts", `grid-links.ts` `checkLinks`). Fixed in milestone 2 task 4, whose contract test applies each fixture's projection
+on a real grid; the grid page also turns such a group's channel off rather than lose the layout.

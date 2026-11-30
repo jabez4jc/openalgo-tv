@@ -42,7 +42,7 @@
           "id": "p0",
           "symbol": "NIFTY",
           "exchange": "NSE_INDEX",
-          "interval": "5m",
+          "interval": "15m",
           "chartType": "candlestick",
           "chart": {
             "version": 2,
