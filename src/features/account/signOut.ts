@@ -10,11 +10,14 @@ import { createDeviceWire } from '~/core/auth/wire'
 import { keylessClient } from '~/core/http/clients'
 import type { AccountDeps, SignedInProfile } from './signedIn'
 
-/** 'revoked' when OpenAlgo answered; 'unreachable' when it could not be told. Tokens are gone either way. */
+/**
+ * 'revoked' when OpenAlgo answered; 'unreachable' when a revoke was sent and failed; 'no_token' when
+ * no refresh token was held, so nothing was sent. The tokens are gone in every case.
+ */
 export async function signOut(
   profile: SignedInProfile,
   d: AccountDeps,
-): Promise<'revoked' | 'unreachable'> {
+): Promise<'revoked' | 'unreachable' | 'no_token'> {
   const auth = profile.auth
   const wire = createDeviceWire({ fetch: d.fetch, now: d.now })
   const session = createDeviceSession({
@@ -33,7 +36,7 @@ export async function signOut(
   })
   try {
     const token = await session.refreshToken()
-    const result = token ? await wire.revoke(auth.endpoints, token) : 'unreachable'
+    const result = token ? await wire.revoke(auth.endpoints, token) : 'no_token'
     await session.wipe()
     return result
   } finally {

@@ -4,11 +4,11 @@
 // all the same and the screen says so, with the device's name for the web's Connected devices page,
 // before the server step.
 import { useRouter } from 'expo-router'
-import { useRef, useState } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { useEffect, useRef, useState } from 'react'
+import { BackHandler, StyleSheet, View } from 'react-native'
 import { usePrefs } from '~/core/config/prefs'
 import { log } from '~/core/log/logger'
-import { useAccountDeps, useSignedIn } from '~/features/account/context'
+import { useAccountDeps, useSignedInState } from '~/features/account/context'
 import { SETTINGS_COPY } from '~/features/account/copy'
 import { signOut } from '~/features/account/signOut'
 import { Text } from '~/ui/Text'
@@ -35,7 +35,7 @@ export default function SettingsRoute() {
   const router = useRouter()
   const { c } = useTheme()
   const deps = useAccountDeps()
-  const profile = useSignedIn()
+  const { profile, markWiped } = useSignedInState()
   const theme = usePrefs((s) => s.theme)
   const setPrefs = usePrefs((s) => s.setPrefs)
   const [busy, setBusy] = useState(false)
@@ -44,6 +44,18 @@ export default function SettingsRoute() {
   const [unreachable, setUnreachable] = useState<string | null>(null)
   const running = useRef(false)
 
+  // The tokens are gone while the notice shows: Back does what Continue does, so no path leads
+  // back into the app group.
+  const noticeShown = unreachable !== null
+  useEffect(() => {
+    if (!noticeShown) return
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      router.replace('/server')
+      return true
+    })
+    return () => sub.remove()
+  }, [noticeShown, router])
+
   const run = async () => {
     if (running.current) return
     running.current = true
@@ -51,6 +63,7 @@ export default function SettingsRoute() {
     setError(null)
     try {
       const r = await signOut(profile, deps)
+      markWiped()
       if (r === 'unreachable') {
         setUnreachable(profile.auth.deviceName)
         setBusy(false)

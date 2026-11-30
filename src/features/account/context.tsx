@@ -1,10 +1,11 @@
 // What the signed-in screens share: the stores and fetch sign-out needs, and the signed-in profile
 // the app group loaded. Nothing here is a token.
-import { createContext, type ReactNode, useContext, useEffect, useState } from 'react'
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
 import { type AccountDeps, loadSignedIn, type SignedInProfile } from './signedIn'
 
 const AccountContext = createContext<AccountDeps | null>(null)
-const SignedInContext = createContext<SignedInProfile | null>(null)
+type SignedInValue = { profile: SignedInProfile; wiped: boolean; markWiped: () => void }
+const SignedInContext = createContext<SignedInValue | null>(null)
 
 export function AccountProvider({ deps, children }: { deps: AccountDeps; children: ReactNode }) {
   return <AccountContext.Provider value={deps}>{children}</AccountContext.Provider>
@@ -23,14 +24,25 @@ export function SignedInProvider({
   profile: SignedInProfile
   children: ReactNode
 }) {
-  return <SignedInContext.Provider value={profile}>{children}</SignedInContext.Provider>
+  // Set once the tokens are deleted: no screen of the group shows a signed-in view after that.
+  const [wiped, setWiped] = useState(false)
+  const value = useMemo(
+    () => ({ profile, wiped, markWiped: () => setWiped(true) }),
+    [profile, wiped],
+  )
+  return <SignedInContext.Provider value={value}>{children}</SignedInContext.Provider>
 }
 
 /** The signed-in profile; only screens inside the app group call it. */
 export function useSignedIn(): SignedInProfile {
-  const p = useContext(SignedInContext)
-  if (!p) throw new Error('SignedInProvider is missing')
-  return p
+  return useSignedInState().profile
+}
+
+/** The profile, whether its tokens are already deleted, and the call that says so. */
+export function useSignedInState(): SignedInValue {
+  const v = useContext(SignedInContext)
+  if (!v) throw new Error('SignedInProvider is missing')
+  return v
 }
 
 export type Boot =

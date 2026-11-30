@@ -207,6 +207,44 @@ describe('Settings', () => {
     expect(mockReplace).toHaveBeenCalledWith('/server')
   })
 
+  test('Back on the unreachable notice goes to /server and Home no longer looks signed in', async () => {
+    const s = await seedSignedIn()
+    let backs: Array<() => boolean> = []
+    jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_e, h) => {
+      backs.push(h as () => boolean)
+      return {
+        remove: () => {
+          backs = backs.filter((x) => x !== h)
+        },
+      }
+    })
+    await render(
+      <AccountProvider deps={accountDeps(s)}>
+        <SignedInProvider profile={s.profile}>
+          <HomeRoute />
+          <SettingsRoute />
+        </SignedInProvider>
+      </AccountProvider>,
+    )
+    expect(screen.getByTestId('home-signed-in')).toBeTruthy()
+    s.fake.control.failNext.set('/oauth/device/revoke', 'throw')
+    await fireEvent.press(screen.getByTestId('settings-sign-out'))
+    await screen.findByTestId('settings-unreachable')
+    expect(screen.queryByTestId('home-signed-in')).toBeNull()
+    const back = backs.at(-1)
+    expect(back?.()).toBe(true)
+    expect(mockReplace).toHaveBeenCalledWith('/server')
+  })
+
+  test('with no refresh token nothing is sent and the unreachable sentence is not shown', async () => {
+    const s = await settings()
+    s.secure.data.clear()
+    await fireEvent.press(screen.getByTestId('settings-sign-out'))
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/server'))
+    expect(s.fake.stats.revokes).toBe(0)
+    expect(screen.queryByTestId('settings-unreachable')).toBeNull()
+  })
+
   test('a store that cannot delete says so and stays on Settings', async () => {
     const s = await settings()
     jest.spyOn(s.secure, 'del').mockRejectedValue(new Error('keystore'))

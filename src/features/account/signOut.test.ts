@@ -62,3 +62,12 @@ test('the refresh token is sent to the revocation endpoint only, never logged', 
   log.mockRestore()
   warn.mockRestore()
 })
+
+test('no refresh token held: nothing is sent, and the result is not "unreachable"', async () => {
+  const s = await seedSignedIn()
+  const p = await signedInProfile(s)
+  s.secure.data.clear()
+  expect(await signOut(p, deps(s))).toBe('no_token')
+  expect(s.fake.stats.revokes).toBe(0)
+  expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(false)
+})

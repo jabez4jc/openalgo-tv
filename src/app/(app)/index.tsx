@@ -3,7 +3,7 @@
 // selectable; Settings is, and holds the first focus.
 import { useRouter } from 'expo-router'
 import { StyleSheet, View } from 'react-native'
-import { useSignedIn } from '~/features/account/context'
+import { useSignedInState } from '~/features/account/context'
 import { HOME_COPY } from '~/features/account/copy'
 import { Text } from '~/ui/Text'
 import { spacing } from '~/ui/tokens'
@@ -14,7 +14,9 @@ const hostOf = (origin: string) => origin.replace(/^https?:\/\//, '')
 
 export default function HomeRoute() {
   const router = useRouter()
-  const profile = useSignedIn()
+  const { profile, wiped } = useSignedInState()
+  // After a sign-out nothing in this group may look signed in (Back from Settings' notice).
+  if (wiped) return null
   return (
     <Screen>
       <View style={styles.bar}>
