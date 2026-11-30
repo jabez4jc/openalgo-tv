@@ -1,14 +1,29 @@
 // The TV's services container (trimmed from the phone's): one device session, the HTTP client and
-// the API over it, the live feed with its polling fallback, and the app's lifecycle. Against the
-// in-memory OpenAlgo with device sign-in; tokens are made at run time.
+// the API over it, the live feed with its polling fallback, chart sync, the minute broker check and
+// the app's lifecycle. Against the in-memory OpenAlgo with device sign-in; tokens are made at run
+// time.
+import { renderHook } from '@testing-library/react-native'
+import { createElement, type ReactNode } from 'react'
 import type { DeviceEndpoints } from '~/core/auth/contract'
+import { LONG_BACKGROUND_MS, useChartSync } from '~/core/chartsync/contract'
+import { testFiles } from '~/core/chartsync/testFiles'
 import type { ProfileAuth, ServerProfile } from '~/core/config/profile'
+import type { XhrLike } from '~/core/http/conditional'
 import { useConnection } from '~/core/services/connection'
 import { HistorySchema } from '~/market/chart/schemas'
+import fixture from '../../../test/fixtures/chartSync/state-reply.json'
 import { fakeDeviceAuth } from '../../../test/helpers/fakeDeviceAuth'
-import { AUTH_OK, fakeSockets } from '../../../test/helpers/fakeSocket'
+import type { Route } from '../../../test/helpers/fakeFetch'
+import { AUTH_OK, fakeSockets, wsError } from '../../../test/helpers/fakeSocket'
 import { memoryKV } from '../../../test/helpers/memoryKV'
-import { type AppDeps, createServices, disposeServices, type Services } from './services'
+import {
+  type AppDeps,
+  BROKER_RECHECK_MS,
+  createServices,
+  disposeServices,
+  type Services,
+  ServicesProvider,
+} from './services'
 
 const ORIGIN = 'https://algo.example.com'
 const WS_URL = 'wss://algo.example.com/ws'
@@ -17,6 +32,12 @@ const PID = 'p0123456789ab'
 const ACCOUNT_KEY = 'ab'.repeat(32)
 const T0 = Date.UTC(2026, 10, 30, 4, 30)
 
+const CS = {
+  version: 1,
+  state: `${ORIGIN}/chart-sync/api/state`,
+  modules: `${ORIGIN}/chart-sync/api/modules/`,
+  instrument: `${ORIGIN}/chart-sync/api/instrument`,
+}
 const E: DeviceEndpoints = {
   origin: ORIGIN,
   authorization: `${ORIGIN}/oauth/device/code`,
@@ -29,6 +50,58 @@ const E: DeviceEndpoints = {
 const PING_OK = {
   status: 200,
   body: { status: 'success', data: { broker: 'zerodha', message: 'pong' } },
+}
+/** Ping on a device whose account's broker is logged out: the gate's key is refused. */
+const LOGGED_OUT = { status: 403, body: { status: 'error', message: 'Invalid openalgo apikey' } }
+const ETAG = '"cs1-00000000000000000000000000000042"'
+
+/** The chart sync routes behind XMLHttpRequest: the fixture, 304 on its ETag, modules by hash. */
+function chartSyncServer() {
+  const requests: { url: string; headers: Record<string, string> }[] = []
+  const xhr = (): XhrLike => {
+    const headers: Record<string, string> = {}
+    const res: Record<string, string> = { 'content-type': 'application/json', etag: ETAG }
+    const x: XhrLike & { url: string } = {
+      url: '',
+      readyState: 0,
+      status: 0,
+      responseText: '',
+      responseType: '',
+      withCredentials: true,
+      timeout: 0,
+      onreadystatechange: null,
+      onprogress: null,
+      onload: null,
+      onerror: null,
+      ontimeout: null,
+      onabort: null,
+      open(_m, url) {
+        x.url = url
+      },
+      setRequestHeader(k, v) {
+        headers[k] = v
+      },
+      getResponseHeader: (k) => res[k.toLowerCase()] ?? null,
+      abort() {},
+      send() {
+        requests.push({ url: x.url, headers: { ...headers } })
+        const state = x.url.startsWith(`${CS.state}?`)
+        const notModified = state && headers['If-None-Match'] === ETAG
+        void Promise.resolve().then(() => {
+          ;(x as { status: number }).status = notModified ? 304 : state ? 200 : 404
+          ;(x as { responseText: string }).responseText =
+            state && !notModified ? JSON.stringify({ status: 'success', data: fixture.data }) : ''
+          x.onload?.()
+        })
+      },
+    }
+    return x
+  }
+  return {
+    xhr: jest.fn(xhr),
+    requests,
+    stateReads: () => requests.filter((r) => r.url.startsWith(CS.state)).length,
+  }
 }
 const HISTORY_OK = {
   status: 200,
@@ -47,27 +120,41 @@ const HISTORY_BODY = {
 
 const made: Services[] = []
 
-function setup() {
+type SetupOptions = {
+  /** Discovery named chart sync, and the TV binds its files and XMLHttpRequest. */
+  chartSync?: boolean
+  /** What ping answers (the broker check). */
+  ping?: Route
+  /** The live feed's address; null: the TV polls. */
+  wsUrl?: string | null
+}
+
+function setup(o: SetupOptions = {}) {
+  const wsUrl = o.wsUrl === undefined ? WS_URL : o.wsUrl
   const fake = fakeDeviceAuth({
     origin: ORIGIN,
     apiKey: ACCOUNT_KEY,
     now: () => Date.now(),
-    wsUrl: WS_URL,
+    wsUrl,
     scopesSupported: ['read:market', 'read:charts'],
-    routes: { 'POST /api/v1/ping': PING_OK, 'POST /api/v1/history': HISTORY_OK },
+    routes: { 'POST /api/v1/ping': o.ping ?? PING_OK, 'POST /api/v1/history': HISTORY_OK },
   })
   const grant = fake.signIn(['read:market', 'read:charts'])
   const auth: ProfileAuth = {
     deviceName: 'OpenAlgo TV (Shield)',
     deviceId: grant.device_id,
     scopes: ['read:market', 'read:charts'],
-    endpoints: E,
+    endpoints: {
+      ...E,
+      websocket: { url: wsUrl, reachableFromNetwork: true },
+      ...(o.chartSync ? { chartSync: CS } : {}),
+    },
     signedInAt: T0,
   }
   const profile: ServerProfile & { auth: ProfileAuth } = {
     id: PID,
     restOrigin: ORIGIN,
-    wsUrl: WS_URL,
+    wsUrl,
     feedMode: 'live',
     httpWarningAcked: false,
     serverVersion: '2.0.3.8',
@@ -92,6 +179,8 @@ function setup() {
   })
   const ws = fakeSockets()
   const onSignedOut = jest.fn()
+  const cs = chartSyncServer()
+  const files = testFiles()
   const deps: AppDeps = {
     fetch: fake.fetch,
     WebSocketImpl: ws.WebSocketImpl,
@@ -99,11 +188,12 @@ function setup() {
     kv,
     now: () => Date.now(),
     allowDevHosts: false,
+    ...(o.chartSync ? { chartSync: { files, xhr: cs.xhr, os: 'android' } } : {}),
     onSignedOut,
   }
   const s = createServices(profile, deps)
   made.push(s)
-  return { s, fake, grant, kv, secure, ws, deps, onSignedOut }
+  return { s, fake, grant, kv, secure, ws, deps, onSignedOut, cs, files }
 }
 
 /** Every frame any socket of `h` sent, parsed. */
@@ -289,4 +379,162 @@ test('a profile with no stored tokens goes to the server step, opening nothing',
   expect(h.onSignedOut).toHaveBeenCalledTimes(1)
   expect(h.ws.sockets).toHaveLength(0)
   expect(h.fake.fetch.calls).toHaveLength(0)
+})
+
+describe('chart sync in the services (chart sync design 4.3, 4.4)', () => {
+  test("coldStart calls chartSync.open('cold'): it fetches with the token right after the unlock, and applies", async () => {
+    const h = setup({ chartSync: true })
+    // the stored sign-in is read slowly, so the open is already waiting to talk when it lands
+    const read = h.secure.get.bind(h.secure)
+    h.secure.get = async (key) => {
+      await new Promise((r) => setTimeout(r, 50))
+      return read(key)
+    }
+    const open = jest.spyOn(h.s.chartSync, 'open')
+    const started = h.s.lifecycle.coldStart()
+    expect(open).toHaveBeenCalledWith('cold')
+    await flush()
+    expect(h.cs.xhr).not.toHaveBeenCalled()
+    await jest.advanceTimersByTimeAsync(50)
+    await started
+    // the unlock let the waiting open go: it never stalls waiting to talk
+    await h.s.chartSync.idle()
+    expect(h.cs.stateReads()).toBe(1)
+    expect(h.cs.requests[0]?.headers.Authorization).toBe(`Bearer ${h.grant.access_token}`)
+    for (const r of h.cs.requests) expect(JSON.stringify(r)).not.toMatch(/apikey|api_key/i)
+    expect(h.s.chartSync.getState()).toMatchObject({
+      epoch: 1,
+      status: { kind: 'synced', asOf: null },
+    })
+    expect((await h.s.chartSync.prepareGrid())?.setup.revision).toBe(42)
+  })
+
+  test('appState passes each change to chartSync.appState: back after 120 s applies again', async () => {
+    const h = setup({ chartSync: true, wsUrl: null })
+    await h.s.lifecycle.coldStart()
+    await h.s.chartSync.idle()
+    const appState = jest.spyOn(h.s.chartSync, 'appState')
+    h.s.lifecycle.appState('background')
+    await jest.advanceTimersByTimeAsync(LONG_BACKGROUND_MS)
+    h.s.lifecycle.appState('active')
+    expect(appState.mock.calls).toEqual([['background'], ['active']])
+    await h.s.chartSync.idle()
+    expect(h.cs.stateReads()).toBe(2)
+    expect(h.s.chartSync.getState().epoch).toBe(2)
+  })
+
+  test('an open held while banned starts when the ban lifts (a connection change pokes it)', async () => {
+    const h = setup({ chartSync: true, wsUrl: null })
+    await h.s.lifecycle.coldStart()
+    await h.s.chartSync.idle()
+    useConnection.getState().set({ banned: 'text' })
+    h.s.lifecycle.appState('background')
+    await jest.advanceTimersByTimeAsync(LONG_BACKGROUND_MS)
+    h.s.lifecycle.appState('active')
+    await flush()
+    expect(h.cs.stateReads()).toBe(1)
+    useConnection.getState().set({ banned: null })
+    await h.s.chartSync.idle()
+    expect(h.cs.stateReads()).toBe(2)
+    expect(h.s.chartSync.getState().epoch).toBe(2)
+  })
+
+  test('a server without chart sync sends nothing', async () => {
+    const h = setup({ chartSync: false })
+    await h.s.lifecycle.coldStart()
+    await h.s.chartSync.idle()
+    expect(h.cs.xhr).not.toHaveBeenCalled()
+    expect(h.s.chartSync.getState().status).toEqual({ kind: 'off' })
+  })
+
+  test('dispose stops it: an open still waiting for the unlock never sends', async () => {
+    const h = setup({ chartSync: true })
+    h.s.chartSync.open('cold')
+    made.splice(made.indexOf(h.s), 1)
+    disposeServices(h.s)
+    await h.s.chartSync.idle()
+    expect(h.cs.xhr).not.toHaveBeenCalled()
+  })
+
+  test('ServicesProvider provides Services.chartSync as the chart screen reads it', async () => {
+    const h = setup({ chartSync: true })
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(ServicesProvider, { value: h.s, children })
+    const { result } = await renderHook(() => useChartSync(), { wrapper })
+    expect(result.current).toBe(h.s.chartSync)
+  })
+})
+
+describe('the minute broker check (ruling M2-R6, owner 2026-11-28)', () => {
+  const pings = (h: ReturnType<typeof setup>) =>
+    h.fake.fetch.calls.filter((c) => c.url.endsWith('/api/v1/ping')).length
+
+  test('a TV left on across 03:00: one ping a minute while logged out and in front; the morning login brings the feed back and ends the checks', async () => {
+    let brokerIn = true
+    const h = setup({ ping: () => (brokerIn ? PING_OK : LOGGED_OUT) })
+    await h.s.lifecycle.coldStart()
+    await flush()
+    const sock = h.ws.last()
+    sock.serverOpen()
+    sock.serverSend(AUTH_OK)
+    await flush()
+    expect(useConnection.getState()).toMatchObject({ feed: 'live', brokerSession: 'active' })
+    // 03:00 IST: the feed says the broker is gone, and ping agrees
+    brokerIn = false
+    sock.serverSend(wsError('BROKER_ERROR', 'No broker configuration found for user'))
+    await flush()
+    expect(useConnection.getState().brokerSession).toBe('logged_out')
+    const n = pings(h)
+    const sockets = h.ws.sockets.length
+    for (let m = 1; m <= 5; m++) {
+      await jest.advanceTimersByTimeAsync(BROKER_RECHECK_MS)
+      expect(pings(h)).toBe(n + m)
+      expect(useConnection.getState().brokerSession).toBe('logged_out')
+    }
+    for (const c of h.fake.fetch.calls.filter((x) => x.url.endsWith('/api/v1/ping'))) {
+      expect(c.headers.authorization).toMatch(/^Bearer /)
+    }
+    expect(h.fake.sentAnywhere(ACCOUNT_KEY)).toBe(false)
+    // 8 a.m.: the trader logs in to the broker on the web; the next minute's check sees it
+    brokerIn = true
+    await jest.advanceTimersByTimeAsync(BROKER_RECHECK_MS)
+    expect(useConnection.getState().brokerSession).toBe('active')
+    expect(h.ws.sockets.length).toBeGreaterThan(sockets)
+    h.ws.last().serverOpen()
+    h.ws.last().serverSend(AUTH_OK)
+    await flush()
+    expect(useConnection.getState().feed).toBe('live')
+    const done = pings(h)
+    await jest.advanceTimersByTimeAsync(3 * BROKER_RECHECK_MS)
+    expect(pings(h)).toBe(done)
+    expect(h.onSignedOut).not.toHaveBeenCalled()
+  })
+
+  test('it stops in the background and runs again in front', async () => {
+    const h = setup({ ping: LOGGED_OUT, wsUrl: null })
+    await h.s.lifecycle.coldStart()
+    await flush()
+    expect(useConnection.getState().brokerSession).toBe('logged_out')
+    h.s.lifecycle.appState('background')
+    const n = pings(h)
+    await jest.advanceTimersByTimeAsync(3 * BROKER_RECHECK_MS)
+    expect(pings(h)).toBe(n)
+    // the return checks at once, then once a minute again
+    h.s.lifecycle.appState('active')
+    await flush()
+    expect(pings(h)).toBe(n + 1)
+    await jest.advanceTimersByTimeAsync(BROKER_RECHECK_MS)
+    expect(pings(h)).toBe(n + 2)
+  })
+
+  test('disposeServices ends it', async () => {
+    const h = setup({ ping: LOGGED_OUT, wsUrl: null })
+    await h.s.lifecycle.coldStart()
+    await flush()
+    made.splice(made.indexOf(h.s), 1)
+    disposeServices(h.s)
+    const n = pings(h)
+    await jest.advanceTimersByTimeAsync(5 * BROKER_RECHECK_MS)
+    expect(pings(h)).toBe(n)
+  })
 })

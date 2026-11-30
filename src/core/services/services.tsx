@@ -6,8 +6,8 @@
 //
 // OpenAlgo TV: trimmed from openalgo-mobile's. No app lock (the session is unlocked at the cold
 // start), no capability store (the feed's caps are `createWsCaps`, request fields are kept in
-// memory), no query client, no books or order events (the feed never asks for orders), no
-// minute-by-minute broker recheck and no re-probe. A broker error on the feed asks `ping`. It
+// memory), no query client, no books or order events (the feed never asks for orders) and no
+// re-probe. A broker error on the feed asks `ping`. Chart sync is driven here as on the phone. It
 // imports no native module: deps.ts binds those.
 import { createContext, type ReactNode, useContext } from 'react'
 import type { AppStateStatus } from 'react-native'
@@ -17,18 +17,22 @@ import { writeSignedOutNotice } from '~/core/auth/notice'
 import { createDeviceSession, type DeviceSession } from '~/core/auth/session'
 import { createTokenStore } from '~/core/auth/tokenStore'
 import { createDeviceWire } from '~/core/auth/wire'
+import { ChartSyncContext } from '~/core/chartsync/contract'
+import { type ChartSyncController, createChartSyncController } from '~/core/chartsync/controller'
+import type { ChartSyncFiles } from '~/core/chartsync/files'
 import {
   createProfileRepo,
   type ProfileAuth,
   profileProduct,
   type ServerProfile,
 } from '~/core/config/profile'
-import type { KV } from '~/core/config/storage'
+import { type KV, profileStorage } from '~/core/config/storage'
 import { pollNetwork } from '~/core/config/urlRules'
 import type { SecureKV } from '~/core/credentials/secureKV'
 import { createBrokerStatus } from '~/core/credentials/status'
 import { createApi, type FieldGate, type KeyedApi } from '~/core/http/api'
 import { createHttpClient, type HttpClient } from '~/core/http/client'
+import type { XhrFactory } from '~/core/http/conditional'
 import { ApiError } from '~/core/http/errors'
 import { createScheduler, type Scheduler } from '~/core/http/scheduler'
 import { log } from '~/core/log/logger'
@@ -49,7 +53,15 @@ export type AppDeps = {
   secureKV: SecureKV
   kv: KV
   now: () => number
+  /** A clock the user cannot set, for chart sync's time away (the wall clock where none). */
+  monotonicNow?: () => number
   allowDevHosts: boolean
+  /**
+   * Chart sync's platform (chart sync design 4.3, 7): the TV's files, its XMLHttpRequest and its
+   * OS. Absent, chart sync is off: nothing is fetched, stored or shown, and the grid opens on its
+   * fallback.
+   */
+  chartSync?: { files: ChartSyncFiles; xhr: XhrFactory; os: string }
   /**
    * This device's sign-in is over: the server ended it, or no tokens are stored. The tokens are
    * already deleted; the app group leaves for the server step. Called once.
@@ -87,6 +99,11 @@ export type Services = {
   store: TickStore
   polling: PollingEngine
   lifecycle: Lifecycle
+  /**
+   * Chart sync (chart sync design 4.3, 4.4): the contract's ChartSync, which ServicesProvider
+   * provides as ChartSyncContext, driven by the lifecycle here. Never sees a token.
+   */
+  chartSync: ChartSyncController
 }
 
 /** Two endpoint sets that say the same thing. */
@@ -126,6 +143,13 @@ function createFieldGate(): FieldGate {
 
 /** How long a REST outcome says whether the server can be reached (the reconnects take ~3 min). */
 const REST_EVIDENCE_MS = 300_000
+
+/**
+ * How often a logged-out broker is checked again while the app is in front (owner, 2026-11-28:
+ * "the user freshly login at 8a.m then mobile app should start functioning normally"). A TV left on
+ * the chart across OpenAlgo's 03:00 IST logout recovers after the morning broker login.
+ */
+export const BROKER_RECHECK_MS = 60_000
 
 /** A request that got no reply: a dropped connection or a timeout, not a refusal. */
 const noReply = (e: unknown) =>
@@ -204,6 +228,40 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
     polling.setAppActive(appActive && conn.getState().brokerSession !== 'logged_out')
   const startFeed = () => {
     if (session.has() && talking()) realtime.start()
+  }
+
+  /**
+   * A broker logged in on the web while the TV stays on in front: nothing else asks again (price
+   * polls stop while it is logged out, ruling 7), so while the session is logged_out and the app
+   * is in front, unlocked and talking, `broker.check()` runs once a minute: one ping, whose 403
+   * is the broker still logged out (device sign-in design 8.3). Turning active then starts the
+   * feed and resumes polling (the connection listener below). Stopped in the background, while
+   * banned or with a sign-in status, once the session is anything but logged_out, and on
+   * dispose; a check still out when the minute comes
+   * round is not joined by another. A check that gets no answer leaves the session logged_out
+   * (broker.check), so the next minute asks again.
+   */
+  let recheck: ReturnType<typeof setInterval> | null = null
+  let rechecking = false
+  const recheckWanted = () =>
+    !disposed &&
+    appActive &&
+    session.has() &&
+    talking() &&
+    conn.getState().brokerSession === 'logged_out'
+  const syncRecheck = () => {
+    if (recheckWanted()) {
+      recheck ??= setInterval(() => {
+        if (rechecking || !recheckWanted()) return
+        rechecking = true
+        void broker.check().finally(() => {
+          rechecking = false
+        })
+      }, BROKER_RECHECK_MS)
+    } else if (recheck !== null) {
+      clearInterval(recheck)
+      recheck = null
+    }
   }
 
   /** Design 7.5: a ban stops all traffic to the server until the app opens again. */
@@ -316,6 +374,27 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
     isExchangeOpen,
   })
 
+  // Chart sync (chart sync design 4.3): the device token for each read, a request only while
+  // unlocked and talking, a ban through the guard.
+  const chartSync = createChartSyncController({
+    profile: () => profile.get(),
+    storage: profileStorage(deps.kv, pid),
+    platform: deps.chartSync ?? null,
+    bearer: {
+      token: () => session.access('read'),
+      rejected: (token) => session.rejected(token),
+      accepted: (token) => session.accepted(token),
+    },
+    canSend: () => !disposed && session.has() && talking(),
+    onBan: (e) => {
+      try {
+        guard(e)
+      } catch {}
+    },
+    now: deps.now,
+    monotonicNow: deps.monotonicNow ?? deps.now,
+  })
+
   /** B11: stale styling follows the feed, the broker session and how polling is doing. */
   const syncStale = () =>
     store.setStale(
@@ -354,13 +433,23 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
         syncPolling()
       }
       if (st.brokerSession === 'active' && prev.brokerSession !== 'active') startFeed()
+      syncRecheck()
+      // A ban lifted or a sign-in working again: a chart sync open waiting to talk may start.
+      chartSync.poke()
     }),
+    () => {
+      disposed = true
+      syncRecheck()
+      chartSync.dispose()
+    },
   ]
   syncPause()
   syncStale()
 
   const lifecycle: Lifecycle = {
     async coldStart() {
+      // Every group mount is an open (chart sync design 4.4): it fetches once unlocked and talking.
+      chartSync.open('cold')
       let unlocked: boolean
       try {
         unlocked = await session.unlock()
@@ -377,10 +466,13 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
         return
       }
       syncPause()
+      // A token can be had now: the open's fetch may start (chart sync design 4.3).
+      chartSync.poke()
       if (!talking()) return
       realtime.start()
       realtime.setAppState(appActive ? 'active' : 'background')
       await broker.check()
+      syncRecheck()
     },
 
     appState(next) {
@@ -388,9 +480,11 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
       // Signed out: the group is leaving, and nothing may start again.
       if (disposed || session.isSignedOut()) return
       appActive = next === 'active'
+      chartSync.appState(next)
       syncPause()
       realtime.setAppState(next)
       syncPolling()
+      syncRecheck()
       if (!appActive || !session.has()) return
       void (async () => {
         // Design 10.2: a sign-in status is tried again once on each return to the foreground.
@@ -411,6 +505,7 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
     store,
     polling,
     lifecycle,
+    chartSync,
   }
   disposers.set(s, () => {
     disposed = true
@@ -455,8 +550,13 @@ export function usePlatformDeps(): PlatformDeps {
 
 const ServicesContext = createContext<Services | null>(null)
 
+/** The services, and their chart sync for the chart screen (useChartSync, useChartSyncState). */
 export function ServicesProvider({ value, children }: { value: Services; children: ReactNode }) {
-  return <ServicesContext.Provider value={value}>{children}</ServicesContext.Provider>
+  return (
+    <ServicesContext.Provider value={value}>
+      <ChartSyncContext.Provider value={value.chartSync}>{children}</ChartSyncContext.Provider>
+    </ServicesContext.Provider>
+  )
 }
 
 export function useServices(): Services {
