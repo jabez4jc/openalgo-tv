@@ -10,12 +10,14 @@ import { focus } from '../tokens'
 export function Focusable({
   onPress,
   preferred = false,
+  disabled = false,
   testID,
   children,
   style,
 }: {
   onPress: () => void
   preferred?: boolean
+  disabled?: boolean
   testID: string
   children: ReactNode
   style?: StyleProp<ViewStyle>
@@ -25,7 +27,8 @@ export function Focusable({
   return (
     <Pressable
       testID={testID}
-      onPress={onPress}
+      onPress={disabled ? undefined : onPress}
+      disabled={disabled}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       hasTVPreferredFocus={preferred}

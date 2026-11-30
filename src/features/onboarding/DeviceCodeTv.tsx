@@ -16,6 +16,7 @@ import {
   REQUIRED_SCOPES,
   type StartResult,
 } from '~/core/auth/contract'
+import { normalizeUserCode } from '~/core/auth/wire'
 import { userMessage } from '~/core/http/errors'
 import type { SetTimer } from '~/core/http/scheduler'
 import { log } from '~/core/log/logger'
@@ -50,6 +51,12 @@ type Stage =
 const defaultTimer: SetTimer = (fn, ms) => {
   const h = setTimeout(fn, ms)
   return () => clearTimeout(h)
+}
+
+/** 'XXXX-XXXX' whatever the server's formatting (case, dash or space). */
+function groupedCode(code: string): string {
+  const c = normalizeUserCode(code)
+  return c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : code
 }
 
 function startError(r: Exclude<StartResult, { kind: 'ok' } | { kind: 'gone' }>): Stage {
@@ -192,7 +199,9 @@ export function DeviceCodeTv({
   }, [ticking, now])
 
   const restart = () => setAttempt((n) => n + 1)
+  // While the approval is being saved the screen stays: leaving then would race the save.
   const changeServer = useEffectEvent(() => {
+    if (stage.kind === 'approved') return
     control.current?.abort()
     onChangeServer()
   })
@@ -220,7 +229,7 @@ export function DeviceCodeTv({
             </Text>
             <Text style={styles.lead}>{DEVICE_COPY.enter}</Text>
             <Text testID="device-code" variant="code" numberOfLines={1} style={styles.code}>
-              {a.userCode}
+              {groupedCode(a.userCode)}
             </Text>
           </>
         )
@@ -306,6 +315,7 @@ export function DeviceCodeTv({
           <Focusable
             testID="device-change-server"
             preferred={!canRestart}
+            disabled={stage.kind === 'approved'}
             onPress={() => changeServer()}
           >
             <Text style={styles.button}>{DEVICE_COPY.changeServer}</Text>

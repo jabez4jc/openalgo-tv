@@ -28,6 +28,9 @@ export default function DeviceRoute() {
   const [problem, setProblem] = useState<string | null>(null)
   // An approval not yet saved: leaving the screen ends it on the server, best effort.
   const unsaved = useRef<DeviceSignIn | null>(null)
+  // True once a save has begun: its own outcome decides (the panel keeps Back and Change server
+  // still meanwhile), so leaving never revokes a grant a save may still store.
+  const saving = useRef(false)
   // False once the screen is gone: a save that finishes after that goes nowhere.
   const live = useRef(true)
   useEffect(() => {
@@ -36,7 +39,7 @@ export default function DeviceRoute() {
       live.current = false
       const s = unsaved.current
       unsaved.current = null
-      if (!s) return
+      if (!s || saving.current) return
       kit.revoke(s.endpoints, s.tokens.refreshToken).catch(() => {
         log.warn('onboarding', 'could not revoke an unused sign-in')
       })
@@ -51,21 +54,24 @@ export default function DeviceRoute() {
 
   const approved = async (s: DeviceSignIn) => {
     unsaved.current = s
+    saving.current = true
     try {
       await saveSignIn(
         { origin: server.url, product: server.product, version: server.version, signIn: s },
         { kv: deps.kv, uuid: deps.uuid, now: Date.now, kit },
       )
       unsaved.current = null
+      saving.current = false
       if (live.current) router.replace('/(app)' as Href)
     } catch {
       log.warn('onboarding', 'could not save the sign-in')
-      if (!live.current) return
       // the grant is not kept: it ends on the server, and a new code is asked for
       unsaved.current = null
+      saving.current = false
       kit.revoke(s.endpoints, s.tokens.refreshToken).catch(() => {
         log.warn('onboarding', 'could not revoke an unused sign-in')
       })
+      if (!live.current) return
       setProblem(DEVICE_COPY.saveFailed)
       setPanel((n) => n + 1)
     }

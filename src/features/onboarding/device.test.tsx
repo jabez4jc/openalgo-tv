@@ -16,6 +16,14 @@ import { fakeSockets } from '../../../test/helpers/fakeSocket'
 import { memoryKV } from '../../../test/helpers/memoryKV'
 import { type Draft, OnboardingProvider } from './context'
 
+const mockQrValues: string[] = []
+jest.mock('~/ui/QrCode', () => ({
+  QrCode: ({ value, testID }: { value: string; testID?: string }) => {
+    const { Text } = require('react-native')
+    mockQrValues.push(value)
+    return <Text testID={testID}>{value}</Text>
+  },
+}))
 const mockReplace = jest.fn()
 const mockDismissTo = jest.fn()
 jest.mock('expo-router', () => ({
@@ -131,10 +139,67 @@ test('the QR value is verification_uri_complete', async () => {
   await show(kit)
   await settle()
   const r = await start.mock.results[0]?.value
-  expect(r.authorization.verificationUriComplete).toContain('user_code=')
-  expect(screen.getByTestId('device-qr').props.accessibilityLabel).toBe(
-    'QR code of the approval page',
-  )
+  const { verificationUriComplete, verificationUri, userCode } = r.authorization
+  expect(verificationUriComplete).not.toBe(verificationUri)
+  expect(verificationUriComplete).not.toBe(userCode)
+  expect(mockQrValues.at(-1)).toBe(verificationUriComplete)
+  expect(screen.getByTestId('device-qr').props.children).toBe(verificationUriComplete)
+})
+
+test('the code is grouped XXXX-XXXX whatever the server sends', async () => {
+  const { kit } = setup()
+  const real = kit.start.bind(kit)
+  jest.spyOn(kit, 'start').mockImplementation(async (e, o) => {
+    const r = await real(e, o)
+    if (r.kind !== 'ok') return r
+    const code = r.authorization.userCode.replace('-', '')
+    const uri = r.authorization.verificationUri
+    return {
+      kind: 'ok',
+      authorization: {
+        ...r.authorization,
+        userCode: code,
+        verificationUriComplete: `${uri}?user_code=${code}`,
+      },
+    }
+  })
+  await show(kit)
+  await settle()
+  expect(screen.getByTestId('device-code').props.children).toMatch(/^[A-Z]{4}-[A-Z]{4}$/)
+})
+
+test('Back and Change server do nothing while the approval is being saved; the save then navigates', async () => {
+  const { kit, fake } = setup()
+  let release: () => void = () => {}
+  const gate = new Promise<void>((r) => {
+    release = r
+  })
+  const realSave = kit.save.bind(kit)
+  jest.spyOn(kit, 'save').mockImplementation(async (pid, s) => {
+    await gate
+    await realSave(pid, s)
+  })
+  jest.spyOn(kit, 'revoke')
+  await show(kit)
+  await settle()
+  fake.approve()
+  await tick(5_000)
+  expect(screen.getByTestId('device-status').props.children).toBe('Approved. Signing in…')
+  let handled = false
+  await act(async () => {
+    handled = backHandlers[0]?.() ?? false
+  })
+  expect(handled).toBe(true)
+  await fireEvent.press(screen.getByTestId('device-change-server'))
+  expect(mockDismissTo).not.toHaveBeenCalled()
+  expect(kit.revoke).not.toHaveBeenCalled()
+  expect(mockReplace).not.toHaveBeenCalled()
+  await act(async () => {
+    release()
+    await jest.advanceTimersByTimeAsync(0)
+  })
+  expect(mockReplace).toHaveBeenCalledWith('/(app)')
+  expect(kit.revoke).not.toHaveBeenCalled()
 })
 
 test('the countdown runs from expires_in', async () => {
