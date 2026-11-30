@@ -1,0 +1,275 @@
+{
+  "status": "success",
+  "data": {
+    "format": "openalgo.chart-setup",
+    "version": 1,
+    "store_id": "7f3a9c01b2d4e6f8",
+    "revision": 43,
+    "saved_at": "2026-11-30T09:20:00Z",
+    "writer": { "library": "2.7.5", "openalgo": "2.0.3.9" },
+    "workspace_context": "ws:5a1c3e7f9b2d4c6e",
+    "workspace": {
+      "layout": {
+        "rows": 2,
+        "columns": 4,
+        "slots": [
+          { "paneId": "p0", "row": 0, "column": 0, "rowSpan": 1, "columnSpan": 1 },
+          { "paneId": "p1", "row": 0, "column": 1, "rowSpan": 1, "columnSpan": 1 },
+          { "paneId": "p2", "row": 0, "column": 2, "rowSpan": 1, "columnSpan": 1 },
+          { "paneId": "p3", "row": 0, "column": 3, "rowSpan": 1, "columnSpan": 1 },
+          { "paneId": "p4", "row": 1, "column": 0, "rowSpan": 1, "columnSpan": 1 },
+          { "paneId": "p5", "row": 1, "column": 1, "rowSpan": 1, "columnSpan": 1 },
+          { "paneId": "p6", "row": 1, "column": 2, "rowSpan": 1, "columnSpan": 1 },
+          { "paneId": "p7", "row": 1, "column": 3, "rowSpan": 1, "columnSpan": 1 }
+        ],
+        "preset": "2x4",
+        "rowWeights": [1, 1],
+        "columnWeights": [2, 1, 1, 1]
+      },
+      "activePaneId": "p6",
+      "sync": {
+        "crosshair": true,
+        "viewport": false,
+        "symbol": false,
+        "interval": false,
+        "groups": [
+          { "id": "a", "name": "Indices", "crosshair": true, "viewport": true, "symbol": false, "interval": true },
+          { "id": "b", "name": "Banks", "crosshair": true, "viewport": false, "symbol": false, "interval": false }
+        ]
+      },
+      "panes": [
+        {
+          "id": "p0",
+          "symbol": "NIFTY",
+          "exchange": "NSE_INDEX",
+          "interval": "5m",
+          "chartType": "candlestick",
+          "chart": {
+            "version": 2,
+            "grid": { "vertLines": false, "horzLines": true },
+            "indicators": [
+              { "instanceId": "i1", "indicatorId": "ema", "paneIndex": 0, "visible": true, "settings": { "length": 20 } },
+              { "instanceId": "i2", "indicatorId": "rsi", "paneIndex": 1, "visible": true, "settings": { "length": 14 } },
+              { "instanceId": "i3", "indicatorId": "openscript:rsi_div", "paneIndex": 2, "visible": true, "settings": {} },
+              { "instanceId": "i4", "indicatorId": "vwap_bands", "paneIndex": 0, "visible": true, "settings": { "width": 1 } },
+              { "instanceId": "i5", "indicatorId": "oi_feed", "paneIndex": 0, "visible": true, "settings": {} }
+            ]
+          },
+          "settings": { "canvas.grid.vertLines": false },
+          "volume": true,
+          "magnet": "weak",
+          "stay": false,
+          "comparisons": [],
+          "comparisonMode": "price",
+          "linkGroup": "a"
+        },
+        {
+          "id": "p4",
+          "symbol": "TCS",
+          "exchange": "NSE",
+          "interval": "15m",
+          "chartType": "candlestick",
+          "chart": { "version": 2, "indicators": [] },
+          "settings": {},
+          "volume": true,
+          "magnet": "off",
+          "stay": false,
+          "comparisons": [],
+          "comparisonMode": "price",
+          "linkGroup": "a"
+        },
+        {
+          "id": "p1",
+          "symbol": "INFY",
+          "exchange": "NSE",
+          "interval": "15m",
+          "chartType": "line",
+          "chart": {
+            "version": 2,
+            "indicators": [
+              { "instanceId": "j1", "indicatorId": "sma", "paneIndex": 0, "visible": true, "settings": { "length": 50 } }
+            ]
+          },
+          "settings": {},
+          "volume": false,
+          "magnet": "off",
+          "stay": true,
+          "comparisons": [],
+          "comparisonMode": "price",
+          "linkGroup": "a"
+        },
+        {
+          "id": "p5",
+          "symbol": "SBIN",
+          "exchange": "NSE",
+          "interval": "D",
+          "chartType": "candlestick",
+          "chart": { "version": 2, "indicators": [] },
+          "settings": {},
+          "volume": true,
+          "magnet": "off",
+          "stay": false,
+          "comparisons": [],
+          "comparisonMode": "price"
+        },
+        {
+          "id": "p2",
+          "symbol": "BANKNIFTY",
+          "exchange": "NSE_INDEX",
+          "interval": "5m",
+          "chartType": "candlestick",
+          "chart": { "version": 2, "indicators": [] },
+          "settings": { "widget.theme": "light", "canvas.grid.horzLines": false },
+          "volume": false,
+          "magnet": "off",
+          "stay": false,
+          "comparisons": [ { "id": "c1", "symbol": "NIFTY", "exchange": "NSE_INDEX", "visible": true } ],
+          "comparisonMode": "percent"
+        },
+        {
+          "id": "p6",
+          "symbol": "HDFCBANK",
+          "exchange": "NSE",
+          "interval": "5m",
+          "chartType": "candlestick",
+          "chart": { "version": 2, "indicators": [] },
+          "settings": {},
+          "volume": true,
+          "magnet": "off",
+          "stay": false,
+          "comparisons": [],
+          "comparisonMode": "price",
+          "linkGroup": "b"
+        },
+        {
+          "id": "p3",
+          "symbol": "RELIANCE",
+          "exchange": "NSE",
+          "interval": "1h",
+          "chartType": "candlestick",
+          "chart": { "version": 2, "indicators": [] },
+          "settings": {},
+          "volume": true,
+          "magnet": "off",
+          "stay": false,
+          "comparisons": [],
+          "comparisonMode": "price"
+        },
+        {
+          "id": "p7",
+          "symbol": "ICICIBANK",
+          "exchange": "NSE",
+          "interval": "5m",
+          "chartType": "candlestick",
+          "chart": { "version": 2, "indicators": [] },
+          "settings": {},
+          "volume": true,
+          "magnet": "off",
+          "stay": false,
+          "comparisons": [],
+          "comparisonMode": "price",
+          "linkGroup": "b"
+        }
+      ]
+    },
+    "drawings": {
+      "grid": {
+        "p0": {
+          "NSE_INDEX:NIFTY": {
+            "version": 2,
+            "drawings": [
+              { "id": "d1", "tool": "trend-line", "points": [ { "time": 1764300600, "price": 26120 }, { "time": 1764318600, "price": 26240 } ], "style": { "color": "#f23645", "lineWidth": 2 }, "paneIndex": 0, "zIndex": 1 }
+            ],
+            "groups": [ { "id": "g1", "name": "Levels", "members": ["d1", "d-gone"] } ]
+          },
+          "NSE:INFY": {
+            "version": 2,
+            "drawings": [
+              { "id": "dshared", "tool": "horizontal-line", "points": [ { "time": 1764300600, "price": 1520 } ], "style": { "color": "#2962ff" }, "paneIndex": 0, "zIndex": 1 }
+            ]
+          },
+          "NSE:SBIN": { "version": 2, "drawings": [] }
+        },
+        "p1": {
+          "NSE:INFY": {
+            "version": 2,
+            "drawings": [
+              { "id": "dgrid", "tool": "horizontal-line", "points": [ { "time": 1764300600, "price": 1530 } ], "style": { "color": "#2962ff" }, "paneIndex": 0, "zIndex": 1 }
+            ]
+          },
+          "NSE_INDEX:NIFTY": {
+            "version": 2,
+            "drawings": [
+              { "id": "d1", "tool": "trend-line", "points": [ { "time": 1764300600, "price": 26120 }, { "time": 1764318600, "price": 26240 } ], "style": { "color": "#f23645", "lineWidth": 2 }, "paneIndex": 0, "zIndex": 1 }
+            ]
+          }
+        },
+        "p6": {
+          "NSE:HDFCBANK": {
+            "version": 2,
+            "drawings": [
+              { "id": "h1", "tool": "horizontal-line", "points": [ { "time": 1764300600, "price": 1780 } ], "style": { "color": "#089981" }, "paneIndex": 0, "zIndex": 1 }
+            ]
+          }
+        }
+      },
+      "ws:5a1c3e7f9b2d4c6e": {
+        "p1": {
+          "NSE:INFY": {
+            "version": 2,
+            "drawings": [
+              { "id": "w1", "tool": "trend-line", "points": [ { "time": 1764300600, "price": 1500 }, { "time": 1764318600, "price": 1545 } ], "style": { "color": "#f23645" }, "paneIndex": 0, "zIndex": 1 }
+            ]
+          }
+        },
+        "p2": {
+          "NSE_INDEX:BANKNIFTY": {
+            "version": 2,
+            "drawings": [
+              { "id": "w2", "tool": "horizontal-line", "points": [ { "time": 1764300600, "price": 59000 } ], "style": { "color": "#e0b020" }, "paneIndex": 0, "zIndex": 1 }
+            ]
+          }
+        }
+      }
+    },
+    "drawings_changed": {
+      "grid": {
+        "p0": {
+          "NSE_INDEX:NIFTY": "2026-11-28T11:12:40Z",
+          "NSE:INFY": "2026-11-20T04:01:13Z",
+          "NSE:SBIN": "2026-11-27T10:00:00Z"
+        },
+        "p1": {
+          "NSE:INFY": "2026-11-28T10:00:00Z",
+          "NSE_INDEX:NIFTY": "2026-11-26T10:00:00Z"
+        },
+        "p6": {
+          "NSE:HDFCBANK": "2026-11-29T09:00:00Z"
+        }
+      },
+      "ws:5a1c3e7f9b2d4c6e": {
+        "p1": {
+          "NSE:INFY": "2026-11-30T09:20:00Z"
+        },
+        "p2": {
+          "NSE_INDEX:BANKNIFTY": "2026-11-30T09:10:00Z"
+        }
+      }
+    },
+    "drawings_omitted": 2,
+    "preferences": {
+      "timeframes": { "version": 1, "favorites": ["1m", "5m", "15m", "1h", "D"], "custom": [] }
+    },
+    "custom_ids": { "vwap_bands": "vwap_bands.js", "ema": "my_ema.js", "oi_feed": "oi_feed.js" },
+    "modules": {
+      "indicators": [],
+      "openscript": [
+        { "file": "rsi_div.oscript", "id": "openscript:rsi_div", "sha256": "9d4bbd0bd662f403e86258a93bc1957879c9334de57192f88202948f62185f31", "bytes": 247 }
+      ],
+      "skipped": [
+        { "file": "oi_feed.js", "reason": "contains_credential", "credential": "api_key" },
+        { "file": "vwap_bands.js", "reason": "not_on_devices" }
+      ]
+    }
+  }
+}

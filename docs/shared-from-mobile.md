@@ -82,8 +82,8 @@ client: it asks for `read:market read:charts` only, never `read:account` or `wri
 | `src/core/realtime/protocol.ts` | `77b8a83` | `src/core/realtime/protocol.ts` | Unchanged. |
 | `src/core/realtime/protocol.test.ts` | `77b8a83` | `src/core/realtime/protocol.test.ts` | Unchanged. |
 | `src/core/realtime/types.ts` | `77b8a83` | `src/core/realtime/types.ts` | Unchanged. |
-| `src/core/chartsync/contract.ts` | `77b8a83` | `src/core/chartsync/contract.ts` | Constants and state types only: `ChartRecordsCopy`, `ChartSync`, `ChartSyncContext`, `useChartSync`, `useChartSyncState` and the `~/dom` type imports removed until the chart (milestone 2) copies the whole file. |
-| `src/core/chartsync/contract.test.tsx` | `77b8a83` | `src/core/chartsync/contract.test.tsx` | Test changed: assertions that need `src/dom` (`CHART_NATIVE_PATHS`, `DROPPED_REASONS`, `MAX_VALUE`) and the React-seam cases left until the whole file is copied. |
+| `src/core/chartsync/contract.ts` | `77b8a83` | `src/core/chartsync/contract.ts` | Milestone 1 kept constants and state types only. Milestone 2, task 3 made it the TV's whole contract (see that section). |
+| `src/core/chartsync/contract.test.tsx` | `77b8a83` | `src/core/chartsync/contract.test.tsx` | Milestone 1 left out the cases that need `src/dom` and the React seams. Milestone 2, task 3 brought them back for the TV's contract (see that section). |
 | `test/helpers/memoryKV.ts` | `77b8a83` | `test/helpers/memoryKV.ts` | Unchanged. |
 | `test/helpers/fakeFetch.ts` | `77b8a83` | `test/helpers/fakeFetch.ts` | Unchanged. |
 | `test/helpers/fakeDeviceAuth.ts` | `77b8a83` | `test/helpers/fakeDeviceAuth.ts` | Unchanged since milestone 2, task 2, which put `fixedSocketAuth` and its `~/core/realtime/wsClient` type import back (milestone 1 had left them out until `wsClient` was copied). |
@@ -219,3 +219,41 @@ always false), `src/core/http/utf8.test.ts`, `src/market/chart/sources.test.ts`,
 the `PlatformProvider` in `src/app/_layout.tsx`, and in the tests: the seed's `ping` route, live-feed address and
 `platform` (`test/helpers/signedIn.ts`), the app group's services cases (`test/appRoutes.test.tsx`), and the sign-in
 cycle's platform and final unmount (`test/signInCycle.test.tsx`).
+
+## Chart sync for the grid (milestone 2, task 3)
+
+The phone's chart sync, adapted to the TV's grid (TV design 7, the plan's decision 4): the web's setup is fetched with
+the device token on every app open and projected onto the grid in memory, capped at `TV_MAX_PANES` (1 until task 7).
+The grid page saves nothing, so there is no chart-storage reset, storage gate, copy from before sync or drawing budget;
+custom JavaScript is never on.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/core/chartsync/schemas.ts` | `77b8a83` | `src/core/chartsync/schemas.ts` | Unchanged. |
+| `src/core/chartsync/schemas.test.ts` | `77b8a83` | `src/core/chartsync/schemas.test.ts` | Unchanged. |
+| `src/core/chartsync/files.ts` | `77b8a83` | `src/core/chartsync/files.ts` | Unchanged. |
+| `src/core/chartsync/memoryFiles.ts` | `77b8a83` | `src/core/chartsync/memoryFiles.ts` | Unchanged. |
+| `src/core/chartsync/bindings.ts` | `77b8a83` | `src/core/chartsync/bindings.ts` | Unchanged. |
+| `src/core/chartsync/libraryVersions.ts` | `77b8a83` | `src/core/chartsync/libraryVersions.ts` | Unchanged. |
+| `src/core/chartsync/libraryVersions.test.ts` | `77b8a83` | `src/core/chartsync/libraryVersions.test.ts` | Unchanged. It reads the installed `openalgo-charts`, so this task installs `openalgo-charts` `2.7.5` (Global Constraints; task 4 was to add it). |
+| `src/core/chartsync/testFiles.ts` | `77b8a83` | `src/core/chartsync/testFiles.ts` | Unchanged. |
+| `src/core/chartsync/modules.ts` | `77b8a83` | `src/core/chartsync/modules.ts` | `utf8Length` from `~/core/http/utf8` (the phone's `~/dom/gateway/domStorage`). |
+| `src/core/chartsync/modules.test.ts` | `77b8a83` | `src/core/chartsync/modules.test.ts` | Unchanged. |
+| `src/core/chartsync/store.ts` | `77b8a83` | `src/core/chartsync/store.ts` | No copy from before sync: `writeBeforeSync`, `readBeforeSync`, the record's `beforeSyncTaken` and `forget`'s `keepBeforeSync` removed; a server move deletes both folders whole. |
+| `src/core/chartsync/store.test.ts` | `77b8a83` | `src/core/chartsync/store.test.ts` | Test changed: the before-sync cases left with that code; the server-move case expects no file left. |
+| `src/core/chartsync/contract.ts` | `77b8a83` | `src/core/chartsync/contract.ts` | The TV's whole contract. Kept: the envelope, fetch, open and module constants, `ModuleKind`, `ChartSyncStatus`, `SkippedModule`, `ChartSyncState`, `ChartSyncContext`, `useChartSync`, `useChartSyncState`. `ChartSyncReport` gains `panesOnWeb` and `panesShown`. `ChartSync` is the grid's: `prepareGrid()`, `markTvChange()` and `syncNow()` replace `prepareChart(inst)`, `storageHandler` and `beforeSync`. New: `TV_MAX_PANES`, `GridProjection`, `GridPrepared`. Removed: `ChartRecordsCopy`, `CUSTOM_JS_PLATFORMS` and the `PROJECTION_MAX_*` storage budget. Comments say TV. |
+| `src/core/chartsync/contract.test.tsx` | `77b8a83` | `src/core/chartsync/contract.test.tsx` | Test changed: the fake `ChartSync` is the grid's; the report has the pane counts; the `MAX_VALUE`, projection budget and custom JavaScript switch assertions left with those constants; new: `TV_MAX_PANES` is 1, `LONG_BACKGROUND_MS` is 120 s. |
+| `src/core/chartsync/controller.ts` | `77b8a83` | `src/core/chartsync/controller.ts` | The apply bumps the epoch, saves `applied` and keeps `projectGrid(copy, TV_MAX_PANES)` in memory (no chart-storage reset, storage gate, settings marker, rail or before-sync copy). `prepareChart(inst)` is `prepareGrid()`: the applied projection while `synced`, `changed` or `empty` (revision 0's, with no workspace), else null; its setup has `settings: null` (the settings are per pane, in the grid), `customJs: false` and no indicator; in a run that has not applied yet (a start that cannot talk) it applies the copy on the TV. A late answer after a cold or long open is applied unless a mounted grid shows the TV's changes (`markTvChange`), then it waits as `changed` (the phone holds it whenever a chart is mounted). New `syncNow()` (a long open, resolved when it ends). No indicator module is fetched, kept or served (`readModule('indicator', …)` is always null). `admit`, `storageHandler`, `beforeSync` and `forget`'s option removed. `AppStateName` is declared here (the phone's comes from `core/credentials/lock.ts`). |
+| `src/core/chartsync/controller.test.ts` | `77b8a83` | `src/core/chartsync/controller.test.ts` | Test changed: the TV's grant (`read:market read:charts`); phone-side changes are `markTvChange()`; the storage, before-sync, settings-marker, rail and drawing-budget cases left with that code; a status that holds an applied setup (no_scope, update_app, off) answers null. New: a cold open answers its projection; the late answer after a cold start, applied and held (Review Focus 4); Sync now; started again without talking yet; `readModule('indicator', …)` always null. |
+| `src/core/chartsync/project.ts` (`instrumentKey`, `widgetInstrumentKey`) | `77b8a83` | `src/core/chartsync/projectGrid.ts` | The two key functions, unchanged; the rest of `projectGrid.ts` is new (the single-widget projection is not copied). |
+| `src/core/chartsync/project.test.ts` (the key case) | `77b8a83` | `src/core/chartsync/projectGrid.test.ts` | The key case, unchanged; the other cases are new. |
+| `test/fixtures/chartSync/README.md` | `77b8a83` | `test/fixtures/chartSync/README.md` | A paragraph for the TV's `state-reply-grid8.json` added. |
+| `test/fixtures/chartSync/state-reply.json` | `77b8a83` | `test/fixtures/chartSync/state-reply.json` | Unchanged. |
+| `test/fixtures/chartSync/modules/rsi_div.oscript` | `77b8a83` | `test/fixtures/chartSync/modules/rsi_div.oscript` | Unchanged. |
+| `test/fixtures/chartSync/modules/vwap_bands.js` | `77b8a83` | `test/fixtures/chartSync/modules/vwap_bands.js` | Unchanged. |
+
+Written for the TV (not a copy): `src/core/chartsync/projectGrid.ts` and its tests (the grid projection, `capLayout`),
+and `test/fixtures/chartSync/state-reply-grid8.json` (the shared example widened to a 2x4 layout).
+
+Not copied, on purpose: `src/core/chartsync/project.ts` beyond its two key functions (the phone's single-widget
+projection and drawing budget) and `controller.customjs.test.ts` (custom JavaScript is never on the TV).
