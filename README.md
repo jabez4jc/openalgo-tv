@@ -14,7 +14,14 @@ boxes and Fire TV), driven by the TV remote.
 
 ## Status
 
-In design. The design is in [docs/superpowers/specs/2026-11-30-openalgo-tv-design.md](docs/superpowers/specs/2026-11-30-openalgo-tv-design.md).
+Milestone 1: sign-in, in progress. The design is in [docs/superpowers/specs/2026-11-30-openalgo-tv-design.md](docs/superpowers/specs/2026-11-30-openalgo-tv-design.md).
+
+## Install on your TV
+
+1. On the TV, turn on USB debugging: Settings, System, About, press the Android TV OS build seven times; then
+   Developer options, USB debugging.
+2. Download the `android-tv-apk` artifact from a CI run.
+3. Run `node scripts/install-tv.mjs <tv-ip> <apk>` (needs `adb`), and accept "Allow debugging?" on the TV.
 
 ## Requirements
 
