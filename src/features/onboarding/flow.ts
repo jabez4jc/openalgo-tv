@@ -1,8 +1,7 @@
 // Onboarding's server step on the TV (design 5.1), as plain functions over an injected fetch.
 // Copied from the phone's flow and trimmed to what the TV decides here: read discovery at the
-// address, and for a server that has none read app-info for its version, then route by what the
-// server says. The phone's probe, version floor and feed test are not here: the TV charts only
-// and needs no capability table.
+// address, then app-info for the server's version, and route by what the server says. The phone's
+// probe and feed test are not here: the TV charts only and needs no capability table.
 import type { DeviceAvailability } from '~/core/auth/contract'
 import { discoveryProduct, readDiscovery } from '~/core/auth/discovery'
 import { MIN_SERVER_VERSION } from '~/core/config/constants'
@@ -78,8 +77,11 @@ export type ServerCheck =
   | { error: string }
 
 /**
- * Normalizes the address, reads discovery there, and for a server with none reads app-info (so
- * Desktop is known by its version and "not OpenAlgo" by no answer). Keyless throughout.
+ * Normalizes the address, reads discovery there, then app-info. For a server with no discovery
+ * app-info decides (Desktop by its version, "not OpenAlgo" by no answer, `/update` below the
+ * floor), and its failure is the error line. For one whose discovery answered it is read for the
+ * full version only (discovery's `openalgo_version` is major.minor), best effort: a failure leaves
+ * the version unknown and never changes the route. Keyless throughout.
  */
 export async function checkServer(
   input: string,
@@ -98,6 +100,8 @@ export async function checkServer(
       if (kind === 'IpBanned' && e instanceof ApiError) return { error: userMessage(e) }
       return { error: COPY.unreachable }
     }
+  } else if (availability.kind !== 'unknown') {
+    appInfo = await readAppInfo(http).catch(() => null)
   }
   const result: DiscoveryResult = { availability, appInfo }
   const route = routeForDiscovery(result)

@@ -33,6 +33,8 @@ const onDoc = {
   scopes_supported: ['read:market', 'read:charts'],
   api_bearer: true,
 }
+/** App-info, which the server step reads after discovery for the full version. */
+const APP_INFO = { 'GET /auth/app-info': json({ version: '2.0.3.9' }) }
 
 function renderScreen(
   ui: React.ReactElement,
@@ -69,17 +71,20 @@ describe('server screen', () => {
   test.each([['192.168.1.6:5000 '], ['http://192.168.1.6:5000/']])(
     'Select on Continue submits the normalized address from %j',
     async (typed) => {
-      const fetch = scriptedFetch({ [`GET ${DISCOVERY_PATH}`]: json(onDoc) })
+      const fetch = scriptedFetch({ [`GET ${DISCOVERY_PATH}`]: json(onDoc), ...APP_INFO })
       await renderScreen(<ServerRoute />, fetch)
       await fireEvent.changeText(screen.getByTestId('server-url'), typed)
       await fireEvent.press(screen.getByTestId('server-continue'))
       await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/device'))
-      expect(fetch.calls.map((c) => c.url)).toEqual([`${ORIGIN}${DISCOVERY_PATH}`])
+      expect(fetch.calls.map((c) => c.url)).toEqual([
+        `${ORIGIN}${DISCOVERY_PATH}`,
+        `${ORIGIN}/auth/app-info`,
+      ])
     },
   )
 
   test('the keyboard Done key submits too', async () => {
-    const fetch = scriptedFetch({ [`GET ${DISCOVERY_PATH}`]: json(onDoc) })
+    const fetch = scriptedFetch({ [`GET ${DISCOVERY_PATH}`]: json(onDoc), ...APP_INFO })
     await renderScreen(<ServerRoute />, fetch)
     await fireEvent.changeText(screen.getByTestId('server-url'), ORIGIN)
     await fireEvent(screen.getByTestId('server-url'), 'submitEditing')
@@ -118,7 +123,7 @@ describe('server screen', () => {
     ['turned off', { device_sign_in: false, reason: 'turned_off' }, '/device-off'],
     ['not ready', { device_sign_in: false, reason: 'server_not_ready' }, '/not-ready'],
   ])('%s routes by discovery', async (_n, body, route) => {
-    const fetch = scriptedFetch({ [`GET ${DISCOVERY_PATH}`]: json(body) })
+    const fetch = scriptedFetch({ [`GET ${DISCOVERY_PATH}`]: json(body), ...APP_INFO })
     await renderScreen(<ServerRoute />, fetch)
     await fireEvent.changeText(screen.getByTestId('server-url'), ORIGIN)
     await fireEvent.press(screen.getByTestId('server-continue'))
@@ -167,20 +172,24 @@ describe('device-off screen', () => {
   })
 
   test('Check again asks again and replaces this screen when device sign-in is on', async () => {
-    const fetch = scriptedFetch({ [`GET ${DISCOVERY_PATH}`]: json(onDoc) })
+    const fetch = scriptedFetch({ [`GET ${DISCOVERY_PATH}`]: json(onDoc), ...APP_INFO })
     await renderScreen(<DeviceOffRoute />, fetch, webOff)
     await fireEvent.press(screen.getByTestId('device-off-check'))
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/device'))
-    expect(fetch.calls.map((c) => c.url)).toEqual([`${ORIGIN}${DISCOVERY_PATH}`])
+    expect(fetch.calls.map((c) => c.url)).toEqual([
+      `${ORIGIN}${DISCOVERY_PATH}`,
+      `${ORIGIN}/auth/app-info`,
+    ])
   })
 
   test('Check again that finds it still off stays here', async () => {
     const fetch = scriptedFetch({
       [`GET ${DISCOVERY_PATH}`]: json({ device_sign_in: false, reason: 'turned_off' }),
+      ...APP_INFO,
     })
     await renderScreen(<DeviceOffRoute />, fetch, webOff)
     await fireEvent.press(screen.getByTestId('device-off-check'))
-    await waitFor(() => expect(fetch.calls.length).toBe(1))
+    await waitFor(() => expect(fetch.calls.length).toBe(2))
     await screen.findByTestId('device-off-check')
     expect(mockReplace).not.toHaveBeenCalled()
     expect(mockPush).not.toHaveBeenCalled()
@@ -222,7 +231,7 @@ describe('desktop-not-yet screen', () => {
   })
 
   test('Check again goes on when Desktop offers it', async () => {
-    const fetch = scriptedFetch({ [`GET ${DISCOVERY_PATH}`]: json(onDoc) })
+    const fetch = scriptedFetch({ [`GET ${DISCOVERY_PATH}`]: json(onDoc), ...APP_INFO })
     await renderScreen(<DesktopNotYetRoute />, fetch, desktop)
     await fireEvent.press(screen.getByTestId('desktop-not-yet-check'))
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/device'))
@@ -279,7 +288,7 @@ describe('update screen', () => {
   })
 
   test('Check again goes on once the server offers device sign-in', async () => {
-    const fetch = scriptedFetch({ [`GET ${DISCOVERY_PATH}`]: json(onDoc) })
+    const fetch = scriptedFetch({ [`GET ${DISCOVERY_PATH}`]: json(onDoc), ...APP_INFO })
     await renderScreen(<UpdateRoute />, fetch, old)
     await fireEvent.press(screen.getByTestId('update-check'))
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/device'))
