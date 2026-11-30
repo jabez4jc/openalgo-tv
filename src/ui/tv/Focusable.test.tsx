@@ -67,3 +67,16 @@ test('a style prop is kept', async () => {
   )
   expect(flat(screen.getByTestId('f')).marginTop).toBe(7)
 })
+
+test('grow={false} keeps scale 1 when focused; the 3 dp ring still shows (a pane overlay)', async () => {
+  await render(
+    <Focusable testID="f" grow={false} onPress={() => {}}>
+      <Text>Pane</Text>
+    </Focusable>,
+  )
+  await fireEvent(screen.getByTestId('f'), 'focus')
+  const on = flat(screen.getByTestId('f'))
+  expect(on.borderWidth).toBe(3)
+  expect(on.borderColor).toBe(tokens.dark.primary)
+  expect(on.transform).toEqual([{ scale: 1 }])
+})

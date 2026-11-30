@@ -57,8 +57,8 @@ export default function SettingsRoute() {
     setSignOutFocus(true)
   }, [])
 
-  // Back on the confirm is Cancel. Not while the sign-out runs: Back then leaves Settings, and Home
-  // opens the server step once the tokens are gone.
+  // Back on the confirm is Cancel. Not while the sign-out runs: Back then leaves Settings, and the
+  // chart route opens the server step once the tokens are gone.
   const backCancels = confirming && !busy
   useEffect(() => {
     if (!backCancels) return

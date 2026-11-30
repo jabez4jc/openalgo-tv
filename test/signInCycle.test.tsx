@@ -1,9 +1,9 @@
 // The sign-out -> sign-in cycle through the real routes: expo-router's renderRouter over src/app,
 // with the root layout's native deps swapped for a fake OpenAlgo (an in-memory secure store; the
-// app's own AsyncStorage KV, as the onboarding layout uses it). Home -> Settings -> Sign out
-// (confirmed) -> /server, which holds the last address -> the device screen's approval -> Home
-// says "Signed in to ..." again. It proves the (app) group remounts, so `wiped` and useBoot start
-// over, and that no step on the way is a blank screen.
+// app's own AsyncStorage KV, as the onboarding layout uses it). The chart -> Settings -> Sign out
+// (confirmed) -> /server, which holds the last address -> the device screen's approval -> the
+// chart again (ruling M2-R2: the landing screen is the chart, not M1's Home). It proves the (app)
+// group remounts, so `wiped` and useBoot start over, and that no step on the way is a blank screen.
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library'
 import type { DeviceKit } from '~/core/auth/contract'
@@ -21,6 +21,8 @@ const mockApp: {
   deps: AccountDeps | null
   platform: PlatformDeps | null
 } = { kit: null, deps: null, platform: null }
+// The grid page's own code runs in the dom project; here the chart's WebView entry renders nothing.
+jest.mock('~/features/chart/entry', () => ({ GridDom: () => null }))
 jest.mock('~/core/services/deps', () => ({
   get defaultDeviceKit() {
     return mockApp.kit
@@ -36,7 +38,8 @@ jest.mock('~/core/services/deps', () => ({
 const realFetch = globalThis.fetch
 
 beforeEach(async () => {
-  keepExpectedLogs({ info: /\[(http|device|ws)\]/ })
+  // the chart's lines too: the fake OpenAlgo has no intervals or calendar, so its defaults stand
+  keepExpectedLogs({ info: /\[(http|device|ws|chart)\]/ })
   await AsyncStorage.clear()
   usePrefs.setState({ ...PREFS_DEFAULTS })
 })
@@ -49,7 +52,7 @@ afterEach(() => {
   jest.restoreAllMocks()
 })
 
-test('sign out, then sign in again: the app group starts over and Home says where it is signed in', async () => {
+test('sign out, then sign in again: the app group starts over and the chart is the landing screen again', async () => {
   const s = await seedSignedIn({ kv: asyncStorageKV })
   mockApp.kit = s.kit
   mockApp.deps = {
@@ -66,13 +69,11 @@ test('sign out, then sign in again: the app group starts over and Home says wher
 
   const app = await renderRouter('src/app', { initialUrl: '/' })
 
-  // cold start, signed in: Home
-  expect(await screen.findByTestId('home-signed-in')).toHaveTextContent(
-    'Signed in to 192.168.1.6:5000',
-  )
+  // cold start, signed in: the chart
+  expect(await screen.findByTestId('chart-screen')).toBeTruthy()
   expect(app.getPathname()).toBe('/')
 
-  // Home -> Settings -> Sign out, confirmed
+  // the chart -> Settings (its top bar) -> Sign out, confirmed
   await fireEvent.press(screen.getByTestId('top-settings'))
   await screen.findByTestId('settings-sign-out')
   expect(app.getPathname()).toBe('/settings')
@@ -83,7 +84,7 @@ test('sign out, then sign in again: the app group starts over and Home says wher
   const field = await screen.findByTestId('server-url')
   expect(app.getPathname()).toBe('/server')
   expect(field.props.value).toBe(ORIGIN)
-  expect(screen.queryByTestId('home-signed-in')).toBeNull()
+  expect(screen.queryByTestId('chart-screen')).toBeNull()
   expect(await createTokenStore(s.secure, asyncStorageKV, s.profile.id).hasDevice()).toBe(false)
   expect(s.fake.stats.revokes).toBe(1)
   expect(s.fake.grants()[0]?.revoked).toBe(true)
@@ -97,12 +98,11 @@ test('sign out, then sign in again: the app group starts over and Home says wher
     await jest.advanceTimersByTimeAsync(6_000)
   })
 
-  // the app group again, from a fresh boot: Home is signed in, not blank
-  expect(await screen.findByTestId('home-signed-in')).toHaveTextContent(
-    'Signed in to 192.168.1.6:5000',
-  )
+  // the app group again, from a fresh boot: the chart, not blank, with the pane focused
+  expect(await screen.findByTestId('chart-screen')).toBeTruthy()
   expect(app.getPathname()).toBe('/')
-  expect(screen.getByTestId('top-settings').props.hasTVPreferredFocus).toBe(true)
+  expect(screen.getByTestId('pane-overlay').props.hasTVPreferredFocus).toBe(true)
+  expect(screen.getByTestId('top-settings').props.hasTVPreferredFocus).toBeFalsy()
   await waitFor(async () =>
     expect(await createTokenStore(s.secure, asyncStorageKV, s.profile.id).hasDevice()).toBe(true),
   )
@@ -114,5 +114,5 @@ test('sign out, then sign in again: the app group starts over and Home says wher
   // setTimeout, so the test waits for the tree to go rather than for one turn.
   jest.useRealTimers()
   await app.unmount()
-  await waitFor(() => expect(screen.queryByTestId('home-signed-in')).toBeNull())
+  await waitFor(() => expect(screen.queryByTestId('chart-screen')).toBeNull())
 })

@@ -18,9 +18,3 @@ export const SETTINGS_COPY = {
     `Could not reach OpenAlgo to sign this TV out there. It will be signed out on this TV only; remove ${quoted(name)} on the OpenAlgo web's Connected devices page.`,
   continue: 'Continue',
 } as const
-
-export const HOME_COPY = {
-  signedIn: (server: string) => `Signed in to ${server}`,
-  /** Under the top bar while its first three items cannot be selected (they take no focus). */
-  comingNext: 'Watchlist, Chart and Option chain come in the next update.',
-} as const

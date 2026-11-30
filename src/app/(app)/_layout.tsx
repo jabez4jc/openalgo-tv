@@ -1,7 +1,8 @@
-// The signed-in app group. Cold start lands here ("/" is Home): no finished sign-in goes to the
-// server address step, a signed-in TV shows Home. Back on Home leaves the app (the Android
-// default) and never signs out; this layout intercepts no Back. Settings does: Back on its sign-out
-// confirm cancels it, and Back on its could-not-reach notice goes to the server step.
+// The signed-in app group. Cold start lands here ("/" is the chart, TV design 5.3): no finished
+// sign-in goes to the server address step, a signed-in TV shows the chart. Back on the chart leaves
+// the app (the Android default) and never signs out; this layout intercepts no Back. Settings does:
+// Back on its sign-out confirm cancels it, and Back on its could-not-reach notice goes to the server
+// step.
 //
 // The group's screens run inside its services (core/services): built once the sign-in is read,
 // cold-started once, told of every AppState change, and disposed when the group unmounts. When the

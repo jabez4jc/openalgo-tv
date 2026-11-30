@@ -153,6 +153,13 @@ module.exports = {
       to: { path: DOM_CONTENT, pathNot: DOM_ENTRY },
     },
     {
+      name: 'features-dom-bridge-only',
+      severity: 'error',
+      comment: 'features reach src/dom only through dom/bridge, dom/gateway and the DOM entries.',
+      from: { path: `${SRC}features/` },
+      to: { path: `${SRC}dom/`, pathNot: [`${SRC}dom/(bridge|gateway)/`, DOM_ENTRY] },
+    },
+    {
       name: 'dom-no-dynamic-import',
       severity: 'error',
       comment:

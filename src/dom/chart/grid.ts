@@ -226,6 +226,8 @@ export function openGridPage(
     const filtered = filterWorkspace(init.workspace, setup, reg, options.intervals ?? [])
     // What was left out of the web's layout, once that layout is the one on screen.
     const dropped: PaneDropped[] = []
+    // The panes whose web chart settings the library refused a field of.
+    let settingsRefused: string[] = []
     // With a workspace, the grid starts with no instrument, so nothing loads before it lands.
     const g = createChartGrid(
       root,
@@ -238,7 +240,7 @@ export function openGridPage(
       const applied = applyWithRetry(g, filtered.workspace, custom)
       if (applied.applied) {
         dropped.push(...filtered.dropped, ...applied.dropped)
-        applyPaneSettings(g, init.settings)
+        settingsRefused = applyPaneSettings(g, init.settings)
         setOtherDrawings(g, init.drawings)
       } else {
         // the web's layout cannot be shown at all: the fallback pane, and why (and nothing of
@@ -263,6 +265,7 @@ export function openGridPage(
       csp,
       indicators: registeredIndicators().length,
       dropped: dropped.slice(0, DROPPED_MAX),
+      ...(settingsRefused.length > 0 ? { settingsRefused } : {}),
       ...(setup === null ? {} : { customJs: reg.customJs }),
       catalog: catalog(),
     }

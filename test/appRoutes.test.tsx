@@ -1,9 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { AppState, type AppStateStatus, BackHandler } from 'react-native'
 import AppLayout from '~/app/(app)/_layout'
-import HomeRoute from '~/app/(app)/index'
+import ChartRoute from '~/app/(app)/index'
 import SettingsRoute from '~/app/(app)/settings'
 import { SIGNED_OUT_NOTICE_KEY } from '~/core/auth/notice'
 import { createTokenStore } from '~/core/auth/tokenStore'
@@ -11,9 +11,8 @@ import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
 import { PingSchema } from '~/core/http/schemas'
 import { useConnection } from '~/core/services/connection'
 import { PlatformProvider, type Services } from '~/core/services/services'
-import { AccountProvider, SignedInProvider } from '~/features/account/context'
+import { AccountProvider, SignedInProvider, useSignedInState } from '~/features/account/context'
 import { SETTINGS_COPY } from '~/features/account/copy'
-import { tokens } from '~/ui/tokens'
 import { expectLog, keepExpectedLogs } from './helpers/consoleLogs'
 import { AUTH_OK } from './helpers/fakeSocket'
 import { DEVICE_NAME, seedSignedIn } from './helpers/signedIn'
@@ -31,6 +30,8 @@ jest.mock('expo-router', () => ({
     back: jest.fn(),
     dismissTo: jest.fn(),
   }),
+  // The chart screen's: in front, as the app group's first screen is.
+  useIsFocused: () => true,
   Redirect: ({ href }: { href: string }) => {
     const { Text } = require('react-native')
     return <Text testID="redirect">{href}</Text>
@@ -43,15 +44,17 @@ jest.mock('expo-router', () => ({
     return mockStack.screen ? mockStack.screen() : <Text testID="stack">stack</Text>
   },
 }))
+// The grid page's own code runs in the dom project; here the chart's WebView entry renders nothing.
+jest.mock('~/features/chart/entry', () => ({ GridDom: () => null }))
 
-/** Home with Settings pushed over it, as the app group's stack has them; Back pops Settings. */
+/** The chart with Settings pushed over it, as the app group's stack has them; Back pops Settings. */
 const popSettings = { current: () => {} }
-function HomeUnderSettings() {
+function ChartUnderSettings() {
   const [settings, setSettings] = useState(true)
   popSettings.current = () => setSettings(false)
   return (
     <>
-      <HomeRoute />
+      <ChartRoute />
       {settings ? <SettingsRoute /> : null}
     </>
   )
@@ -78,8 +81,9 @@ beforeEach(async () => {
   mockSeen.services = []
   mockStack.screen = null
   useConnection.getState().reset()
-  // the request, sign-in and feed lines (sign-out talks to the server; the app group runs a feed)
-  keepExpectedLogs({ info: /\[(http|ws|device)\]/, debug: /\[ws\]/ })
+  // the request, sign-in and feed lines (sign-out talks to the server; the app group runs a feed),
+  // and the chart's: the fake OpenAlgo has no intervals or calendar, so the chart's defaults stand
+  keepExpectedLogs({ info: /\[(http|ws|device|chart)\]/, debug: /\[ws\]/ })
   await AsyncStorage.clear()
   usePrefs.setState({ ...PREFS_DEFAULTS })
 })
@@ -125,7 +129,7 @@ describe('cold start (the app group)', () => {
     expect(mockSeen.services).toEqual([])
   })
 
-  test('a signed-in profile opens the app (Home) inside its services', async () => {
+  test('a signed-in profile opens the app (the chart) inside its services', async () => {
     const s = await seedSignedIn()
     await render(appGroup(s))
     expect(await screen.findByTestId('stack')).toBeTruthy()
@@ -198,64 +202,60 @@ describe('the services (the app group)', () => {
   })
 })
 
-describe('Home', () => {
-  async function home() {
+describe('the chart (the landing screen)', () => {
+  test('a signed-in profile opens the chart (`chart-screen`), and Settings is in its top bar', async () => {
     const s = await seedSignedIn()
+    await inAppGroup(s, () => <ChartRoute />)
+    expect(screen.getByTestId('chart-screen')).toBeTruthy()
+    expect(screen.getByTestId('chart-dom')).toBeTruthy()
+    expect(screen.queryByTestId('redirect')).toBeNull()
+    // the M1 Home line is gone with Home
+    expect(screen.queryByTestId('home-signed-in')).toBeNull()
+    expect(screen.queryByText(/come in the next update/)).toBeNull()
+    // the pane holds the first focus; Settings is one press up, in the top bar
+    expect(screen.getByTestId('pane-overlay').props.hasTVPreferredFocus).toBe(true)
+    expect(screen.getByTestId('top-settings').props.hasTVPreferredFocus).toBeFalsy()
+    await fireEvent.press(screen.getByTestId('top-settings'))
+    expect(mockPush).toHaveBeenCalledWith('/settings')
+  })
+
+  test('Back on the chart has no handler and signs nothing out', async () => {
     const backs: Array<() => boolean> = []
     jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_e, h) => {
       backs.push(h as () => boolean)
       return { remove: () => {} }
     })
-    await render(
-      <AccountProvider deps={accountDeps(s)}>
-        <SignedInProvider profile={s.profile}>
-          <HomeRoute />
-        </SignedInProvider>
-      </AccountProvider>,
-    )
-    return { s, backs }
-  }
-
-  test('says which server it is signed in to, with the top bar', async () => {
-    await home()
-    expect(screen.getByTestId('home-signed-in')).toHaveTextContent('Signed in to 192.168.1.6:5000')
-    for (const id of ['top-watchlist', 'top-chart', 'top-option-chain', 'top-settings']) {
-      expect(screen.getByTestId(id)).toBeTruthy()
-    }
-  })
-
-  test('Watchlist, Chart and Option chain are shown but not selectable; Settings opens Settings', async () => {
-    await home()
-    for (const id of ['top-watchlist', 'top-chart', 'top-option-chain']) {
-      await fireEvent.press(screen.getByTestId(id))
-    }
-    expect(mockPush).not.toHaveBeenCalled()
-    expect(screen.getByTestId('top-watchlist').props.accessibilityState?.disabled).toBe(true)
-    await fireEvent.press(screen.getByTestId('top-settings'))
-    expect(mockPush).toHaveBeenCalledWith('/settings')
-  })
-
-  test('a muted line under the top bar says Watchlist, Chart and Option chain come next', async () => {
-    await home()
-    const line = screen.getByTestId('home-coming')
-    expect(line.props.children).toBe('Watchlist, Chart and Option chain come in the next update.')
-    // muted, as the disabled items are (the theme is dark by default)
-    expect(line).toHaveStyle({ color: tokens.dark.mutedForeground })
-  })
-
-  test('Settings has the one preferred focus', async () => {
-    await home()
-    expect(screen.getByTestId('top-settings').props.hasTVPreferredFocus).toBe(true)
-    expect(screen.getByTestId('top-chart').props.hasTVPreferredFocus).toBeFalsy()
-  })
-
-  test('Back on Home is the system default: no handler, no sign-out', async () => {
-    const { s, backs } = await home()
+    const s = await seedSignedIn()
+    await inAppGroup(s, () => <ChartRoute />)
+    expect(screen.getByTestId('chart-screen')).toBeTruthy()
     expect(backs).toEqual([])
     expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(true)
     expect(s.fake.stats.revokes).toBe(0)
+    expect(mockReplace).not.toHaveBeenCalled()
+  })
+
+  test('a signed-out session never shows a blank chart: the route sends the TV to /server', async () => {
+    const s = await seedSignedIn()
+    await render(
+      <AccountProvider deps={accountDeps(s)}>
+        <SignedInProvider profile={s.profile}>
+          <WipedThenChart />
+        </SignedInProvider>
+      </AccountProvider>,
+    )
+    expect(screen.getByTestId('redirect')).toHaveTextContent('/server')
+    expect(screen.queryByTestId('chart-screen')).toBeNull()
   })
 })
+
+/** The app group's state after a sign-out (`wiped`), then the chart route. */
+function WipedThenChart() {
+  const { markWiped, wiped } = useSignedInState()
+  useEffect(() => {
+    if (!wiped) markWiped()
+  }, [markWiped, wiped])
+  return wiped ? <ChartRoute /> : null
+}
 
 describe('Settings', () => {
   async function settings(version: string | null = '2.0.3.7') {
@@ -378,7 +378,7 @@ describe('Settings', () => {
     expect(mockReplace).toHaveBeenCalledWith('/server')
   })
 
-  test('Back on the unreachable notice goes to /server and Home no longer looks signed in', async () => {
+  test('Back on the unreachable notice goes to /server and the chart no longer shows', async () => {
     const s = await seedSignedIn()
     let backs: Array<() => boolean> = []
     jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_e, h) => {
@@ -391,22 +391,22 @@ describe('Settings', () => {
     })
     await inAppGroup(s, () => (
       <>
-        <HomeRoute />
+        <ChartRoute />
         <SettingsRoute />
       </>
     ))
-    expect(screen.getByTestId('home-signed-in')).toBeTruthy()
+    expect(screen.getByTestId('chart-screen')).toBeTruthy()
     s.fake.control.failNext.set('/oauth/device/revoke', 'throw')
     await signOutConfirmed()
     await screen.findByTestId('settings-unreachable')
-    expect(screen.queryByTestId('home-signed-in')).toBeNull()
+    expect(screen.queryByTestId('chart-screen')).toBeNull()
     expect(screen.getByTestId('redirect')).toHaveTextContent('/server')
     const back = backs.at(-1)
     expect(back?.()).toBe(true)
     expect(mockReplace).toHaveBeenCalledWith('/server')
   })
 
-  test('Back while the sign-out is in flight: once the tokens are gone Home opens /server, not a blank screen', async () => {
+  test('Back while the sign-out is in flight: once the tokens are gone the chart opens /server, not a blank screen', async () => {
     const s = await seedSignedIn()
     // the revoke waits until the test lets it go, then finds no server
     let release = () => {}
@@ -420,23 +420,23 @@ describe('Settings', () => {
       }
       return s.fake.fetch(input, init)
     }
-    await inAppGroup(s, () => <HomeUnderSettings />, fetch)
+    await inAppGroup(s, () => <ChartUnderSettings />, fetch)
     await signOutConfirmed()
     expect(screen.getByTestId('settings-confirm-sign-out')).toHaveTextContent(
       SETTINGS_COPY.signingOut,
     )
-    // Back pops Settings while the revoke is out: Home is on screen again
+    // Back pops Settings while the revoke is out: the chart is on screen again
     await act(async () => popSettings.current())
     expect(screen.queryByTestId('settings-confirm-sign-out')).toBeNull()
-    expect(screen.getByTestId('home-signed-in')).toBeTruthy()
+    expect(screen.getByTestId('chart-screen')).toBeTruthy()
     await act(async () => release())
     await waitFor(async () =>
       expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(false),
     )
-    // nothing signed in shows, and Home sends the TV to the server step itself (Settings, gone,
-    // could not show its notice or navigate)
+    // nothing signed in shows, and the chart route sends the TV to the server step itself
+    // (Settings, gone, could not show its notice or navigate)
     expect(await screen.findByTestId('redirect')).toHaveTextContent('/server')
-    expect(screen.queryByTestId('home-signed-in')).toBeNull()
+    expect(screen.queryByTestId('chart-screen')).toBeNull()
     expect(mockReplace).not.toHaveBeenCalled()
   })
 

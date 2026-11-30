@@ -213,6 +213,11 @@ export type GridReady = {
   csp: boolean
   indicators: number
   dropped: PaneDropped[]
+  /**
+   * The panes whose web chart settings the TV could not apply in full (a field the library
+   * refused; the pane's other fields still apply); absent when every one applied.
+   */
+  settingsRefused?: string[]
   /** The custom JavaScript check (chart sync); absent without a setup. */
   customJs?: CustomJsProbe
   catalog: Catalog

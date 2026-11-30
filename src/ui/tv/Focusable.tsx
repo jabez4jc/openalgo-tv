@@ -5,12 +5,14 @@ import { focus } from '../tokens'
 
 /**
  * A TV-focusable control: Select presses it, and while it has focus it shows a 3 dp ring in the
- * theme's focus colour and grows to 1.05. `preferred` takes the screen's initial focus.
+ * theme's focus colour and grows to 1.05 (`grow={false}` keeps it at its size: a chart pane's
+ * overlay, which must stay on its cell). `preferred` takes the screen's initial focus.
  */
 export function Focusable({
   onPress,
   preferred = false,
   disabled = false,
+  grow = true,
   testID,
   children,
   style,
@@ -18,6 +20,7 @@ export function Focusable({
   onPress: () => void
   preferred?: boolean
   disabled?: boolean
+  grow?: boolean
   testID: string
   children: ReactNode
   style?: StyleProp<ViewStyle>
@@ -37,7 +40,7 @@ export function Focusable({
         style,
         {
           borderColor: focused ? t.focus : 'transparent',
-          transform: [{ scale: focused ? focus.scale : 1 }],
+          transform: [{ scale: focused && grow ? focus.scale : 1 }],
         },
       ]}
     >

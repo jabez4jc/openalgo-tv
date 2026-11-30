@@ -435,6 +435,40 @@ test("the web's pane settings apply (vertical grid lines off) and an unknown key
   expect(page.errors()).toEqual([])
 })
 
+test('a pane whose web chart settings the TV refuses in part is named in `ready.settingsRefused`; its other fields land', async () => {
+  const init = fixtureGridInit()
+  // the library refuses one field's write on p1 (horizontal grid lines off); p0's settings apply
+  const real = Chart.prototype.setGridOptions
+  jest.spyOn(Chart.prototype, 'setGridOptions').mockImplementation(function (
+    this: Chart,
+    o: Parameters<Chart['setGridOptions']>[0],
+  ) {
+    if (o.horzLines === false) throw new Error('refused')
+    return real.call(this, o)
+  })
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, {
+    ...init,
+    settings: {
+      ...init.settings,
+      p1: { 'canvas.grid.horzLines': false, 'canvas.grid.vertLines': false },
+    },
+  } as unknown as JSONValue)
+  await waitFor(page.ready)
+  expect(page.info().settingsRefused).toEqual(['p1'])
+  expect(page.cell('p1').widget.chart.gridOptions()).toMatchObject({ vertLines: false })
+  // a refused setting is not a load failure: no error, every pane ready
+  expect(page.errors()).toEqual([])
+  expect(page.info().panes.map((p) => p.status)).toEqual(['ready', 'ready'])
+})
+
+test('a grid whose settings all apply sends no `settingsRefused`', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  expect(page.info()).not.toHaveProperty('settingsRefused')
+})
+
 test("a pane saved with widget.theme light still draws BUY green and SELL red in the TV's dark scheme", async () => {
   const init = fixtureGridInit()
   const ws = clone(init.workspace) as Obj & { panes: Array<Obj & { settings: Obj }> }

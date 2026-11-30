@@ -1,0 +1,62 @@
+// The chart screen's words (TV design 5.3). The sync line's sentences are the phone's
+// (features/chart/hooks/useChartSetupNote.ts SETUP_COPY), with "phone" changed to "TV".
+import type { ChartSyncStatus } from '~/core/chartsync/contract'
+import { istClock, istDate } from '~/core/realtime/marketHours'
+import type { Catalog, PaneInfo } from '~/dom/bridge/protocol'
+
+/** A page not ready in time, or one whose first load failed without a message. */
+export const TIMEOUT_COPY = "The chart didn't load."
+/** The OS killed the WebView's renderer. */
+export const GONE_COPY = 'The chart was closed to free memory.'
+
+export const CHART_COPY = {
+  reload: 'Reload',
+  settings: 'Settings',
+  loading: 'Loading the chart…',
+  synced: 'Chart setup comes from OpenAlgo web',
+  syncedAsOf: (ms: number) =>
+    `Chart setup comes from OpenAlgo web, as fetched on ${fetchedWhen(ms)}`,
+  waiting: 'Chart setup from OpenAlgo web will appear when OpenAlgo can be reached',
+  empty: 'Open the chart on OpenAlgo web once to bring its setup here',
+  changed: 'Chart setup changed on OpenAlgo web. Open the app again to see it.',
+  noScope:
+    'This device was not allowed to read charts. Sign it out and sign it in again with Charts ticked.',
+  updateApp: 'Update the app to use your chart setup from OpenAlgo web',
+} as const
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** '28 Nov at 4:42 pm', in IST. */
+export function fetchedWhen(ms: number): string {
+  const [, m, d] = istDate(ms).split('-')
+  const { hh, mm } = istClock(ms)
+  const h12 = hh % 12 === 0 ? 12 : hh % 12
+  return `${Number(d)} ${MONTHS[Number(m) - 1] ?? '?'} at ${h12}:${String(mm).padStart(2, '0')} ${hh < 12 ? 'am' : 'pm'}`
+}
+
+/** What the top bar says of chart sync: null where it is off (an older server, no provider). */
+export function syncLine(status: ChartSyncStatus | null): string | null {
+  if (status === null) return null
+  switch (status.kind) {
+    case 'off':
+      return null
+    case 'no_scope':
+      return status.message ?? CHART_COPY.noScope
+    case 'update_app':
+      return CHART_COPY.updateApp
+    case 'waiting':
+      return CHART_COPY.waiting
+    case 'empty':
+      return CHART_COPY.empty
+    case 'changed':
+      return CHART_COPY.changed
+    case 'synced':
+      return status.asOf === null ? CHART_COPY.synced : CHART_COPY.syncedAsOf(status.asOf)
+  }
+}
+
+/** A pane as the top bar names it: `NIFTY · 5m · Candles` (the chart type by the catalog's name). */
+export function paneLine(pane: PaneInfo, catalog: Catalog | null): string {
+  const type = catalog?.chartTypes.find((t) => t.id === pane.chartType)?.name ?? pane.chartType
+  return [pane.symbol, pane.interval, type].filter((part) => part !== '').join(' · ')
+}

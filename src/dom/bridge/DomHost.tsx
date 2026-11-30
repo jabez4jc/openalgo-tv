@@ -1,0 +1,264 @@
+// The native side of a DOM page (design 7.7): the one function the page may call (`bridge`, every
+// message checked with zod), the outbox that feeds the page once it has loaded, and the WebView
+// settings it runs with.
+//
+// Design 7.7 also limits the WebView's origins and file access. @expo/dom-webview cannot: it
+// ignores originWhitelist and allowFileAccess*, and file access is always on
+// (DomWebView.types.d.ts:222-236). The page's CSP and link guard (src/dom/web) carry that limit,
+// and the 0.2.0 device test checks it.
+//
+// OpenAlgo TV (design 6.1): the grid page sends requests, aborts, socket frames and events only
+// (no storage, no intent), and every link it sends is refused and logged: a TV has no browser to
+// open it in, and the page has no link worth leaving the chart for. Nothing is toasted.
+import type { DOMProps } from 'expo/dom'
+import {
+  type ComponentType,
+  type JSX,
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from 'react'
+import { StyleSheet, View } from 'react-native'
+import { log } from '~/core/log/logger'
+import type { Outbox } from './outbox'
+import type {
+  DomEntryProps,
+  DomEvent,
+  DomHandle,
+  DomReply,
+  DomRequest,
+  DomSocketMsg,
+  DomToNative,
+  JSONValue,
+  NativeToDom,
+} from './protocol'
+import { parseDomToNative } from './schemas'
+
+export type DomHandlers = {
+  request?: (r: DomRequest, signal: AbortSignal) => Promise<DomReply>
+  socket?: (m: DomSocketMsg) => void
+  event?: (e: DomEvent) => void
+}
+
+export const REFUSED_REPLY: DomReply = {
+  status: 400,
+  body: { status: 'error', message: 'Refused by the app' },
+}
+export const ACCEPTED_REPLY: DomReply = { status: 202, body: null }
+
+const WARN_EVERY_MS = 10_000
+const KINDS: ReadonlySet<string> = new Set(['request', 'abort', 'socket', 'event'])
+
+// The page owns every gesture, so the WebView neither scrolls nor bounces (both iOS only).
+// overScrollMode is not an @expo/dom-webview prop: a documented no-op, kept for parity.
+const WEBVIEW_DEFAULTS = {
+  scrollEnabled: false,
+  bounces: false,
+  overScrollMode: 'never',
+  matchContents: false,
+  unstable_useExpoModulesBridge: false,
+  webviewDebuggingEnabled: __DEV__,
+}
+
+/** The kind to name in a refusal: one of the protocol's, never a string the page made up. */
+function kindOf(raw: unknown): string {
+  const kind =
+    typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+      ? (raw as { kind?: unknown }).kind
+      : undefined
+  return typeof kind === 'string' && KINDS.has(kind) ? kind : 'message'
+}
+
+type Live = { handlers: DomHandlers; onGone: () => void }
+
+/** At most one line per 10 s, and never the page's payload. */
+function limitedWarn() {
+  let last = Number.NEGATIVE_INFINITY
+  return (msg: string, e?: unknown) => {
+    const now = Date.now()
+    if (now - last < WARN_EVERY_MS) return
+    last = now
+    if (e === undefined) log.warn('dom', msg)
+    else log.warn('dom', msg, e)
+  }
+}
+
+/** One host's state. It lives as long as the host: a remount (a new `key`) makes a new one. It
+ *  keeps the outbox it was made with for its whole life. */
+function createHost(initial: Live, outbox: Outbox) {
+  let live = initial
+  let loaded = false
+  let outboxWarned = false
+  const inflight = new Map<number, AbortController>()
+  // The page's ref. Expo's wrapper fills a ref only while it is null and never clears it (spike
+  // CHANGES.chart.md §9), so each host starts its own at null: a remounted page never inherits
+  // the dead WebView's proxy.
+  const handle: { current: DomHandle | null } = { current: null }
+
+  // Refusals and handler failures have a limit each, so a flood of malformed messages cannot hide
+  // a failed request.
+  const warnRefused = limitedWarn()
+  const warnFailed = limitedWarn()
+  const refuse = (what: string): DomReply => {
+    warnRefused(`refused ${what}`)
+    return REFUSED_REPLY
+  }
+
+  // The proxy answers `deliver` only once the page has registered its handle, so until then the
+  // batch stays queued (preflight conflict 12).
+  const deliver = (batch: NativeToDom[]): boolean => {
+    const page = handle.current
+    if (typeof page?.deliver !== 'function') return false
+    page.deliver(batch)
+    return true
+  }
+
+  async function request(m: DomRequest): Promise<DomReply> {
+    const handler = live.handlers.request
+    if (!handler || inflight.has(m.rid)) return refuse('request')
+    const ctl = new AbortController()
+    inflight.set(m.rid, ctl)
+    try {
+      return await handler(m, ctl.signal)
+    } catch (e) {
+      // The page gave up on it and is not waiting for the answer.
+      if (ctl.signal.aborted) return REFUSED_REPLY
+      throw e
+    } finally {
+      if (inflight.get(m.rid) === ctl) inflight.delete(m.rid)
+    }
+  }
+
+  function event(e: DomEvent): DomReply {
+    // Every link: nothing opens, the screen never hears of it, and the log never names it.
+    if (e.name === 'link') return refuse('link')
+    if (e.name === 'loaded') {
+      loaded = true
+      outbox.attach(deliver)
+    }
+    live.handlers.event?.(e)
+    return ACCEPTED_REPLY
+  }
+
+  async function route(m: DomToNative): Promise<DomReply> {
+    const h = live.handlers
+    switch (m.kind) {
+      case 'request':
+        return request(m)
+      case 'abort':
+        inflight.get(m.rid)?.abort()
+        inflight.delete(m.rid)
+        return ACCEPTED_REPLY
+      case 'socket':
+        if (!h.socket) return refuse('socket')
+        h.socket(m)
+        return ACCEPTED_REPLY
+      case 'event':
+        return event(m)
+    }
+  }
+
+  return {
+    handle,
+    /** The page's only action. A handler's error never reaches the page (its message or stack
+     *  could carry what the WebView must not hold); the page gets the refusal. */
+    async bridge(raw: JSONValue): Promise<JSONValue> {
+      const parsed = parseDomToNative(raw)
+      if (!parsed.success) return refuse(kindOf(raw))
+      try {
+        return await route(parsed.data)
+      } catch (e) {
+        warnFailed(`failed ${parsed.data.kind}`, e)
+        return REFUSED_REPLY
+      }
+    },
+    gone() {
+      loaded = false
+      outbox.detach()
+      live.onGone()
+    },
+    update(next: Live, nextOutbox: Outbox) {
+      live = next
+      if (__DEV__ && nextOutbox !== outbox && !outboxWarned) {
+        outboxWarned = true
+        log.warn('dom', 'DomHost keeps its first outbox: give the host a new key to change it')
+      }
+    },
+    // React may run the cleanup and the setup again on the same host (StrictMode, Activity), so
+    // the setup re-attaches a page that had loaded. The cleanup stops deliveries and aborts what
+    // is in flight.
+    mount(): () => void {
+      if (loaded) outbox.attach(deliver)
+      return () => {
+        outbox.detach()
+        for (const c of inflight.values()) c.abort()
+        inflight.clear()
+      }
+    },
+  }
+}
+
+export type DomHostProps<P extends object> = {
+  /** The page's 'use dom' entry; constant for the host's life. */
+  Dom: ComponentType<P & DomEntryProps>
+  /** What the page gets as props: JSON, as expo sends it. An equal object is the same props. */
+  props: P
+  handlers: DomHandlers
+  /** Constant for the host's life, as `Dom` is: the host attaches and detaches the outbox it got
+   *  first and ignores a new one (with a warning in development). A new outbox needs a new `key`. */
+  outbox: Outbox
+  /** Added to the WebView defaults; pass a constant, since a new object re-renders the page. */
+  webview?: Partial<DOMProps>
+  testID: string
+  onGone: () => void
+}
+
+function DomHostView<P extends object>({
+  Dom,
+  props,
+  handlers,
+  outbox,
+  webview,
+  testID,
+  onGone,
+}: DomHostProps<P>): JSX.Element {
+  const [host] = useState(() => createHost({ handlers, onGone }, outbox))
+  useLayoutEffect(() => {
+    host.update({ handlers, onGone }, outbox)
+  }, [host, handlers, outbox, onGone])
+  useEffect(() => host.mount(), [host])
+
+  // Expo's wrapper re-sends every prop, and the page re-renders its whole tree, each time the
+  // page element renders (spike CHANGES.chart.md §9). So the element stays the same until what the
+  // page sees changes. Props go through JSON as expo marshals them: an equal object is the same
+  // props, and no function but `bridge` reaches the page (design 7.7: only the typed actions).
+  const json = JSON.stringify(props)
+  const pageProps = useMemo(() => JSON.parse(json) as P, [json])
+  const dom = useMemo<DOMProps>(
+    () => ({
+      ...WEBVIEW_DEFAULTS,
+      ...webview,
+      unstable_useExpoModulesBridge: false,
+      onRenderProcessGone: host.gone,
+      onContentProcessDidTerminate: host.gone,
+    }),
+    [webview, host],
+  )
+  const page = useMemo(
+    () => <Dom {...pageProps} bridge={host.bridge} dom={dom} ref={host.handle} />,
+    [Dom, pageProps, dom, host],
+  )
+  return (
+    <View testID={testID} style={styles.fill}>
+      {page}
+    </View>
+  )
+}
+
+/** Hosts one DOM page. Wrapped in `memo`; a parent that re-renders with equal props does not
+ *  re-render the page. */
+export const DomHost = memo(DomHostView) as typeof DomHostView
+
+const styles = StyleSheet.create({ fill: { flex: 1 } })

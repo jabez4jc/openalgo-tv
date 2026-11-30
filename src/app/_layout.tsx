@@ -6,7 +6,7 @@ import { PlatformProvider } from '~/core/services/services'
 import { AccountProvider } from '~/features/account/context'
 import { ThemeProvider, useTheme } from '~/ui/theme'
 
-// Routing by sign-in: "/" is Home in the (app) group, whose layout sends a TV with no finished
+// Routing by sign-in: "/" is the chart in the (app) group, whose layout sends a TV with no finished
 // sign-in to /server (onboarding); a finished approval replaces to /(app). The app group builds its
 // services from the platform provided here.
 function Routes() {

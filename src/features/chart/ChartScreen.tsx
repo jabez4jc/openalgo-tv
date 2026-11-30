@@ -1,0 +1,95 @@
+// The chart, the signed-in TV's landing screen (TV design 5.3, 6): the top bar (44 dp) over the
+// grid page, inside the TV safe area. The page runs in one WebView (DomHost) fed over the bridge
+// (useGridPage, useGridGateway); a transparent overlay over it holds the focus, since the WebView
+// never takes it. While the page loads, a cover hides it; a page that cannot be shown gives its
+// message and Reload, which has the focus. The screen holds chart sync's chartMounted while it is
+// mounted, so a newer revision a late fetch finds is held while the TV's changes are on screen.
+import { useRouter } from 'expo-router'
+import { type JSX, useEffect, useMemo } from 'react'
+import { StyleSheet, View } from 'react-native'
+import { useChartSync } from '~/core/chartsync/contract'
+import { DomHost } from '~/dom/bridge/DomHost'
+import type { GridDomProps } from '~/dom/bridge/protocol'
+import { Text } from '~/ui/Text'
+import { useTheme } from '~/ui/theme'
+import { spacing } from '~/ui/tokens'
+import { Focusable } from '~/ui/tv/Focusable'
+import { Screen } from '~/ui/tv/Screen'
+import { CHART_COPY, TIMEOUT_COPY } from './copy'
+import { GridDom } from './entry'
+import { PaneOverlay } from './PaneOverlay'
+import { TopBar } from './TopBar'
+import { useGridPage } from './useGridPage'
+
+// The wrapper gives the WebView no size without a style, and a new object each render would render
+// the page again (DomHost): one constant.
+const WEBVIEW = { style: { flex: 1 }, containerStyle: { flex: 1 } }
+
+export function ChartScreen(): JSX.Element {
+  const router = useRouter()
+  const sync = useChartSync()
+  const { scheme, c } = useTheme()
+  const page = useGridPage()
+
+  useEffect(() => (sync ? sync.chartMounted() : undefined), [sync])
+
+  const props = useMemo<GridDomProps>(() => ({ scheme }), [scheme])
+  const shown = page.phase === 'loading' || page.phase === 'ready'
+
+  return (
+    <View testID="chart-screen" style={styles.fill}>
+      <Screen>
+        <TopBar onSettings={() => router.push('/settings')} />
+        <View style={styles.chart}>
+          {shown ? (
+            <>
+              <DomHost
+                key={page.key}
+                Dom={GridDom}
+                props={props}
+                handlers={page.handlers}
+                outbox={page.outbox}
+                webview={WEBVIEW}
+                testID="chart-dom"
+                onGone={page.onGone}
+              />
+              {page.phase === 'loading' ? (
+                <View style={[styles.cover, { backgroundColor: c.background }]}>
+                  <Text testID="chart-loading" tone="muted">
+                    {CHART_COPY.loading}
+                  </Text>
+                </View>
+              ) : null}
+              <PaneOverlay />
+            </>
+          ) : (
+            <View style={styles.failed}>
+              <Text testID="chart-failed" accessibilityRole="alert">
+                {page.message ?? TIMEOUT_COPY}
+              </Text>
+              <Focusable testID="chart-reload" preferred onPress={page.reload}>
+                <Text style={styles.button}>{CHART_COPY.reload}</Text>
+              </Focusable>
+            </View>
+          )}
+        </View>
+      </Screen>
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  chart: { flex: 1 },
+  cover: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  failed: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg },
+  button: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+})

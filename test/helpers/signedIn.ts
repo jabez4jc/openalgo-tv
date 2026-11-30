@@ -10,6 +10,7 @@ import type { PlatformDeps } from '~/core/services/services'
 import type { SignedInProfile } from '~/features/account/signedIn'
 import { saveSignIn } from '~/features/onboarding/saveSignIn'
 import { fakeDeviceAuth } from './fakeDeviceAuth'
+import type { Route } from './fakeFetch'
 import { fakeSockets } from './fakeSocket'
 import { memoryKV } from './memoryKV'
 
@@ -33,14 +34,25 @@ export const PING_OK = {
 
 /**
  * `kv` defaults to a memory store; a test of the real routes passes the app's own (AsyncStorage).
- * `wsUrl`: the live feed's address discovery named (none: the TV polls).
+ * `wsUrl`: the live feed's address discovery named (none: the TV polls). `routes`: more of the fake
+ * OpenAlgo's /api/v1 routes (the chart's intervals, calendar, history and search).
  */
 export async function seedSignedIn<K extends KV = ReturnType<typeof memoryKV>>(
-  o: { version?: string | null; origin?: string; kv?: K; wsUrl?: string } = {},
+  o: {
+    version?: string | null
+    origin?: string
+    kv?: K
+    wsUrl?: string
+    routes?: Record<string, Route>
+  } = {},
 ) {
   const origin = o.origin ?? ORIGIN
   const wsUrl = o.wsUrl ?? null
-  const fake = fakeDeviceAuth({ origin, wsUrl, routes: { 'POST /api/v1/ping': PING_OK } })
+  const fake = fakeDeviceAuth({
+    origin,
+    wsUrl,
+    routes: { 'POST /api/v1/ping': PING_OK, ...o.routes },
+  })
   const kv = o.kv ?? (memoryKV() as KV as K)
   const secure = memoryKV()
   const ws = fakeSockets()

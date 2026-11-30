@@ -45,6 +45,7 @@ const ERROR_RULES = [
   'dom-content-no-secrets',
   'dom-content-no-secrets-reachable',
   'dom-entries-only',
+  'features-dom-bridge-only',
   'dom-no-dynamic-import',
   'dom-protocol-no-runtime-imports',
   'ui-tokens-no-runtime-imports',
@@ -190,8 +191,16 @@ test('a dynamic import in DOM content fails', () => {
 
 test('native code imports only the DOM entry', () => {
   assert.deepEqual(rulesFrom('market/uses-dom-glue.ts'), ['dom-entries-only'])
-  assert.deepEqual(rulesFrom('features/a/uses-dom-internal.ts'), ['dom-entries-only'])
   assert.deepEqual(rulesFrom('features/b/uses-entry.ts'), [])
+})
+
+test('a feature may render a DOM entry and use the gateway, nothing else under dom/', () => {
+  assert.deepEqual(rulesFrom('features/b/uses-entry.ts'), [])
+  assert.deepEqual(rulesFrom('features/a/dom.ts'), [])
+  assert.deepEqual(rulesFrom('features/a/uses-dom-internal.ts'), [
+    'dom-entries-only',
+    'features-dom-bridge-only',
+  ])
 })
 
 test('core and market depend on no feature; a feature reaches no other', () => {
