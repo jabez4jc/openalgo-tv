@@ -38,29 +38,35 @@ runs:
         set -euo pipefail
         APK=android/app/build/outputs/apk/release/app-release.apk
         TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
-        BADGING=$("$TOOLS/aapt2" dump badging "$APK")
-        printf '%s\n' "$BADGING" | grep -E '^(package|sdk|uses-feature|uses-permission|leanback-launchable-activity|launchable-activity|application:|native-code)' || true
+        WORK="$RUNNER_TEMP/apk-check"
+        mkdir -p "$WORK"
+        "$TOOLS/aapt2" dump badging "$APK" > "$WORK/badging.txt"
+        "$TOOLS/aapt2" dump xmltree --file AndroidManifest.xml "$APK" > "$WORK/manifest.txt"
+        unzip -l "$APK" > "$WORK/libs.txt"
+        grep -E '^(package|sdk|uses-feature|uses-permission|leanback-launchable-activity|launchable-activity|application:|native-code)' "$WORK/badging.txt" || true
+        echo "--- features in the manifest"
+        grep -B1 -A3 'android.software.leanback' "$WORK/manifest.txt" || true
+        echo "--- native libraries"
+        grep -oE 'lib/[^ ]+\.so' "$WORK/libs.txt" | sort || true
         fail=0
-        need() { # need <description> <fixed text that must appear in the badging>
-          if ! printf '%s\n' "$BADGING" | grep -qF -- "$2"; then echo "::error::APK check failed: $1 ($2)"; fail=1; fi
+        need() { # need <description> <file> <fixed text that must appear in it>
+          if ! grep -qF -- "$3" "$2"; then echo "::error::APK check failed: $1 ($3)"; fail=1; fi
         }
-        need "package, version name and version code" "package: name='in.openalgo.tv' versionCode='1' versionName='0.1.0'"
-        need "leanback feature" "uses-feature: name='android.software.leanback'"
-        need "a launcher activity for the TV home screen (LEANBACK_LAUNCHER)" "leanback-launchable-activity:"
-        need "the TV banner" "banner='"
-        if printf '%s\n' "$BADGING" | grep -qF "android.permission.RECORD_AUDIO"; then
+        need "package, version name and version code" "$WORK/badging.txt" "package: name='in.openalgo.tv' versionCode='1' versionName='0.1.0'"
+        need "leanback feature" "$WORK/manifest.txt" 'android.software.leanback'
+        need "a launcher activity for the TV home screen (LEANBACK_LAUNCHER)" "$WORK/badging.txt" "leanback-launchable-activity:"
+        need "the TV banner" "$WORK/badging.txt" "banner='res/"
+        if grep -qF "android.permission.RECORD_AUDIO" "$WORK/badging.txt"; then
           echo "::error::APK check failed: android.permission.RECORD_AUDIO is declared"; fail=1
         fi
-        LIBS=$(unzip -l "$APK")
         for abi in armeabi-v7a arm64-v8a; do
-          if ! printf '%s\n' "$LIBS" | grep -q "lib/$abi/libhermes.*\.so"; then
+          if ! grep -qE "lib/$abi/libhermes[^ ]*\.so" "$WORK/libs.txt"; then
             echo "::error::APK check failed: no lib/$abi/libhermes*.so"; fail=1
           fi
         done
-        if printf '%s\n' "$LIBS" | grep -q "lib/x86"; then
+        if grep -q "lib/x86" "$WORK/libs.txt"; then
           echo "::error::APK check failed: an x86 library is present"; fail=1
         fi
-        printf '%s\n' "$LIBS" | grep -E 'lib/[^/]+/' | awk '{print $NF}' | cut -d/ -f1-2 | sort | uniq -c
         exit "$fail"
 
     - name: Rename APK
