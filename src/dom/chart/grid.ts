@@ -123,6 +123,8 @@ export function openGridPage(
   let pendingCalendars: Record<string, CalendarSpecJson> | null = null
   // The chart screen is showing: while it is not, every pane is off.
   let visible = true
+  // Whether the page last had each pane on (its controller shown, its live feed on).
+  const paneOn = new Map<string, boolean>()
   let ready = false
   // Each pane's load, by pane id, and the listeners on each pane's chart.
   const statuses = new Map<string, PaneStatus>()
@@ -134,17 +136,43 @@ export function openGridPage(
   const statusOf = (cell: ChartGridCell): PaneStatus =>
     statuses.get(cell.id) ?? { status: 'loading' }
 
-  /** Each pane live while the screen shows and the pane is shown; its polls stop when not. */
+  /**
+   * Each pane live while the screen shows and the pane is shown; its polls stop when not. A pane
+   * the page turns on refreshes once, even when something else showed its controller meanwhile
+   * (DataLoadingController.setVisible refreshes only on a change).
+   */
   function applyLive() {
     if (feeds === null) return
     if (grid === null || grid.isDestroyed) return feeds.setAllLive(visible)
     const maxed = grid.maximized()
     for (const cell of grid.cells()) {
       const on = visible && (maxed === null || maxed === cell.id)
+      const was = paneOn.get(cell.id) ?? true
+      paneOn.set(cell.id, on)
       feeds.setLive(cell.id, on)
-      cell.widget.dataController?.setVisible(on)
+      const controller = cell.widget.dataController
+      if (!on) controller?.setVisible(false)
+      else if (!was) {
+        controller?.setVisible(false)
+        controller?.setVisible(true)
+      }
     }
   }
+
+  /**
+   * Each widget follows the document's visibility on its own (openalgo-charts widget.ts: a
+   * visibilitychange shows its controller again, which refreshes it and starts its polls). While
+   * native has the chart screen off, the page, not the document, decides: the event is kept from
+   * the widgets, so the app coming back from the background with Settings on top sends no request
+   * native would hold until it timed out. While the screen shows, the widgets handle it, and the
+   * page puts back what it has off (a pane hidden behind a maximized one) once they have.
+   */
+  const onVisibility = (e: Event) => {
+    if (!visible && grid !== null) e.stopImmediatePropagation()
+    queueMicrotask(applyLive)
+  }
+  // On the window in the capture phase: before any listener on the document, the widgets' included.
+  window.addEventListener('visibilitychange', onVisibility, true)
 
   /** Every pane's first load, settled: each pane ready, empty or in error with its message. */
   function firstLoads(g: ChartGrid): Promise<void> {
@@ -196,7 +224,8 @@ export function openGridPage(
     calendars = options.sessionCalendar
     if (pendingCalendars) calendars.replace(pendingCalendars)
     const filtered = filterWorkspace(init.workspace, setup, reg, options.intervals ?? [])
-    const dropped: PaneDropped[] = [...filtered.dropped]
+    // What was left out of the web's layout, once that layout is the one on screen.
+    const dropped: PaneDropped[] = []
     // With a workspace, the grid starts with no instrument, so nothing loads before it lands.
     const g = createChartGrid(
       root,
@@ -207,12 +236,13 @@ export function openGridPage(
       const custom = (id: string) =>
         (setup !== null && Object.hasOwn(setup.customIds, id)) || id.startsWith('openscript:')
       const applied = applyWithRetry(g, filtered.workspace, custom)
-      dropped.push(...applied.dropped)
       if (applied.applied) {
+        dropped.push(...filtered.dropped, ...applied.dropped)
         applyPaneSettings(g, init.settings)
         setOtherDrawings(g, init.drawings)
       } else {
-        // the web's layout cannot be shown at all: the fallback pane, and why
+        // the web's layout cannot be shown at all: the fallback pane, and why (and nothing of
+        // that layout reported as left out of it)
         g.active().widget.setSymbol(init.fallback.symbol, init.fallback.exchange)
         send({
           v: 1,
@@ -307,6 +337,7 @@ export function openGridPage(
     },
     dispose() {
       disposed = true
+      window.removeEventListener('visibilitychange', onVisibility, true)
       for (const off of offs) off()
       for (const off of cellOffs.splice(0)) off()
       grid?.destroy()

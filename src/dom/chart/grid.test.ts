@@ -588,6 +588,8 @@ test('a workspace the grid refuses whole opens the fallback pane and says why', 
   expect(page.errors()).toEqual([
     'The OpenAlgo web layout could not be shown: unsupported grid size',
   ])
+  // nothing of a layout that is not on screen is reported as left out of it
+  expect(page.info().dropped).toEqual([])
   expect(page.loadErrors()).toEqual([])
 })
 
@@ -637,7 +639,8 @@ test('history the chart asks for goes over the bridge with the placeholder key',
   expect(text).not.toMatch(/https?:\/\/(?!native\.invalid)/)
 })
 
-test('grid.visible false releases every live subscription and stops polls; true subscribes again and refreshes each pane once', async () => {
+/** Counts the live feed's subscriptions as the panes hold them. */
+function countLive(): () => number {
   let live = 0
   const real = OpenAlgoLiveDataFeed.prototype.subscribeBars
   jest.spyOn(OpenAlgoLiveDataFeed.prototype, 'subscribeBars').mockImplementation(function (
@@ -653,28 +656,106 @@ test('grid.visible false releases every live subscription and stops polls; true 
       off()
     }
   })
+  return () => live
+}
+
+/** The WebView's document going to the background or back, as Android pauses and resumes it. */
+function setDocumentHidden(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => (hidden ? 'hidden' : 'visible'),
+  })
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+afterEach(() => {
+  Reflect.deleteProperty(document, 'hidden')
+  Reflect.deleteProperty(document, 'visibilityState')
+})
+
+test('grid.visible false releases every live subscription and stops polls; true subscribes again and refreshes each pane once', async () => {
+  const live = countLive()
   const visible = jest.spyOn(DataLoadingController.prototype, 'setVisible')
   const refresh = jest.spyOn(DataLoadingController.prototype, 'refresh')
   const page = await mountGrid()
   page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
   await waitFor(page.ready)
-  await waitFor(() => live === 2)
+  await waitFor(() => live() === 2)
   visible.mockClear()
 
   page.push(GRID_TOPICS.visible, false)
-  expect(live).toBe(0)
+  expect(live()).toBe(0)
   expect(visible.mock.calls).toEqual([[false], [false]])
   const loads = page.sent.filter(isHistory).length
   refresh.mockClear()
+  visible.mockClear()
 
   page.push(GRID_TOPICS.visible, true)
-  expect(live).toBe(2)
-  expect(visible.mock.calls.slice(2)).toEqual([[true], [true]])
+  expect(live()).toBe(2)
+  // each pane's controller ends shown, and refreshes once
+  expect(visible.mock.calls.at(-1)).toEqual([true])
   expect(refresh).toHaveBeenCalledTimes(2)
   await waitFor(() => page.sent.filter(isHistory).length === loads + 2)
   // shown again while shown: nothing more
   page.push(GRID_TOPICS.visible, true)
-  expect(live).toBe(2)
+  expect(live()).toBe(2)
+  expect(refresh).toHaveBeenCalledTimes(2)
+})
+
+// Each widget follows the document's visibility on its own (openalgo-charts widget.ts: a
+// visibilitychange sets its controller to !document.hidden). While native has the chart screen off
+// (Settings on top), the app going to the background and back must not resume any pane.
+test('with the chart screen hidden, the WebView going to the background and back resumes no pane; shown again, each pane refreshes once', async () => {
+  const live = countLive()
+  const visible = jest.spyOn(DataLoadingController.prototype, 'setVisible')
+  const refresh = jest.spyOn(DataLoadingController.prototype, 'refresh')
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  await waitFor(() => live() === 2)
+  page.push(GRID_TOPICS.visible, false)
+  const loads = page.sent.filter(isHistory).length
+  refresh.mockClear()
+  visible.mockClear()
+
+  setDocumentHidden(true)
+  setDocumentHidden(false)
+  await settle()
+  expect(refresh).not.toHaveBeenCalled()
+  expect(visible.mock.calls.filter(([on]) => on)).toEqual([])
+  expect(live()).toBe(0)
+  expect(page.sent.filter(isHistory)).toHaveLength(loads)
+
+  page.push(GRID_TOPICS.visible, true)
+  expect(live()).toBe(2)
+  expect(refresh).toHaveBeenCalledTimes(2)
+})
+
+test("with the chart screen showing, the WebView's own background and return refresh each pane once", async () => {
+  const live = countLive()
+  const refresh = jest.spyOn(DataLoadingController.prototype, 'refresh')
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  await waitFor(() => live() === 2)
+  refresh.mockClear()
+  setDocumentHidden(true)
+  setDocumentHidden(false)
+  await settle()
+  expect(refresh).toHaveBeenCalledTimes(2)
+  expect(live()).toBe(2)
+})
+
+test('grid.visible true refreshes a pane even when its controller was shown meanwhile', async () => {
+  const refresh = jest.spyOn(DataLoadingController.prototype, 'refresh')
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  page.push(GRID_TOPICS.visible, false)
+  // something showed every controller while the chart screen was off
+  for (const cell of page.grid().cells()) cell.widget.dataController?.setVisible(true)
+  refresh.mockClear()
+  page.push(GRID_TOPICS.visible, true)
   expect(refresh).toHaveBeenCalledTimes(2)
 })
 

@@ -309,12 +309,13 @@ storage or intent message), runs no custom JavaScript indicator and places nothi
 | `test/fixtures/boundaries/` (the files the TV's rules use) | `77b8a83` | `test/fixtures/boundaries/` | `dom/chart/ChartDom.tsx` is `GridDom.tsx`; `dom/tools/pure.ts` is `dom/web/pure.ts`; new `dom/chart/uses-gateway.ts`; the tool, routes and frontend fixtures are not copied. |
 | `.dependency-cruiser.cjs` (the DOM rules) | `77b8a83` | `.dependency-cruiser.cjs` | `dom-content-no-secrets`, `-reachable`, `-allowlist`, `-no-native-packages`, `ui-tokens-no-runtime-imports`, `dom-entries-only`, `dom-no-dynamic-import` and `chart-libraries-in-dom-pages`, with `DOM_CONTENT = src/dom/(chart\|web)/` and the frontend paths left out. |
 | `jest.config.js` (the `dom` project) | `77b8a83` | `jest.config.js` | Two projects: `native` (jest-expo, ignoring `src/dom/(web\|chart)/` and `test/contract/`) and `dom` (jsdom, the web caller, `openalgo-charts`, `openalgo-script` and `expo/build/dom` compiled), matching `src/dom/{web,chart}/**` and `test/contract/**`. |
-| `public/chart-runtime/openscript-0.9.0.js` | `77b8a83` | `public/chart-runtime/openscript-0.9.0.js` | Unchanged (707,461 bytes). The page's tests load it as the WebView does; task 6 brings `scripts/gen-chart-runtime.mjs`, whose `--check` rebuilds it. |
+| `public/chart-runtime/openscript-0.9.0.js` | `77b8a83` | `public/chart-runtime/openscript-0.9.0.js` | Unchanged (707,461 bytes, sha256 `68e25d56...`). The page's tests load it as the WebView does; `scripts/chart-runtime-file.test.mjs` holds it to the phone's size and hash, and biome off it, until task 6 brings `scripts/gen-chart-runtime.mjs`, whose `--check` rebuilds it. |
 
 Written for the TV (not a copy): `src/dom/chart/GridDom.tsx` (the phone's `ChartDom.tsx` lifecycle, without its trading,
 storage, alerts and footer styles), `grid.ts` (`openGridPage`), `gridOptions.ts` (the phone's `widgetOptions` for a
 grid: `maxBars` 10,000, every widget control off, no `persist`), `paneFeeds.ts`, `catalog.ts`, `commands.ts`,
-`grid.test.ts`, `paneFeeds.test.ts`, `test/contract/projectGrid.contract.test.ts` and `scripts/no-orders.test.mjs`.
+`grid.test.ts`, `paneFeeds.test.ts`, `test/contract/projectGrid.contract.test.ts`, `scripts/no-orders.test.mjs` and
+`scripts/chart-runtime-file.test.mjs`.
 `test/fixtures/chartSync/state-reply-grid8.json`'s `p0` is at 15m like the rest of its interval-linked group (the real
 grid refused the first fixture, see its README).
 

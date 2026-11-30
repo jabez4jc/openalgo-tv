@@ -142,9 +142,13 @@ export function filterWorkspace(
   return { workspace: { ...ws, panes: links.panes, sync: links.sync }, dropped: out }
 }
 
-/** What the grid compares, per channel, across a link group's panes (grid-links.ts checkLinks). */
+/**
+ * What the grid compares, per channel, across a link group's panes (grid-links.ts checkLinks), as
+ * it compares it: an instrument is `JSON.stringify([symbol, exchange])` (grid-links.ts
+ * `instrument`), exactly, with no case folded.
+ */
 const LINKED: ReadonlyArray<[string, (pane: Obj) => string]> = [
-  ['symbol', (p) => `${String(p.exchange)}:${String(p.symbol).toUpperCase()}`],
+  ['symbol', (p) => JSON.stringify([p.symbol, p.exchange])],
   ['interval', (p) => String(p.interval)],
   ['chartType', (p) => String(p.chartType)],
 ]
@@ -190,6 +194,12 @@ type Pane = Obj & { id: string; chart: Obj & { indicators: Obj[] } }
  * that pane in turn, else without that pane's whole study list. Each study goes at most once
  * (`settings_mismatch`); a refusal that names no pane, or a pane with nothing left to drop, is the
  * reason the workspace was not applied.
+ *
+ * Any `<paneId>: ` refusal is read as a study's, a refusal that is not about a study included (an
+ * unknown interval, an invalid chart): that pane then loses its studies one custom study at a time
+ * and then all of them, before the reason is given back. The filter (step 2) leaves the grid no
+ * such refusal it knows of, so this is the last resort the plan accepts (open point 7): a study it
+ * drops may be labelled `settings_mismatch` when the real cause was something else.
  */
 export function applyWithRetry(
   grid: Pick<ChartGrid, 'applyWorkspace'>,

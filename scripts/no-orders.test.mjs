@@ -1,7 +1,8 @@
 // OpenAlgo TV is charting only (CLAUDE.md, design 2): it never places, modifies or cancels an order.
 // The code that could reach one, the chart page and everything around the chart and live data, is
 // scanned for the words of an order call: OpenAlgo's order routes, the socket's order stream and
-// the chart library's order hook. A test or a comment counts too: none of them belongs there.
+// the chart library's order hook, in any case. A test or a comment counts too: none of them
+// belongs there.
 import assert from 'node:assert/strict'
 import {
   existsSync,
@@ -50,7 +51,10 @@ function* files(dir) {
   }
 }
 
-/** Every `file:line: word` under `dirs` of `root`; a folder not there yet has nothing in it. */
+/**
+ * Every `file:line: word` under `dirs` of `root`, the word found in any case (`PlaceOrder`,
+ * `ONORDER:`); a folder not there yet has nothing in it.
+ */
 function findOrderWords(root, dirs = SCANNED, words = ORDER_WORDS) {
   const out = []
   for (const dir of dirs) {
@@ -60,8 +64,11 @@ function findOrderWords(root, dirs = SCANNED, words = ORDER_WORDS) {
       readFileSync(file, 'utf8')
         .split('\n')
         .forEach((line, i) => {
+          const lower = line.toLowerCase()
           for (const word of words) {
-            if (line.includes(word)) out.push(`${relative(root, file)}:${i + 1}: ${word}`)
+            if (lower.includes(word.toLowerCase())) {
+              out.push(`${relative(root, file)}:${i + 1}: ${word}`)
+            }
           }
         })
     }
@@ -91,6 +98,15 @@ test('the scan finds each word, in any file of a scanned folder, by file and lin
       found,
       ORDER_WORDS.map((w, i) => `src/dom/chart/deep/page.test.ts:${i + 2}: ${w}`),
     )
+    // in any case: a route or a hook written another way is still one
+    writeFileSync(
+      join(root, 'src/dom/chart/deep/page.test.ts'),
+      'api.PlaceOrder()\nx = { ONORDER: f }',
+    )
+    assert.deepEqual(findOrderWords(root), [
+      'src/dom/chart/deep/page.test.ts:1: placeorder',
+      'src/dom/chart/deep/page.test.ts:2: onOrder:',
+    ])
     // the library's hook is the option, with its colon: `onOrderUpdate` is not it
     writeFileSync(join(root, 'src/dom/chart/deep/page.test.ts'), 'onOrderUpdate(); place_order')
     assert.deepEqual(findOrderWords(root), [])

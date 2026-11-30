@@ -27,6 +27,8 @@ const paneOf = (ws: Obj | null, id: string) => {
   if (!pane) throw new Error(`no pane ${id}`)
   return pane
 }
+/** The link groups a filtered workspace keeps. */
+const groupsOf = (r: { workspace: Obj | null }) => (r.workspace?.sync as Obj | undefined)?.groups
 const studies = (ws: Obj | null, id: string) =>
   paneOf(ws, id).chart.indicators.map((i) => i.indicatorId)
 
@@ -207,6 +209,37 @@ describe('link groups the grid would refuse', () => {
     expect(
       filterWorkspace(same, null, NOTHING_REGISTERED, INTERVALS).workspace?.sync,
     ).toMatchObject({ interval: true })
+  })
+
+  test('symbols compare as the grid compares them: exactly, so a case-only difference is a difference', () => {
+    const ws = linked(
+      {
+        crosshair: true,
+        viewport: false,
+        symbol: false,
+        interval: false,
+        groups: [
+          { id: 'a', name: 'Pair', crosshair: true, viewport: true, symbol: true, interval: false },
+        ],
+      },
+      { p0: 'a', p1: 'a' },
+    )
+    Object.assign(paneOf(ws, 'p0'), { symbol: 'INFY', exchange: 'NSE' })
+    Object.assign(paneOf(ws, 'p1'), { symbol: 'infy', exchange: 'NSE' })
+    const r = filterWorkspace(ws, fixtureSetup(), NOTHING_REGISTERED, INTERVALS)
+    expect((r.workspace?.sync as Obj | undefined)?.groups).toEqual([
+      { id: 'a', name: 'Pair', crosshair: true, viewport: true, symbol: false, interval: false },
+    ])
+    // and the same symbol on another exchange is another instrument
+    Object.assign(paneOf(ws, 'p1'), { symbol: 'INFY', exchange: 'BSE' })
+    expect(groupsOf(filterWorkspace(ws, fixtureSetup(), NOTHING_REGISTERED, INTERVALS))).toEqual([
+      { id: 'a', name: 'Pair', crosshair: true, viewport: true, symbol: false, interval: false },
+    ])
+    // the same instrument, exactly, keeps the link
+    Object.assign(paneOf(ws, 'p1'), { symbol: 'INFY', exchange: 'NSE' })
+    expect(groupsOf(filterWorkspace(ws, fixtureSetup(), NOTHING_REGISTERED, INTERVALS))).toEqual([
+      { id: 'a', name: 'Pair', crosshair: true, viewport: true, symbol: true, interval: false },
+    ])
   })
 
   test('a pane in a group the workspace does not declare is in none', () => {
