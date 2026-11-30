@@ -130,6 +130,20 @@ The owner handed over the how ("help me build it", "create the project commit an
   - Back on the grid returns to Home.
   - Media play/pause, where the remote has it, toggles full screen for the focused pane.
 - Changes made on the TV last until the app is opened again, as on the phone.
+- **Where a picked symbol opens** (Claude's call): there is one chart surface, the layout. Select on a watchlist row
+  or an option leg puts that symbol into the **active pane** (the pane last focused; the first pane before any focus),
+  switches to Chart and maximizes that pane. Back restores the grid with the new symbol in place. One WebView, so a
+  2 GB device never holds two chart pages.
+
+### 5.3.1 A TV left on all day (Claude's call)
+
+- While Chart, Watchlist or Option chain is showing, the app keeps the screen awake (`expo-keep-awake`), so the TV's
+  screensaver never starts over live prices. Settings and sign-in let the screensaver run.
+- The pane menu and Settings have **Sync now**: it loads the web's chart setup and watchlists again, replacing the
+  TV's changes, the same as an app open. There is no timed sync: a timer would wipe the trader's TV changes without
+  warning.
+- "App open" keeps the phone's meaning: a cold start, or a return after more than two minutes away (for example the
+  Home button, or another app).
 
 ### 5.4 Option chain
 
@@ -178,13 +192,19 @@ Today `/watchlist/api/*` accepts the web session only. OpenAlgo gains one read-o
 - `GET /watchlist/api/device/lists`: the signed-in account's lists, in their order, each with its items in order
   (`symbol`, `exchange`), bounded by the existing limits (50 lists, 250 items each). ETag and 304 like chart sync.
 - Auth: a device bearer token with **`read:charts`** (the web's workspace setup, which the TV already holds; no new
-  scope, no change to the approval page). Session, API key and every other route unchanged.
+  scope). Session, API key and every other route unchanged.
+- The `read:charts` description in `utils/device_auth/scopes.py`, shown on the approval page and on Connected devices,
+  gains "and watchlists", so a trader approving Charts sees that it now covers them, for the phone too (Claude's call:
+  the approval page must say what it grants).
 - Discovery: `/.well-known/openalgo-device` gains `"watchlists": {"path": "/watchlist/api/device/lists"}` so the app
   knows the server has it.
 - Tests in OpenAlgo; a PRD note in `docs/prd/`; userguide and openalgo-docs pages; a 2.0.3.9 release following
   OpenAlgo's release process. Merge and release need the owner's OK.
 
 The TV reads the lists on every app open, with the chart setup. No edits on the TV.
+
+**Order of work** (Claude's call): the server route is built alongside the TV app and released as OpenAlgo 2.0.3.9
+when the owner OKs it. TV 0.1.0 does not wait for it: on 2.0.3.8 and older it shows the default list (section 5.2).
 
 ## 9. Security
 
@@ -195,8 +215,9 @@ bundled page, blocks navigation and runs a CSP; OpenScript runs as on the phone.
 
 ## 10. Code shared with openalgo-mobile
 
-Copied from openalgo-mobile at `77b8a83` (branch `phase1/v0.2.0`), each file's origin recorded in `docs/shared-from-mobile.md`
-with its mobile path and commit, so later fixes can be carried across:
+Copied from openalgo-mobile's released **v0.2.0** (its merge commit on `main`, released 2026-11-30; Claude's call, so
+the copy starts from code that has passed the phone's full release process), each file's origin recorded in
+`docs/shared-from-mobile.md` with its mobile path and commit, so later fixes can be carried across:
 
 - `src/core/{auth,chartsync,config,credentials,http,log,platform,query,realtime,update}`: sign-in, discovery, Desktop
   detection, tokens, the HTTP client, the WebSocket client and its fallback, update checks.
