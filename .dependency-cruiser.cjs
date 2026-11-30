@@ -1,6 +1,7 @@
 // Import boundaries. Paths are matched as (?:^|/)src/... so the same rules run on the real src and
 // on test fixtures.
 const SRC = '(?:^|/)src/'
+const RN = '(react-native|@react-native[^/]*|expo-[^/]+)'
 
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
@@ -20,6 +21,19 @@ module.exports = {
       to: {
         path: `${SRC}features/[^/]+/`,
         pathNot: [`${SRC}features/$1/`, `${SRC}features/[^/]+/index\\.tsx?$`],
+      },
+    },
+    {
+      name: 'core-logic-pure',
+      severity: 'error',
+      comment:
+        'Pure core logic imports no react-native or expo-*, except use* hooks and bindings.ts.',
+      from: {
+        path: `${SRC}core/(config|log|http|capabilities|realtime|credentials|auth)/`,
+        pathNot: ['/use[^/]*\\.tsx?$', '/bindings\\.ts$'],
+      },
+      to: {
+        path: `(?:^|/)node_modules/${RN}/|^${RN}(/|$)`,
       },
     },
     {

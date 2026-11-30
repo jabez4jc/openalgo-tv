@@ -1,0 +1,141 @@
+# Code shared with openalgo-mobile
+
+Every file OpenAlgo TV copied from [openalgo-mobile](https://github.com/marketcalls/openalgo-mobile), with the commit it
+came from and what changed on the way. When a shared file changes in either app, carry the fix across and say in the
+commit whether the other app needs it (CLAUDE.md).
+
+`77b8a83` is openalgo-mobile's v0.2.0 release candidate (branch `phase1/v0.2.0`). Once the phone's v0.2.0 merge lands on
+its `main`, diff these paths between `77b8a83` and that merge and carry any change (ruling R4 of the milestone 1 plan).
+
+## Sign-in core (milestone 1, task 3)
+
+Device sign-in, discovery, OpenAlgo Desktop detection, tokens, the HTTP client and what they need, as the `openalgo-tv`
+client: it asks for `read:market read:charts` only, never `read:account` or `write:orders` (design 3 and 9).
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/core/log/logger.ts` | `77b8a83` | `src/core/log/logger.ts` | Unchanged. |
+| `src/core/log/logger.test.ts` | `77b8a83` | `src/core/log/logger.test.ts` | Unchanged. |
+| `src/core/config/bindings.ts` | `77b8a83` | `src/core/config/bindings.ts` | Unchanged. |
+| `src/core/config/constants.ts` | `77b8a83` | `src/core/config/constants.ts` | `DEFAULT_LOCK_AFTER_MS` removed (no app lock). |
+| `src/core/config/constants.test.ts` | `77b8a83` | `src/core/config/constants.test.ts` | Unchanged. |
+| `src/core/config/prefs.ts` | `77b8a83` | `src/core/config/prefs.ts` | Removed: `appLock`, `lockAfterMs` (no app lock), `chartOneTap`, `oneTapDefaults` with its types, `liveRiskAck` (trading), `volSurfaceMode` (no tools). Kept: `theme`, `hideContentAndroid`, `updateCheck`, `disclosureAck`. |
+| `src/core/config/prefs.test.ts` | `77b8a83` | `src/core/config/prefs.test.ts` | Test changed: the cases of the removed prefs left with them; the defaults, `setPrefs` and invalid-values cases use the prefs the TV keeps. |
+| `src/core/config/product.ts` | `77b8a83` | `src/core/config/product.ts` | Unchanged. |
+| `src/core/config/product.test.ts` | `77b8a83` | `src/core/config/product.test.ts` | Unchanged. |
+| `src/core/config/profile.ts` | `77b8a83` | `src/core/config/profile.ts` | Unchanged. |
+| `src/core/config/profile.test.ts` | `77b8a83` | `src/core/config/profile.test.ts` | Unchanged. |
+| `src/core/config/storage.ts` | `77b8a83` | `src/core/config/storage.ts` | Unchanged. |
+| `src/core/config/storage.test.ts` | `77b8a83` | `src/core/config/storage.test.ts` | Unchanged. |
+| `src/core/config/urlRules.ts` | `77b8a83` | `src/core/config/urlRules.ts` | Unchanged. |
+| `src/core/config/urlRules.test.ts` | `77b8a83` | `src/core/config/urlRules.test.ts` | Unchanged. |
+| `src/core/config/version.ts` | `77b8a83` | `src/core/config/version.ts` | Unchanged. |
+| `src/core/config/version.test.ts` | `77b8a83` | `src/core/config/version.test.ts` | Unchanged. |
+| `src/core/credentials/bindings.ts` | `77b8a83` | `src/core/credentials/bindings.ts` | `expoSecureKV` only: `expoConfirm`, `expoAuthenticate`, `canUseAppLock` and the `expo-local-authentication` import removed (no app lock on the TV; `lock.ts` is not copied). |
+| `src/core/credentials/bindings.test.ts` | `77b8a83` | `src/core/credentials/bindings.test.ts` | Test changed: the `expo-local-authentication` cases left with the code they tested. |
+| `src/core/credentials/secureKV.ts` | `77b8a83` | `src/core/credentials/secureKV.ts` | Unchanged. |
+| `src/core/credentials/status.ts` | `77b8a83` | `src/core/credentials/status.ts` | `check` asks `ping` for the broker session (the phone asks `funds`, which needs `read:account`). `FundsSchema` import removed. |
+| `src/core/credentials/status.test.ts` | `77b8a83` | `src/core/credentials/status.test.ts` | Test changed: `check` cases answer on `POST /api/v1/ping`; the first also checks that nothing but ping is sent. |
+| `src/core/http/api.ts` | `77b8a83` | `src/core/http/api.ts` | Unchanged. |
+| `src/core/http/api.test.ts` | `77b8a83` | `src/core/http/api.test.ts` | Unchanged. |
+| `src/core/http/client.ts` | `77b8a83` | `src/core/http/client.ts` | Unchanged. |
+| `src/core/http/client.test.ts` | `77b8a83` | `src/core/http/client.test.ts` | Unchanged. |
+| `src/core/http/client.bearer.test.ts` | `77b8a83` | `src/core/http/client.bearer.test.ts` | Unchanged. |
+| `src/core/http/clients.ts` | `77b8a83` | `src/core/http/clients.ts` | Unchanged. |
+| `src/core/http/clients.test.ts` | `77b8a83` | `src/core/http/clients.test.ts` | Unchanged. |
+| `src/core/http/coerce.ts` | `77b8a83` | `src/core/http/coerce.ts` | Unchanged. |
+| `src/core/http/coerce.test.ts` | `77b8a83` | `src/core/http/coerce.test.ts` | Unchanged. |
+| `src/core/http/conditional.ts` | `77b8a83` | `src/core/http/conditional.ts` | Unchanged. |
+| `src/core/http/conditional.test.ts` | `77b8a83` | `src/core/http/conditional.test.ts` | Unchanged. |
+| `src/core/http/endpoints.ts` | `77b8a83` | `src/core/http/endpoints.ts` | Unchanged. |
+| `src/core/http/endpoints.test.ts` | `77b8a83` | `src/core/http/endpoints.test.ts` | Unchanged. |
+| `src/core/http/errors.ts` | `77b8a83` | `src/core/http/errors.ts` | Sentences: "this phone" is "this TV"; "tap Try again" is "select Try again"; `NotPermitted` is "This TV signs in for market data and charts only, so it cannot do this." (the phone's invites signing in again with Trading ticked); `AuthRetry` ends "Try again." |
+| `src/core/http/errors.test.ts` | `77b8a83` | `src/core/http/errors.test.ts` | Test changed: the TV's sentences (see `errors.ts`). |
+| `src/core/http/scheduler.ts` | `77b8a83` | `src/core/http/scheduler.ts` | Unchanged. |
+| `src/core/http/scheduler.test.ts` | `77b8a83` | `src/core/http/scheduler.test.ts` | Unchanged. |
+| `src/core/http/schemas.ts` | `77b8a83` | `src/core/http/schemas.ts` | Unchanged. |
+| `src/core/http/schemas.test.ts` | `77b8a83` | `src/core/http/schemas.test.ts` | Unchanged. |
+| `src/core/http/serverClock.ts` | `77b8a83` | `src/core/http/serverClock.ts` | Unchanged. |
+| `src/core/http/serverClock.test.ts` | `77b8a83` | `src/core/http/serverClock.test.ts` | Unchanged. |
+| `src/core/auth/bindings.ts` | `77b8a83` | `src/core/auth/bindings.ts` | Unchanged. |
+| `src/core/auth/contract.ts` | `77b8a83` | `src/core/auth/contract.ts` | `DEVICE_CLIENT_ID` is `'openalgo-tv'`. New `TV_SCOPES = ['read:market', 'read:charts']`. `REQUIRED_SCOPES` is `['read:market']` (the phone's also needs `read:account`, which the TV never asks for). `DeviceKit.start` takes `{ deviceName }` only: no caller chooses scopes. Docs of `check`, `deviceName`, `viewOnly` (always true on a signed-in TV). `DEVICE_SCOPES`, `DeviceScope`, `SCOPE_LABELS` and `AuthState.viewOnly` kept: they name what a server may offer or grant. |
+| `src/core/auth/contract.test.tsx` | `77b8a83` | `src/core/auth/contract.test.tsx` | Unchanged. |
+| `src/core/auth/control.ts` | `77b8a83` | `src/core/auth/control.ts` | Unchanged. |
+| `src/core/auth/deviceName.ts` | `77b8a83` | `src/core/auth/deviceName.ts` | `FALLBACK_DEVICE_NAME` is `'OpenAlgo TV'`; `deviceNameFrom` gives `'OpenAlgo TV (<model>)'` within 40 characters (the phone sends the bare model). |
+| `src/core/auth/discovery.ts` | `77b8a83` | `src/core/auth/discovery.ts` | Unchanged. |
+| `src/core/auth/discovery.test.ts` | `77b8a83` | `src/core/auth/discovery.test.ts` | Test changed: `clients_supported: ['openalgo-mobile']` is unusable (the phone's case was `['openalgo-tv']`); `unusable: scopes` only without `read:market`, and a server without `read:account` is on. |
+| `src/core/auth/kit.ts` | `77b8a83` | `src/core/auth/kit.ts` | `check` sends `ping` alone (the phone: `funds`, then `ping`); a 403 "Invalid openalgo apikey" from ping is the broker logged out. `FundsSchema` import removed. |
+| `src/core/auth/kit.test.ts` | `77b8a83` | `src/core/auth/kit.test.ts` | Test changed: device-name expectations are the TV's; `start` without scopes; `check` expects `ping` alone and reads the broker logged out from ping's 403; the `funds` route left the setup. |
+| `src/core/auth/notice.ts` | `77b8a83` | `src/core/auth/notice.ts` | Unchanged. |
+| `src/core/auth/scopes.ts` | `77b8a83` | `src/core/auth/scopes.ts` | Unchanged. |
+| `src/core/auth/scopes.test.ts` | `77b8a83` | `src/core/auth/scopes.test.ts` | Test changed: the phone's view-only case (Trading sentence) is the TV's grant: with `TV_SCOPES` every order write and every account read is refused unsent; market reads and `ping` are sent. |
+| `src/core/auth/session.ts` | `77b8a83` | `src/core/auth/session.ts` | Unchanged. |
+| `src/core/auth/session.test.ts` | `77b8a83` | `src/core/auth/session.test.ts` | Unchanged. |
+| `src/core/auth/tokenStore.ts` | `77b8a83` | `src/core/auth/tokenStore.ts` | Unchanged. |
+| `src/core/auth/tokenStore.test.ts` | `77b8a83` | `src/core/auth/tokenStore.test.ts` | Unchanged. |
+| `src/core/auth/wire.ts` | `77b8a83` | `src/core/auth/wire.ts` | New `requestedScopes(e)`: `TV_SCOPES` the server offers, and always `REQUIRED_SCOPES`, so `scope` is never empty. The code request sends it; `DeviceWire.start` takes `{ deviceName }` only (the phone sends the caller's `scopes`). |
+| `src/core/auth/wire.test.ts` | `77b8a83` | `src/core/auth/wire.test.ts` | Test changed: `client_id=openalgo-tv`; the code request's `scope` is `read:market` of what the fixture offers (no `read:account`, no `write:orders`); `start` without scopes. |
+| `src/core/services/connection.ts` | `77b8a83` | `src/core/services/connection.ts` | Unchanged. |
+| `src/core/services/connection.test.ts` | `77b8a83` | `src/core/services/connection.test.ts` | Unchanged. |
+| `src/core/realtime/handshake.ts` | `77b8a83` | `src/core/realtime/handshake.ts` | Unchanged. |
+| `src/core/realtime/handshake.test.ts` | `77b8a83` | `src/core/realtime/handshake.test.ts` | Unchanged. |
+| `src/core/realtime/protocol.ts` | `77b8a83` | `src/core/realtime/protocol.ts` | Unchanged. |
+| `src/core/realtime/protocol.test.ts` | `77b8a83` | `src/core/realtime/protocol.test.ts` | Unchanged. |
+| `src/core/realtime/types.ts` | `77b8a83` | `src/core/realtime/types.ts` | Unchanged. |
+| `src/core/chartsync/contract.ts` | `77b8a83` | `src/core/chartsync/contract.ts` | Constants and state types only: `ChartRecordsCopy`, `ChartSync`, `ChartSyncContext`, `useChartSync`, `useChartSyncState` and the `~/dom` type imports removed until the chart (milestone 2) copies the whole file. |
+| `src/core/chartsync/contract.test.tsx` | `77b8a83` | `src/core/chartsync/contract.test.tsx` | Test changed: assertions that need `src/dom` (`CHART_NATIVE_PATHS`, `DROPPED_REASONS`, `MAX_VALUE`) and the React-seam cases left until the whole file is copied. |
+| `test/helpers/memoryKV.ts` | `77b8a83` | `test/helpers/memoryKV.ts` | Unchanged. |
+| `test/helpers/fakeFetch.ts` | `77b8a83` | `test/helpers/fakeFetch.ts` | Unchanged. |
+| `test/helpers/fakeDeviceAuth.ts` | `77b8a83` | `test/helpers/fakeDeviceAuth.ts` | `fixedSocketAuth` and its `~/core/realtime/wsClient` type import removed until `wsClient` is copied. |
+| `test/helpers/fakeSocket.ts` | `77b8a83` | `test/helpers/fakeSocket.ts` | Unchanged. |
+| `test/helpers/consoleLogs.ts` | `77b8a83` | `test/helpers/consoleLogs.ts` | Unchanged. |
+| `test/fixtures/openalgo-docs/funds.json` | `77b8a83` | `test/fixtures/openalgo-docs/funds.json` | Unchanged. |
+| `test/fixtures/openalgo-docs/multiquotes.json` | `77b8a83` | `test/fixtures/openalgo-docs/multiquotes.json` | Unchanged. |
+| `test/fixtures/openalgo-docs/analyzer-analyze.json` | `77b8a83` | `test/fixtures/openalgo-docs/analyzer-analyze.json` | Unchanged. |
+| `test/fixtures/openalgo-docs/analyzer-live.json` | `77b8a83` | `test/fixtures/openalgo-docs/analyzer-live.json` | Unchanged. |
+| `test/fixtures/openalgo-docs/depth.json` | `77b8a83` | `test/fixtures/openalgo-docs/depth.json` | Unchanged. |
+
+Written for the TV (not a copy): `src/core/auth/tv.test.ts`.
+
+Not copied, on purpose: `src/core/credentials/lock.ts` and `lock.test.ts` (the app lock's biometrics; the TV has none),
+and `test/helpers/signedIn.ts` (only `lock.test.ts` uses it).
+
+## Tooling (milestone 1, task 1)
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `babel.config.js` | `77b8a83` | `babel.config.js` | The React Compiler's `sources` filter for the pinned web frontend removed (the TV has no copy of the frontend). |
+| `metro.config.js` | `77b8a83` | `metro.config.js` | The `~/` alias only: the `@/` frontend alias, its watch folder, the frontend check and the two frontend stubs removed. |
+| `tsconfig.json` | `77b8a83` | `tsconfig.json` | The `@/*` path and the `spike`, `dev`, `openalgo` excludes removed. |
+| `biome.json` | `77b8a83` | `biome.json` | Excludes of phone-only files (`src/ui/tokens.ts`, the registries, the frontend CSS, `spike`, `test/golden`, `public/chart-runtime`, `openalgo`) and the CSS Tailwind option removed. |
+| `jest.config.js` | `77b8a83` | `jest.config.js` | One `jest-expo` project (the phone has a native and a DOM project), no Reanimated resolver, no `@/` mapper, no ESM transform list. |
+| `jest.setup.ts` | `77b8a83` | `jest.setup.ts` | The AsyncStorage mock only (the phone's NetInfo, gesture handler, worklets, Reanimated and expo-symbols mocks removed). |
+| `.dependency-cruiser.cjs` | `77b8a83` | `.dependency-cruiser.cjs` | The rules `core-no-features`, `no-cross-feature`, `no-unresolvable`, `no-circular` and (task 3) `core-logic-pure`, word for word; the DOM, market, frontend and chart-library rules come with those folders. |
+| `expo-env.d.ts` | `77b8a83` | `expo-env.d.ts` | Unchanged. |
+| `plugins/withGwpAsanNever.js` | `77b8a83` | `plugins/withGwpAsanNever.js` | Unchanged. |
+| `plugins/gwpAsan.js` | `77b8a83` | `plugins/gwpAsan.js` | Unchanged. |
+| `plugins/gwpAsan.test.js` | `77b8a83` | `plugins/gwpAsan.test.js` | Unchanged. |
+
+## Brand (milestone 1, task 2)
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `scripts/gen-brand.mjs` | `77b8a83` | `scripts/gen-brand.mjs` | The favicon output removed; the Android TV banner (`TV_BANNER`, `bannerSvg()`, 640x360) added. |
+| `assets/brand/README.md` | `77b8a83` | `assets/brand/README.md` | The banner row added, the favicon row removed, the test sentence and the BrandMark note changed. |
+| `assets/brand/openalgo-logo.svg` | `77b8a83` | `assets/brand/openalgo-logo.svg` | Unchanged. |
+| `assets/brand/openalgo-logo-white.svg` | `77b8a83` | `assets/brand/openalgo-logo-white.svg` | Unchanged (regenerated, identical). |
+| `assets/brand/openalgo-mark.svg` | `77b8a83` | `assets/brand/openalgo-mark.svg` | Unchanged (regenerated, identical). |
+| `assets/brand/openalgo-mark.png` | `77b8a83` | `assets/brand/openalgo-mark.png` | Unchanged (regenerated, identical). |
+| `assets/brand/openalgo-mark@2x.png` | `77b8a83` | `assets/brand/openalgo-mark@2x.png` | Unchanged (regenerated, identical). |
+| `assets/brand/openalgo-mark@3x.png` | `77b8a83` | `assets/brand/openalgo-mark@3x.png` | Unchanged (regenerated, identical). |
+| `assets/images/icon.png` | `77b8a83` | `assets/images/icon.png` | Unchanged (regenerated, identical). |
+| `assets/images/android-icon-foreground.png` | `77b8a83` | `assets/images/android-icon-foreground.png` | Unchanged (regenerated, identical). |
+| `assets/images/android-icon-monochrome.png` | `77b8a83` | `assets/images/android-icon-monochrome.png` | Unchanged (regenerated, identical). |
+| `assets/images/splash-icon.png` | `77b8a83` | `assets/images/splash-icon.png` | Unchanged (regenerated, identical). |
+
+## Repository files (first commit)
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `.gitignore` | matches `77b8a83` | `.gitignore` | Unchanged. |
+| `.gitleaks.toml` | matches `77b8a83` | `.gitleaks.toml` | The title is `openalgo-tv`; a comment names openalgo-mobile's commit 462599c. |
