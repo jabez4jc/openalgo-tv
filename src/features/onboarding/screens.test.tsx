@@ -3,6 +3,7 @@ import DesktopNotYetRoute from '~/app/(onboarding)/desktop-not-yet'
 import DeviceOffRoute from '~/app/(onboarding)/device-off'
 import NotReadyRoute from '~/app/(onboarding)/not-ready'
 import ServerRoute from '~/app/(onboarding)/server'
+import UpdateRoute from '~/app/(onboarding)/update'
 import { DISCOVERY_PATH } from '~/core/auth/contract'
 import { scriptedFetch } from '../../../test/helpers/fakeFetch'
 import { type Draft, OnboardingProvider } from './context'
@@ -233,5 +234,50 @@ describe('not-ready screen', () => {
     expect(screen.getByTestId('not-ready-check').props.hasTVPreferredFocus).toBe(true)
     await fireEvent.press(screen.getByTestId('not-ready-back'))
     expect(mockBack).toHaveBeenCalledWith('/server')
+  })
+})
+
+describe('update screen', () => {
+  const old: Partial<Draft> = {
+    server: {
+      url: ORIGIN,
+      host: '192.168.1.6:5000',
+      availability: { kind: 'absent' },
+      product: 'web',
+      version: '2.0.3.6',
+    },
+  }
+
+  test('names the floor, the version and the update steps; Check again has first focus', async () => {
+    await renderScreen(<UpdateRoute />, scriptedFetch({}), old)
+    expect(screen.getByTestId('update-reason').props.children).toBe(
+      'Update OpenAlgo to 2.0.3.7 or later',
+    )
+    expect(screen.getByTestId('update-fix').props.children).toBe(
+      'This server runs OpenAlgo 2.0.3.6.',
+    )
+    expect(screen.getByTestId('update-native').props.children).toContain('install/update.sh')
+    expect(screen.getByTestId('update-docker').props.children).toContain('docker pull')
+    expect(screen.getByTestId('update-check').props.hasTVPreferredFocus).toBe(true)
+    await fireEvent.press(screen.getByTestId('update-back'))
+    expect(mockBack).toHaveBeenCalledWith('/server')
+  })
+
+  test('the server screen sends an old web server here', async () => {
+    const fetch = scriptedFetch({
+      [`GET ${DISCOVERY_PATH}`]: json({}, 404),
+      'GET /auth/app-info': json({ version: '2.0.2' }),
+    })
+    await renderScreen(<ServerRoute />, fetch)
+    await fireEvent.changeText(screen.getByTestId('server-url'), ORIGIN)
+    await fireEvent.press(screen.getByTestId('server-continue'))
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/update'))
+  })
+
+  test('Check again goes on once the server offers device sign-in', async () => {
+    const fetch = scriptedFetch({ [`GET ${DISCOVERY_PATH}`]: json(onDoc) })
+    await renderScreen(<UpdateRoute />, fetch, old)
+    await fireEvent.press(screen.getByTestId('update-check'))
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/device'))
   })
 })

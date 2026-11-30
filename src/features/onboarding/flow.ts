@@ -5,9 +5,10 @@
 // and needs no capability table.
 import type { DeviceAvailability } from '~/core/auth/contract'
 import { discoveryProduct, readDiscovery } from '~/core/auth/discovery'
+import { MIN_SERVER_VERSION } from '~/core/config/constants'
 import { readProduct, type ServerProduct, serverProduct } from '~/core/config/product'
 import { normalizeServerUrl } from '~/core/config/urlRules'
-import { normalizeVersion } from '~/core/config/version'
+import { atLeast, normalizeVersion } from '~/core/config/version'
 import { keylessClient } from '~/core/http/clients'
 import { ApiError, userMessage } from '~/core/http/errors'
 import { AppInfoSchema } from '~/core/http/schemas'
@@ -21,10 +22,10 @@ export type DiscoveryResult = {
   appInfo: { version: string | null; product: ServerProduct | null } | null
 }
 
-export type ServerRoute = '/device' | '/device-off' | '/desktop-not-yet' | '/not-ready'
+export type ServerRoute = '/device' | '/device-off' | '/desktop-not-yet' | '/not-ready' | '/update'
 
 /**
- * Where a discovery result goes: the code when device sign-in is on, `/not-ready` when the server
+ * Where a discovery result goes: the code when device sign-in is on, `/update` for OpenAlgo web older than the floor, `/not-ready` when the server
  * says it is not ready, `/desktop-not-yet` for OpenAlgo Desktop without it (discovery's `product`,
  * else app-info's, else a 1.x version: product.ts), `/device-off` for every other answer from a
  * server that answers as OpenAlgo; or the one line to show under the field.
@@ -38,7 +39,10 @@ export function routeForDiscovery(r: DiscoveryResult): ServerRoute | { error: st
   }
   if (a.kind === 'absent') {
     if (r.appInfo === null) return { error: COPY.notOpenAlgo }
-    return productOfResult(r) === 'desktop' ? '/desktop-not-yet' : '/device-off'
+    if (productOfResult(r) === 'desktop') return '/desktop-not-yet'
+    // web with no discovery: at the floor or later a proxy dropped the path (device-off, missing);
+    // older, or naming no version, it has no device sign-in to find (update)
+    return atLeast(r.appInfo.version, MIN_SERVER_VERSION) ? '/device-off' : '/update'
   }
   if (a.kind === 'on') return '/device'
   if (a.kind === 'off' && a.reason === 'server_not_ready') return '/not-ready'

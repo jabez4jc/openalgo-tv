@@ -2,6 +2,7 @@
 // trimmed to the server step and the discovery outcomes; "phone" is "TV", "tap" is "select", and
 // there is no browser button (a TV has none): a screen names the page and its address instead.
 import type { DeviceAvailability } from '~/core/auth/contract'
+import { MIN_SERVER_VERSION } from '~/core/config/constants'
 import { type ServerProduct, serverName } from '~/core/config/product'
 import type { UrlCheck } from '~/core/config/urlRules'
 
@@ -178,3 +179,17 @@ export function deviceOffVariant(
       return null
   }
 }
+
+/** The update screen (device-only design 4.2): the floor, what the server runs, how to update. */
+export const UPDATE_COPY = {
+  floor: `Update OpenAlgo to ${MIN_SERVER_VERSION} or later`,
+  native: 'Native install: run install/update.sh, then restart OpenAlgo.',
+  docker: 'Docker: docker pull marketcalls/openalgo:latest, then recreate the container.',
+  check: 'Check again',
+  back: 'Change server',
+} as const
+
+export const updateVersionText = (version: string | null) =>
+  version
+    ? `This server runs OpenAlgo ${version}.`
+    : 'This server does not say which OpenAlgo it runs.'

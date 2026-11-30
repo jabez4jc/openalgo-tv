@@ -78,6 +78,24 @@ describe('routeForDiscovery', () => {
     )
   })
 
+  test.each(['2.0.2', '2.0.3.6'])('no discovery on web %s is too old: update', (v) => {
+    expect(routeForDiscovery({ availability: { kind: 'absent' }, appInfo: info(v) })).toBe(
+      '/update',
+    )
+  })
+
+  test('no discovery and a null version is too old: update', () => {
+    expect(routeForDiscovery({ availability: { kind: 'absent' }, appInfo: info(null) })).toBe(
+      '/update',
+    )
+  })
+
+  test('no discovery at the floor (2.0.3.7) is device-off, the proxy case', () => {
+    expect(routeForDiscovery({ availability: { kind: 'absent' }, appInfo: info('2.0.3.7') })).toBe(
+      '/device-off',
+    )
+  })
+
   test('discovery that cannot be used (version, scopes, address) goes to device-off', () => {
     const a = parsed(onDoc({ device_auth_version: 9 }))
     expect(a.kind).toBe('unusable')
