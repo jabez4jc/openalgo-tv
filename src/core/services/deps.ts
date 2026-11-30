@@ -22,3 +22,12 @@ export const defaultDeviceKit: DeviceKit = createDeviceKit({
   openURL: openInSystemBrowser,
   modelName: deviceModelName,
 })
+
+/** What the signed-in screens need to sign out (the same stores and fetch as the kit). */
+export const defaultAccountDeps = {
+  fetch: appFetch,
+  secureKV: expoSecureKV,
+  kv: asyncStorageKV,
+  now: () => Date.now(),
+  allowDevHosts: __DEV__,
+}

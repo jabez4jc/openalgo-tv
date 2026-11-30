@@ -1,0 +1,55 @@
+// Home, a placeholder until the watchlist and chart arrive: which server this TV is signed in to
+// and the top bar (design 5.2). Watchlist, Chart and Option chain are shown and not yet
+// selectable; Settings is, and holds the first focus.
+import { useRouter } from 'expo-router'
+import { StyleSheet, View } from 'react-native'
+import { useSignedIn } from '~/features/account/context'
+import { HOME_COPY } from '~/features/account/copy'
+import { Text } from '~/ui/Text'
+import { spacing } from '~/ui/tokens'
+import { Focusable } from '~/ui/tv/Focusable'
+import { Screen } from '~/ui/tv/Screen'
+
+const hostOf = (origin: string) => origin.replace(/^https?:\/\//, '')
+
+export default function HomeRoute() {
+  const router = useRouter()
+  const profile = useSignedIn()
+  return (
+    <Screen>
+      <View style={styles.bar}>
+        <Text variant="heading" style={styles.brand}>
+          OpenAlgo TV
+        </Text>
+        <Focusable testID="top-watchlist" disabled onPress={() => {}}>
+          <Text style={styles.item} tone="muted">
+            Watchlist
+          </Text>
+        </Focusable>
+        <Focusable testID="top-chart" disabled onPress={() => {}}>
+          <Text style={styles.item} tone="muted">
+            Chart
+          </Text>
+        </Focusable>
+        <Focusable testID="top-option-chain" disabled onPress={() => {}}>
+          <Text style={styles.item} tone="muted">
+            Option chain
+          </Text>
+        </Focusable>
+        <Focusable testID="top-settings" preferred onPress={() => router.push('/settings')}>
+          <Text style={styles.item}>Settings</Text>
+        </Focusable>
+      </View>
+      <Text testID="home-signed-in" variant="title" style={styles.line}>
+        {HOME_COPY.signedIn(hostOf(profile.restOrigin))}
+      </Text>
+    </Screen>
+  )
+}
+
+const styles = StyleSheet.create({
+  bar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  brand: { flex: 1 },
+  item: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  line: { marginTop: spacing.xl },
+})
