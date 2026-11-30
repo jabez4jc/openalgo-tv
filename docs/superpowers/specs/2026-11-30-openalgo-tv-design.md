@@ -96,13 +96,18 @@ The owner handed over the how ("help me build it", "create the project commit an
 +--------------------------------------------------------------------------------+
 ```
 
-3. On approval the TV loads the chart setup (one way, section 7) and the watchlists, then opens Home.
+3. On approval the TV loads the chart setup (one way, section 7) and the watchlists, then opens the Chart (owner,
+   2026-11-30, from the TV test: "tv opened directly settings instead of charts"). A signed-in TV opens straight to the
+   chart on every app open; there is no Home screen.
 
-### 5.2 Home: watchlists
+### 5.2 Watchlist
+
+The Watchlist is reached from the top bar of the chart (section 5.3); there is no Home menu. It is built in Milestone 3;
+until then the top bar does not show it.
 
 ```
 +--------------------------------------------------------------------------------+
-| OpenAlgo TV        [ Watchlist ]  [ Chart ]  [ Option chain ]  [ Settings ]     |
+| OpenAlgo TV                                                                    |
 |--------------------------------------------------------------------------------|
 |  [ Nifty 50 ]  [ Banks ]  [ F&O ]                    from OpenAlgo web          |
 |                                                                                |
@@ -114,22 +119,40 @@ The owner handed over the how ("help me build it", "create the project commit an
 ```
 
 - Up and Down move through the rows, Left and Right through the lists, Select opens the chart for that symbol.
+- Back returns to the chart.
 - On a server without web watchlists the tab reads "Default list" and the line says
   "Update OpenAlgo to 2.0.3.9 to see your web watchlists".
 
-### 5.3 Chart
+### 5.3 Chart: the landing screen
+
+The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens on every app open for a signed-in TV.
 
 - The web layout's panes in their grid (single, two columns, two rows, one-and-two, four), each with its symbol,
   interval, chart type, studies and drawings from the web. Larger web grids (six, eight) show their first four panes and
   say so (section 6.3).
-- A thin top bar for the focused pane: symbol, interval, chart type, "Chart setup comes from OpenAlgo web".
+- **The top bar** (44 dp) reads, for the focused pane:
+  `NIFTY · 5m · Candles | Chart setup comes from OpenAlgo web | Watchlist | Option chain | Search | Settings`.
+  Watchlist and Option chain are not shown until Milestone 3 builds them, so there are no disabled items.
+- **The Layout picker** (owner, 2026-11-30): a Layout item in the top bar offers `web` (the web layout, the default),
+  `1x1`, `2 side by side` (1 row, 2 columns), `2 stacked` (2 rows, 1 column), `1 + 2` (one large pane left, two stacked
+  right) and `2x2`, never more than the grid cap (section 6.3). A picked layout is a TV change: it lasts until the app
+  opens again or Sync now runs, which bring back the web layout (owner: "Until the app reopens"). Cells beyond the web's
+  panes are filled in order with the web layout's remaining panes, then `NSE_INDEX:NIFTY`, `NSE_INDEX:BANKNIFTY`, then
+  the MCX CRUDEOIL front-month future (the nearest expiry on or after today, found with a symbol search when the layout
+  is picked; `BSE_INDEX:SENSEX` if the search fails), each on the web's first pane's interval with no studies
+  (Claude's call).
+- **Studies** (owner, 2026-11-30): built-in indicators (all 113 of openalgo-charts) and the trader's OpenScript studies
+  are added and removed on the TV, from the pane menu. Custom JavaScript indicators stay off on devices.
+- **Symbol search:** typed in Milestone 2; web watchlists and voice (section 5.6) arrive in Milestone 3.
 - Remote:
-  - D-pad moves focus between panes. Select on a pane **enters the pane**:
+  - D-pad moves focus between panes. Up from a top-row pane, or the Menu key, reaches the top bar; Back from the top bar
+    returns to the active pane.
+  - Select on a pane **enters the pane**:
     - Left and Right scroll the time axis.
     - Up and Down zoom.
-    - Select opens the pane menu: symbol (watchlists and search), interval, chart type, studies (add from the list, remove), full screen, fit.
+    - Select opens the pane menu: symbol (search; watchlists in Milestone 3), interval, chart type, studies (add from the list, remove), full screen, fit.
     - Back leaves the pane.
-  - Back on the grid returns to Home.
+  - Back in the grid restores a maximized pane; otherwise it leaves the app, as Milestone 1's Home did. It never signs out.
   - Media play/pause, where the remote has it, toggles full screen for the focused pane.
 - Changes made on the TV last until the app is opened again, as on the phone.
 - **Where a picked symbol opens** (Claude's call): there is one chart surface, the layout. Select on a watchlist row
@@ -187,21 +210,61 @@ Symbols are searched by voice, with Google's voice input on the TV.
 
 ### 6.1 The page
 
-The phone's chart page (`src/dom/chart` in openalgo-mobile: an Expo DOM component with openalgo-charts' widget, its
-typed bridge, the feeds over the bridge, OpenScript, the chart setup runner) is copied and extended with
-`createChartGrid` from `openalgo-charts/widget`, which lays out one widget per cell with maximize and swap. The page holds
-no token, no server address and no socket: history, search and live ticks cross the bridge, as on the phone.
+One DOM page (`src/dom/chart/GridDom.tsx`) runs `createChartGrid` from `openalgo-charts/widget` with up to
+`TV_MAX_PANES` cells, in one WebView over one bridge. It is built from the phone's chart page (`src/dom/chart` in
+openalgo-mobile: an Expo DOM component with openalgo-charts' widget, its typed bridge, the feeds over the bridge,
+OpenScript, the chart setup runner), adapted: the phone's single-widget page and its order, storage and tool-page
+messages are not copied. The page holds no token, no server address and no socket: history, search and live ticks cross
+the bridge, as on the phone.
+
+- All panes share one bar cache over one live data feed, which uses one emulated socket. Each pane has its own live feed
+  that can be switched off.
+- The widget's own UI is all off: top bar, rail, indicator button, panels, grid bar, bottom bar, full-screen button,
+  drawing toolbar and typing navigation. The page saves nothing: no `persist`, no storage or intent messages.
+- Custom JavaScript indicators are off: the server sends devices no indicator modules, so the TV has no indicator
+  worker, and the page runs under a policy with no `blob:` scripts and no workers.
+- Every link is refused. The WebView is never focusable and is locked to its bundle.
 
 ### 6.2 The remote inside the chart
 
-The WebView never takes D-pad focus on its own. Native code owns focus and sends the page typed commands (focus pane,
-pan, zoom, fit, maximize, open a menu) over the bridge; the page answers with events. The widget's own toolbar and
-dialogs are hidden on TV; the TV's menus are native and focusable.
+The WebView never takes D-pad focus on its own: it is patched non-focusable. Native code owns focus.
+
+- **Commands.** Native sends the page typed `grid.command` messages: focus, pan, zoom, fit, maximize, symbol, interval,
+  chart type, add study, remove study. It also sends `grid.init`, `grid.calendars`, `grid.visible` and `grid.redraw`.
+- **Events.** The page answers with `loaded`; `ready` (per-pane status, what was left out, and the catalog of chart
+  types and studies); `pane`; `active`; `layout` (the cell rectangles); `error` (with an optional pane); `snapshot`; and
+  `link`, which is always refused.
+- **Overlays.** In the grid, a transparent focusable overlay sits on each cell rectangle the page reports, scaled by the
+  host width over the page width. The Android focus engine moves between them, and Up from the top row reaches the top
+  bar. The overlays do not grow when focused; the focus ring is 3 dp.
+- **The focus trap.** Select enters a pane: a focus guide traps all four directions, and a pure reducer turns keys into
+  commands. The page applies pan and zoom as pure range functions, and fetches older history with the data controller's
+  `loadMore()`, one page request per pane at a time.
+- The widget's own toolbar and dialogs are hidden on TV; the TV's menus are native and focusable.
 
 ### 6.3 Performance
 
-The grid is capped at four live panes on TV (Claude's call; the builder may raise it after measuring a 2 GB device or
-its emulator profile). Panes share one bar cache and one bridge. A hidden or off-screen pane unsubscribes its live feed.
+The grid is capped at `TV_MAX_PANES` live panes on TV (Claude's call). The cap is one constant: 1 until the measurement
+below, then 4 if it passes. Panes past the cap are never built. Panes share one bar cache and one bridge.
+
+**What each pane does when it is not shown** (Claude's call):
+
+- **One pane maximized:** the hidden panes keep their state but give up their live subscription, stop their 30 s history
+  polls and draw nothing.
+- **The chart screen hidden** (Settings or Search on top, or the app in the background): every pane is switched off and
+  native holds back requests.
+- Each pane holds at most 10,000 bars and loads 500 at a time.
+
+**The measurement rule.** Memory is measured on the owner's TV (1.8 GB, 32-bit) with `scripts/tv-check.mjs mem`, which
+reads the app's `dumpsys meminfo` plus the WebView renderer's own process if it has one. It is read at 1 pane, at 4
+panes, with one pane maximized, and after a 30-minute soak.
+
+- The cap stays at **4** if app plus renderer memory (PSS) is at most **400 MB** at 4 panes, and the soak shows no
+  renderer loss and no low-memory kill.
+- It drops to **2** if memory is over **550 MB** or anything is killed.
+- It may rise to **6** only after 4 panes measure at or under **300 MB** and the owner agrees.
+
+**Measured:**
 
 ## 7. Chart sync (one way)
 
@@ -209,7 +272,19 @@ The phone's design (`openalgo-mobile/docs/superpowers/specs/2026-11-29-chart-syn
 except where noted: OpenAlgo web is the single source of truth; the first sign-in imports its setup; every app open
 (cold start, or return after more than two minutes away) syncs again; nothing is written back; alerts never sync; reads use
 the device token with `read:charts` (`GET /chart-sync/api/state`, `/api/modules/<sha256>`, `/api/instrument`).
-**TV difference:** the phone follows the web layout's first chart; the TV renders the layout's panes (section 5.3).
+**TV difference:** the phone follows the web layout's first chart; the TV renders the layout's panes (section 5.3),
+through a pure function, `projectGrid(doc, max)`, in native code (Claude's call). The projection lives in memory: the
+page saves nothing, and there is no chart-storage reset.
+
+- **Fits:** if the web layout has no more panes than the cap, its geometry, weights, preset, active pane and link groups
+  are kept as they are.
+- **Too many panes:** the first `max` panes in reading order (row, then column) are kept on a uniform grid:
+  `rows = n <= 3 ? 1 : 2`, `columns = ceil(n / rows)`. The active pane is the web's if it was kept, otherwise the first
+  kept pane. Link groups with no kept pane are removed. The top bar says, for example, "Showing 4 of the 8 charts in
+  your OpenAlgo web layout".
+- **Drawings:** each pane's drawings for its own instrument go into the chart; its other instruments' documents are set
+  when that instrument is shown. Drawings are read-only: there is no rail and no pointer.
+- **Removed:** the web's theme and comparisons. The flat chart settings are applied after each web apply.
 
 ## 8. Watchlists (OpenAlgo 2.0.3.9, released 2026-11-30)
 
@@ -279,7 +354,10 @@ new TV key kept beside the phone's, outside every repository.
 ## 13. Left to the builder
 
 - The exact grid cap after measurement (section 6.3), pane focus styling, and the pane menu's order.
-- How the D-pad maps to pan and zoom steps.
+- ~~How the D-pad maps to pan and zoom steps.~~ Decided (Claude's call): Left and Right pan by 20% of the visible span,
+  at least 1 bar. Up zooms in and Down zooms out, by a factor of 1.25 anchored at the right edge; the span stays between
+  20 and 10,000 bars. When the visible range starts before bar 10, the pane fetches older history, one page request at
+  a time.
 - The Maestro TV emulator image and API level.
 - The default watchlist's symbols for old servers (the phone's default list is the starting point).
 
@@ -292,3 +370,9 @@ new TV key kept beside the phone's, outside every repository.
 5. openalgo-mobile's engineering practices apply.
 6. Watchlists come from the web, through a small OpenAlgo server change (2.0.3.9).
 7. Symbols are searched by voice with Google's voice input on the TV.
+8. 2026-11-30, from the TV test ("tv opened directly settings instead of charts"): a signed-in TV opens straight to the
+   chart (sections 5.1 and 5.3).
+9. 2026-11-30: the multi-chart layout can be changed on the TV, and lasts until the app reopens (owner: "Until the app
+   reopens"); the web layout comes back on the next open or Sync now (section 5.3).
+10. 2026-11-30: built-in indicators (all 113 of openalgo-charts) and OpenScript studies are added and removed on the TV;
+    custom JavaScript indicators stay off on devices (section 5.3).
