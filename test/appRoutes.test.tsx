@@ -10,7 +10,6 @@ import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
 import { AccountProvider, SignedInProvider } from '~/features/account/context'
 import { SETTINGS_COPY } from '~/features/account/copy'
 import { tokens } from '~/ui/tokens'
-import { memoryKV } from './helpers/memoryKV'
 import { DEVICE_NAME, seedSignedIn } from './helpers/signedIn'
 
 const mockReplace = jest.fn()
