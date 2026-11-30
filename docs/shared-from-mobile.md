@@ -155,3 +155,18 @@ The colours, theme, text and QR code the TV screens use. The TV-only components 
 | `src/ui/qr/encode.ts` | `77b8a83` | `src/ui/qr/encode.ts` | Unchanged. |
 | `src/ui/qr/encode.test.ts` | `77b8a83` | `src/ui/qr/encode.test.ts` | Unchanged. |
 | `src/ui/qr/vectors.json` | `77b8a83` | `src/ui/qr/vectors.json` | Unchanged. |
+
+## Server address and discovery outcomes (milestone 1, task 5)
+
+Copied and trimmed from the phone's onboarding; the screens (`src/app/(onboarding)/*`, `src/features/onboarding/Notice.tsx`)
+are new for the TV, built with the TV kit. `src/ui/tv/TvTextField.tsx` (not a copy) gained a `preferred` prop.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/features/onboarding/flow.ts` | `77b8a83` | `src/features/onboarding/flow.ts` | Trimmed to the server step: `checkServer` reads discovery, then app-info for a server with none; new `routeForDiscovery` gives `/device`, `/device-off`, `/desktop-not-yet`, `/not-ready` or one error line. The phone's probe, version floor (`/update`), feed test and save are not copied. |
+| `src/features/onboarding/flow.test.ts` | `77b8a83` | `src/features/onboarding/flow.test.ts` | Written for the TV's `routeForDiscovery` and `checkServer`. |
+| `src/features/onboarding/copy.ts` | `77b8a83` | `src/features/onboarding/copy.ts` | Server, URL-error, device-off (`deviceOffVariant`, `deviceOffText`, `deviceOffAdmin`) and Desktop-not-yet copy only. "phone" is "TV", "tap" is "select", "OpenAlgo Mobile" is "OpenAlgo TV"; no browser button (new `deviceOffPageLine` names the page's address); the scopes sentence names Market data only; new `COPY.prefill`, `COPY.hint`, `NOT_READY_COPY`. |
+| `src/features/onboarding/copy.test.ts` | `77b8a83` | `src/features/onboarding/copy.test.ts` | Written for the TV's copy (Admin and Device sign-in, `/admin` for Desktop, no phone wording). |
+| `src/features/onboarding/context.tsx` | `77b8a83` | `src/features/onboarding/context.tsx` | Draft holds the server step's answer only (no saved profile, signed-out notice or sign-in yet). |
+| `src/features/onboarding/useServerSubmit.ts` | `77b8a83` | `src/features/onboarding/useServerSubmit.ts` | The TV's four routes, one error line, the same stale-answer guard; no http warning, iOS or `/update`. |
+| `src/features/onboarding/screens/{ServerScreen,DeviceOffScreen,DesktopNotYetScreen}.tsx`, `components/UrlField.tsx`, `screens/screens.test.tsx` | `77b8a83` | `src/app/(onboarding)/{server,device-off,desktop-not-yet,not-ready}.tsx`, `src/features/onboarding/screens.test.tsx` | Behaviour and wording only; built new with the TV kit (not copied). |

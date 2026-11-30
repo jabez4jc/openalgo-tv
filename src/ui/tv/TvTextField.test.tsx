@@ -53,3 +53,17 @@ test('it does not capitalise or correct what is typed (an address)', async () =>
   expect(p.autoCorrect).toBe(false)
   expect(p.returnKeyType).toBe('done')
 })
+
+test('takes the screen first focus when preferred', async () => {
+  await render(
+    <TvTextField
+      testID="field"
+      label="Server address"
+      value=""
+      onChangeText={() => {}}
+      onSubmit={() => {}}
+      preferred
+    />,
+  )
+  expect(screen.getByTestId('field').props.hasTVPreferredFocus).toBe(true)
+})

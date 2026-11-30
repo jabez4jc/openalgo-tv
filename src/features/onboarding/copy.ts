@@ -1,0 +1,180 @@
+// What onboarding says on the TV, by case (design 5.1). Copied from the phone's onboarding copy and
+// trimmed to the server step and the discovery outcomes; "phone" is "TV", "tap" is "select", and
+// there is no browser button (a TV has none): a screen names the page and its address instead.
+import type { DeviceAvailability } from '~/core/auth/contract'
+import { type ServerProduct, serverName } from '~/core/config/product'
+import type { UrlCheck } from '~/core/config/urlRules'
+
+export type UrlError = Extract<UrlCheck, { ok: false }>['reason']
+
+export const COPY = {
+  /** The server field's pre-filled text and the hint under it (design 5.1). */
+  prefill: 'http://192.168.',
+  hint: 'The address you open OpenAlgo at, for example http://192.168.1.10:5000',
+  unreachable: "Can't reach this server. Check the address and that OpenAlgo is running.",
+  notOpenAlgo: "This doesn't look like an OpenAlgo server",
+  /** Discovery got no answer: stay on the server screen and ask again. */
+  deviceUnknown: "Couldn't check whether this server offers device sign-in. Try again.",
+  failed: 'Something went wrong. Try again.',
+} as const
+
+const URL_ERRORS: Record<UrlError, string> = {
+  cleartext_public: 'This address needs https. http is allowed only on your home network.',
+  dev_host_in_release:
+    "localhost is this TV, not your PC. Use your PC's network address, for example 192.168.1.20:5000.",
+  empty: "Enter your OpenAlgo server's address.",
+  invalid: 'That is not a server address, for example https://algo.example.com.',
+  has_credentials: 'Leave the user name and password out of the address.',
+  wrong_scheme: 'A live feed address starts with wss:// or ws://.',
+}
+
+export const urlErrorText = (reason: UrlError): string => URL_ERRORS[reason]
+
+/** Why a server that answered cannot sign this TV in (device-only design 4.1). */
+export type DeviceOffVariant =
+  | { kind: 'turned_off' | 'not_ready' | 'off_other' | 'version' | 'scopes' }
+  /** `host` is the address as entered, without its scheme. */
+  | { kind: 'address_mismatch'; host: string }
+  | { kind: 'missing'; version: string; host: string }
+
+export const DEVICE_OFF_COPY = {
+  check: 'Check again',
+  back: 'Change server',
+  /** Where an admin turns it on, on OpenAlgo web. */
+  admin: 'Admin → Device sign-in',
+  /** The same on OpenAlgo Desktop, whose switch is not known yet: its Admin page. */
+  desktopAdmin: 'Admin page',
+} as const
+
+/** `device-off-admin`: where the admin turns device sign-in on, per product (a page of the server). */
+export function deviceOffAdmin(product: ServerProduct): { label: string; path: string } {
+  return product === 'desktop'
+    ? { label: DEVICE_OFF_COPY.desktopAdmin, path: '/admin' }
+    : { label: DEVICE_OFF_COPY.admin, path: '/admin/device-sign-in' }
+}
+
+/** The line that tells the admin which address to open, on a phone or computer. */
+export const deviceOffPageLine = (url: string, product: ServerProduct): string =>
+  `On a phone or computer, open ${url}${deviceOffAdmin(product).path}`
+
+/**
+ * `/device-off`: its heading and fix per variant, and whether an admin can fix it by turning
+ * device sign-in on. OpenAlgo Desktop has no device sign-in yet, so its fixes name its Admin page
+ * and nothing of web's (owner 2026-11-30).
+ */
+export function deviceOffText(
+  v: DeviceOffVariant,
+  product: ServerProduct,
+): { reason: string; fix: string; admin: boolean } {
+  if (product === 'desktop') {
+    const desktop = desktopOffFix(v)
+    if (desktop) return { ...webOffText(v), ...desktop }
+  }
+  return webOffText(v)
+}
+
+function desktopOffFix(v: DeviceOffVariant): { fix: string } | null {
+  switch (v.kind) {
+    case 'turned_off':
+      return {
+        fix: "OpenAlgo TV signs in only with a code you approve on your OpenAlgo Desktop. An admin turns device sign-in on in OpenAlgo Desktop's Admin page. Then select Check again.",
+      }
+    case 'not_ready':
+      return {
+        fix: "OpenAlgo Desktop reports that its device sign-in is not ready. Check OpenAlgo Desktop's logs, then select Check again.",
+      }
+    case 'off_other':
+      return {
+        fix: "An admin can turn it on in OpenAlgo Desktop's Admin page. Then select Check again.",
+      }
+    case 'missing':
+      return {
+        fix: `It runs ${serverName('desktop', v.version)}, but ${v.host}/.well-known/openalgo-device did not answer. If a proxy sits in front of OpenAlgo Desktop, let that path through to it.`,
+      }
+    default:
+      return null
+  }
+}
+
+function webOffText(v: DeviceOffVariant): { reason: string; fix: string; admin: boolean } {
+  switch (v.kind) {
+    case 'turned_off':
+      return {
+        reason: 'Device sign-in is turned off on this server',
+        fix: 'OpenAlgo TV signs in only with a code you approve on the OpenAlgo web. Device sign-in starts off: an admin turns it on in OpenAlgo web under Admin → Device sign-in. Then select Check again. OpenAlgo needs no restart.',
+        admin: true,
+      }
+    case 'not_ready':
+      return {
+        reason: 'Device sign-in is not ready on this server',
+        fix: "Its API_KEY_PEPPER is shorter than 32 characters. Change it only as OpenAlgo's upgrade/rotate_pepper.py describes, then restart OpenAlgo.",
+        admin: false,
+      }
+    case 'off_other':
+      return {
+        reason: 'Device sign-in is off on this server',
+        fix: 'An admin can turn it on in OpenAlgo web under Admin → Device sign-in. Then select Check again. OpenAlgo needs no restart.',
+        admin: true,
+      }
+    case 'missing':
+      return {
+        reason: 'This server did not answer the device sign-in check',
+        fix: `It runs OpenAlgo ${v.version}, but ${v.host}/.well-known/openalgo-device did not answer. If nginx, Cloudflare or another proxy sits in front of OpenAlgo, let that path through to it.`,
+        admin: false,
+      }
+    case 'version':
+      return {
+        reason: "This server's device sign-in is newer than this app",
+        fix: 'Update OpenAlgo TV, then check again.',
+        admin: false,
+      }
+    case 'address_mismatch':
+      return {
+        reason: "This server's sign-in links point to another address",
+        fix: `They do not match ${v.host}. Enter the address you open OpenAlgo with in a browser.`,
+        admin: false,
+      }
+    case 'scopes':
+      return {
+        reason: 'This server does not offer what the app needs',
+        fix: 'Its device sign-in offers no Market data permission, which the app needs to show prices and charts.',
+        admin: false,
+      }
+  }
+}
+
+/** `/desktop-not-yet` (owner 2026-11-30): Desktop answers as OpenAlgo does but has no device sign-in yet. */
+export const DESKTOP_COPY = {
+  reason: 'OpenAlgo Desktop does not offer device sign-in yet',
+  check: 'Check again',
+  back: 'Change server',
+} as const
+
+export const desktopNotYetFix = (version: string | null) =>
+  `${version ? `This server runs ${serverName('desktop', version)}. ` : ''}OpenAlgo TV signs in only with device sign-in, which is coming in an OpenAlgo Desktop update.`
+
+/** `/not-ready`: discovery says the server's device sign-in is off because the server is not ready. */
+export const NOT_READY_COPY = {
+  check: 'Check again',
+  back: 'Change server',
+} as const
+
+/** The variant for discovery's answer at `url`, or null when it is `on` or `unknown`. */
+export function deviceOffVariant(
+  device: DeviceAvailability,
+  at: { url: string; version: string | null },
+): DeviceOffVariant | null {
+  const host = at.url.replace(/^https?:\/\//i, '')
+  switch (device.kind) {
+    case 'off':
+      if (device.reason === 'turned_off') return { kind: 'turned_off' }
+      return { kind: device.reason === 'server_not_ready' ? 'not_ready' : 'off_other' }
+    case 'unusable':
+      if (device.reason === 'address_mismatch') return { kind: 'address_mismatch', host }
+      return { kind: device.reason }
+    case 'absent':
+      return at.version === null ? null : { kind: 'missing', version: at.version, host }
+    default:
+      return null
+  }
+}

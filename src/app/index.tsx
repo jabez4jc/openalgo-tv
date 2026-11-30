@@ -1,9 +1,6 @@
-import { Text, View } from 'react-native'
+import { Redirect } from 'expo-router'
 
+// Task 7 routes by session; until then the first run starts at the server address.
 export default function Index() {
-  return (
-    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-      <Text style={{ color: '#ffffff', fontSize: 32 }}>OpenAlgo TV</Text>
-    </View>
-  )
+  return <Redirect href="/server" />
 }

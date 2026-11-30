@@ -1,0 +1,109 @@
+// Onboarding's server step on the TV (design 5.1), as plain functions over an injected fetch.
+// Copied from the phone's flow and trimmed to what the TV decides here: read discovery at the
+// address, and for a server that has none read app-info for its version, then route by what the
+// server says. The phone's probe, version floor and feed test are not here: the TV charts only
+// and needs no capability table.
+import type { DeviceAvailability } from '~/core/auth/contract'
+import { discoveryProduct, readDiscovery } from '~/core/auth/discovery'
+import { readProduct, type ServerProduct, serverProduct } from '~/core/config/product'
+import { normalizeServerUrl } from '~/core/config/urlRules'
+import { normalizeVersion } from '~/core/config/version'
+import { keylessClient } from '~/core/http/clients'
+import { ApiError, userMessage } from '~/core/http/errors'
+import { AppInfoSchema } from '~/core/http/schemas'
+import { COPY, urlErrorText } from './copy'
+
+export type AppInfo = { version: string; product: ServerProduct | null }
+
+/** What the server step learned: discovery's answer and app-info (null: none readable). */
+export type DiscoveryResult = {
+  availability: DeviceAvailability
+  appInfo: { version: string | null; product: ServerProduct | null } | null
+}
+
+export type ServerRoute = '/device' | '/device-off' | '/desktop-not-yet' | '/not-ready'
+
+/**
+ * Where a discovery result goes: the code when device sign-in is on, `/not-ready` when the server
+ * says it is not ready, `/desktop-not-yet` for OpenAlgo Desktop without it (discovery's `product`,
+ * else app-info's, else a 1.x version: product.ts), `/device-off` for every other answer from a
+ * server that answers as OpenAlgo; or the one line to show under the field.
+ */
+export function routeForDiscovery(r: DiscoveryResult): ServerRoute | { error: string } {
+  const a = r.availability
+  if (a.kind === 'unknown') {
+    if (a.error.kind === 'Network') return { error: COPY.unreachable }
+    if (a.error.kind === 'IpBanned') return { error: userMessage(a.error) }
+    return { error: COPY.deviceUnknown }
+  }
+  if (a.kind === 'absent') {
+    if (r.appInfo === null) return { error: COPY.notOpenAlgo }
+    return productOfResult(r) === 'desktop' ? '/desktop-not-yet' : '/device-off'
+  }
+  if (a.kind === 'on') return '/device'
+  if (a.kind === 'off' && a.reason === 'server_not_ready') return '/not-ready'
+  return '/device-off'
+}
+
+/** The product the result names: discovery's wins, then app-info's, then the version's shape. */
+export function productOfResult(r: DiscoveryResult): ServerProduct {
+  return serverProduct({
+    discovery: discoveryProduct(r.availability),
+    appInfo: r.appInfo?.product ?? null,
+    version: r.appInfo?.version ?? null,
+  })
+}
+
+/** App-info's version and product; null unless the reply is JSON with a string `version`. */
+async function readAppInfo(http: ReturnType<typeof keylessClient>): Promise<AppInfo | null> {
+  const info = AppInfoSchema.safeParse((await http.getPublic('/auth/app-info')).json)
+  if (!info.success) return null
+  return { version: normalizeVersion(info.data.version), product: readProduct(info.data.product) }
+}
+
+export type ServerCheck =
+  | {
+      route: ServerRoute
+      /** The normalized address (no trailing slash), and its host as typed. */
+      url: string
+      host: string
+      availability: DeviceAvailability
+      product: ServerProduct
+      version: string | null
+    }
+  | { error: string }
+
+/**
+ * Normalizes the address, reads discovery there, and for a server with none reads app-info (so
+ * Desktop is known by its version and "not OpenAlgo" by no answer). Keyless throughout.
+ */
+export async function checkServer(
+  input: string,
+  d: { fetch: typeof fetch; allowDevHosts: boolean },
+): Promise<ServerCheck> {
+  const check = normalizeServerUrl(input, { allowDevHosts: d.allowDevHosts })
+  if (!check.ok) return { error: urlErrorText(check.reason) }
+  const http = keylessClient(check.url, d.fetch)
+  const availability = await readDiscovery(http, check.url, { allowDevHosts: d.allowDevHosts })
+  let appInfo: AppInfo | null = null
+  if (availability.kind === 'absent') {
+    try {
+      appInfo = await readAppInfo(http)
+    } catch (e) {
+      const kind = e instanceof ApiError ? e.kind : 'Network'
+      if (kind === 'IpBanned' && e instanceof ApiError) return { error: userMessage(e) }
+      return { error: COPY.unreachable }
+    }
+  }
+  const result: DiscoveryResult = { availability, appInfo }
+  const route = routeForDiscovery(result)
+  if (typeof route === 'object') return route
+  return {
+    route,
+    url: check.url,
+    host: check.host,
+    availability,
+    product: productOfResult(result),
+    version: appInfo?.version ?? null,
+  }
+}

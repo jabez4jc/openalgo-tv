@@ -1,0 +1,161 @@
+import { type DeviceAvailability, DISCOVERY_PATH } from '~/core/auth/contract'
+import { parseDiscovery } from '~/core/auth/discovery'
+import { ApiError } from '~/core/http/errors'
+import { scriptedFetch } from '../../../test/helpers/fakeFetch'
+import { COPY } from './copy'
+import { checkServer, routeForDiscovery } from './flow'
+
+const ORIGIN = 'http://192.168.1.10:5000'
+
+function onDoc(patch: Record<string, unknown> = {}) {
+  return {
+    device_sign_in: true,
+    device_auth_version: 1,
+    device_authorization_endpoint: `${ORIGIN}/oauth/device/code`,
+    token_endpoint: `${ORIGIN}/oauth/device/token`,
+    revocation_endpoint: `${ORIGIN}/oauth/device/revoke`,
+    verification_uri: `${ORIGIN}/device`,
+    clients_supported: ['openalgo-mobile', 'openalgo-tv'],
+    scopes_supported: ['read:market', 'read:account', 'read:charts'],
+    api_bearer: true,
+    websocket: { url: 'ws://192.168.1.10:8765', reachable_from_network: true },
+    ...patch,
+  }
+}
+
+const parsed = (body: unknown, status = 200): DeviceAvailability =>
+  parseDiscovery(
+    { status, contentType: 'application/json', text: JSON.stringify(body), json: body },
+    ORIGIN,
+    { allowDevHosts: false },
+  )
+
+const info = (version: string | null, product: 'web' | 'desktop' | null = null) => ({
+  version,
+  product,
+})
+
+describe('routeForDiscovery', () => {
+  test('device sign-in on goes to the code', () => {
+    expect(routeForDiscovery({ availability: parsed(onDoc()), appInfo: info('2.0.3.8') })).toBe(
+      '/device',
+    )
+  })
+
+  test('turned off goes to the device-off screen', () => {
+    const a = parsed({ device_sign_in: false, reason: 'turned_off' })
+    expect(routeForDiscovery({ availability: a, appInfo: info('2.0.3.8') })).toBe('/device-off')
+  })
+
+  test('server not ready goes to the not-ready screen', () => {
+    const a = parsed({ device_sign_in: false, reason: 'server_not_ready' })
+    expect(routeForDiscovery({ availability: a, appInfo: info('2.0.3.8') })).toBe('/not-ready')
+  })
+
+  test('a server that names itself Desktop in discovery is Desktop when it is off or on', () => {
+    const off = parsed({ device_sign_in: false, reason: 'turned_off', product: 'desktop' })
+    expect(routeForDiscovery({ availability: off, appInfo: null })).toBe('/device-off')
+    expect(
+      routeForDiscovery({ availability: parsed(onDoc({ product: 'desktop' })), appInfo: null }),
+    ).toBe('/device')
+  })
+
+  test('no discovery and product desktop in app-info goes to the not-yet screen', () => {
+    expect(
+      routeForDiscovery({ availability: { kind: 'absent' }, appInfo: info('1.0.11', 'desktop') }),
+    ).toBe('/desktop-not-yet')
+  })
+
+  test('no discovery and a 1.x version is Desktop, though app-info names no product', () => {
+    expect(routeForDiscovery({ availability: { kind: 'absent' }, appInfo: info('1.0.11') })).toBe(
+      '/desktop-not-yet',
+    )
+  })
+
+  test('no discovery on a web version is a server whose proxy dropped the path: device-off', () => {
+    expect(routeForDiscovery({ availability: { kind: 'absent' }, appInfo: info('2.0.3.8') })).toBe(
+      '/device-off',
+    )
+  })
+
+  test('discovery that cannot be used (version, scopes, address) goes to device-off', () => {
+    const a = parsed(onDoc({ device_auth_version: 9 }))
+    expect(a.kind).toBe('unusable')
+    expect(routeForDiscovery({ availability: a, appInfo: info('2.0.3.8') })).toBe('/device-off')
+  })
+
+  test('no discovery and no app-info is not OpenAlgo', () => {
+    expect(routeForDiscovery({ availability: { kind: 'absent' }, appInfo: null })).toEqual({
+      error: COPY.notOpenAlgo,
+    })
+  })
+
+  test('discovery with no answer is unreachable, or a ban, or try again', () => {
+    const err = (kind: 'Network' | 'IpBanned' | 'Server') =>
+      routeForDiscovery({
+        availability: {
+          kind: 'unknown',
+          error: new ApiError({ kind, status: 0, endpoint: DISCOVERY_PATH }),
+        },
+        appInfo: null,
+      })
+    expect(err('Network')).toEqual({ error: COPY.unreachable })
+    expect(err('Server')).toEqual({ error: COPY.deviceUnknown })
+    expect(err('IpBanned')).toEqual({ error: expect.stringMatching(/\S/) })
+    expect(err('IpBanned')).not.toEqual({ error: COPY.deviceUnknown })
+  })
+})
+
+describe('checkServer', () => {
+  const deps = (fetch: typeof globalThis.fetch) => ({ fetch, allowDevHosts: false })
+  const json = (body: unknown, status = 200) => ({ status, body })
+
+  test('reads discovery at the normalized origin and returns what the screens keep', async () => {
+    const fetch = scriptedFetch({
+      [`GET ${DISCOVERY_PATH}`]: json(onDoc()),
+    })
+    const r = await checkServer('192.168.1.10:5000 ', deps(fetch))
+    expect(r).toMatchObject({ route: '/device', url: ORIGIN, product: 'web' })
+    expect(fetch.calls.map((c) => c.url)).toEqual([`${ORIGIN}${DISCOVERY_PATH}`])
+  })
+
+  test('with no discovery it reads app-info for the version, Desktop by its 1.x version', async () => {
+    const fetch = scriptedFetch({
+      [`GET ${DISCOVERY_PATH}`]: json({}, 404),
+      'GET /auth/app-info': json({ version: '1.0.11' }),
+    })
+    expect(await checkServer(ORIGIN, deps(fetch))).toMatchObject({
+      route: '/desktop-not-yet',
+      product: 'desktop',
+      version: '1.0.11',
+    })
+  })
+
+  test('a server that answers neither is not OpenAlgo', async () => {
+    const fetch = scriptedFetch({
+      [`GET ${DISCOVERY_PATH}`]: json({}, 404),
+      'GET /auth/app-info': { status: 200, contentType: 'text/html', body: '<html></html>' },
+    })
+    expect(await checkServer(ORIGIN, deps(fetch))).toEqual({ error: COPY.notOpenAlgo })
+  })
+
+  test('a server that does not answer is unreachable', async () => {
+    const fetch = scriptedFetch({ [`GET ${DISCOVERY_PATH}`]: 'throw' })
+    expect(await checkServer(ORIGIN, deps(fetch))).toEqual({ error: COPY.unreachable })
+  })
+
+  test('app-info that fails after discovery was absent is unreachable', async () => {
+    const fetch = scriptedFetch({
+      [`GET ${DISCOVERY_PATH}`]: json({}, 404),
+      'GET /auth/app-info': 'throw',
+    })
+    expect(await checkServer(ORIGIN, deps(fetch))).toEqual({ error: COPY.unreachable })
+  })
+
+  test('a bad address says so and sends nothing', async () => {
+    const fetch = scriptedFetch({})
+    const r = await checkServer('', deps(fetch))
+    expect(r).toEqual({ error: expect.stringContaining('address') })
+    expect(fetch.calls).toEqual([])
+  })
+})

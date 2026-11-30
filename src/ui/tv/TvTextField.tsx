@@ -14,12 +14,15 @@ export function TvTextField({
   label,
   onSubmit,
   testID,
+  preferred = false,
 }: {
   value: string
   onChangeText: (text: string) => void
   label: string
   onSubmit: () => void
   testID: string
+  /** Takes the screen's first focus. */
+  preferred?: boolean
 }) {
   const t = useTheme()
   const [focused, setFocused] = useState(false)
@@ -36,6 +39,7 @@ export function TvTextField({
         onSubmitEditing={onSubmit}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
+        hasTVPreferredFocus={preferred}
         autoCapitalize="none"
         autoCorrect={false}
         returnKeyType="done"
