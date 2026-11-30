@@ -211,9 +211,9 @@ except where noted: OpenAlgo web is the single source of truth; the first sign-i
 the device token with `read:charts` (`GET /chart-sync/api/state`, `/api/modules/<sha256>`, `/api/instrument`).
 **TV difference:** the phone follows the web layout's first chart; the TV renders the layout's panes (section 5.3).
 
-## 8. Watchlists (OpenAlgo 2.0.3.9 server change)
+## 8. Watchlists (OpenAlgo 2.0.3.9, released 2026-11-30)
 
-Today `/watchlist/api/*` accepts the web session only. OpenAlgo gains one read-only route for devices:
+Before 2.0.3.9 `/watchlist/api/*` accepted the web session only. OpenAlgo 2.0.3.9 adds one read-only route for devices:
 
 - `GET /watchlist/api/device/lists`: the signed-in account's lists, in their order, each with its items in order
   (`symbol`, `exchange`), bounded by the existing limits (50 lists, 250 items each). ETag and 304 like chart sync.
@@ -222,15 +222,16 @@ Today `/watchlist/api/*` accepts the web session only. OpenAlgo gains one read-o
 - The `read:charts` description in `utils/device_auth/scopes.py`, shown on the approval page and on Connected devices,
   gains "and watchlists", so a trader approving Charts sees that it now covers them, for the phone too (Claude's call:
   the approval page must say what it grants).
-- Discovery: `/.well-known/openalgo-device` gains `"watchlists": {"path": "/watchlist/api/device/lists"}` so the app
-  knows the server has it.
+- Discovery: `/.well-known/openalgo-device` gains
+  `"watchlists": {"version": 1, "lists_endpoint": "<base>/watchlist/api/device/lists"}` (as the 2.0.3.9 server sends
+  it; `<base>` is the server's address), so the app knows the server has the route and where it is.
 - Tests in OpenAlgo; a PRD note in `docs/prd/`; userguide and openalgo-docs pages; a 2.0.3.9 release following
   OpenAlgo's release process. Merge and release need the owner's OK.
 
 The TV reads the lists on every app open, with the chart setup. No edits on the TV.
 
-**Order of work** (Claude's call): the server route is built alongside the TV app and released as OpenAlgo 2.0.3.9
-when the owner OKs it. TV 0.1.0 does not wait for it: on 2.0.3.8 and older it shows the default list (section 5.2).
+**Order of work** (Claude's call): the server route was built alongside the TV app and released as OpenAlgo 2.0.3.9
+on 2026-11-30. TV 0.1.0 does not need it: on 2.0.3.8 and older it shows the default list (section 5.2).
 
 ## 9. Security
 
