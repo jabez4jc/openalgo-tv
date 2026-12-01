@@ -6,11 +6,12 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-
 import { BackHandler, TVEventHandler } from 'react-native'
 import { type Services, ServicesProvider } from '~/core/services/services'
 import type { GridCommand, PaneInfo, PaneStudy } from '~/dom/bridge/protocol'
+import { focus as FOCUS, spacing } from '~/ui/tokens'
 import { type FakeChartSync, fakeChartSync } from '../../../test/helpers/fakeChartSync'
 import { type GridControls, GridControlsContext } from './controls'
 import { HINT_COPY, intervalName, MENU_COPY, NAMED_COLOURS } from './copy'
 import { EMPTY_GRID, useGridStore } from './gridStore'
-import { PaneMenu, type PanePanel } from './PaneMenu'
+import { PANE_MENU_WIDTH, PaneMenu, type PanePanel } from './PaneMenu'
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() }
 jest.mock('expo-router', () => ({ useRouter: () => mockRouter }))
@@ -671,4 +672,205 @@ test('intervals in plain words', () => {
     '2 weeks',
     '7x',
   ])
+})
+
+// ── task 9b: carried from task 9a's review (design 5.0) ─────────────────────────────────────────
+
+/** A view's style, flattened. */
+const look = (id: string) =>
+  Object.assign({}, ...[screen.getByTestId(id).props.style].flat(9)) as Record<string, unknown>
+const openSettings = async (instanceId = 'h1') => {
+  await open('indicators')
+  await press('pane-menu-settings')
+  await press(`pane-menu-settings-${instanceId}`)
+}
+
+test('each settings row looks like its control: a number and a choice have Left and Right arrows drawn as shapes (dimmed at a bound), a switch its track and knob, a colour its swatch (task 9b, C3)', async () => {
+  await openSettings()
+  for (const key of ['amplitude', 'channelDeviation', 'source']) {
+    for (const side of ['less', 'more']) {
+      const id = `study-${side}-${key}`
+      // a shape, not a glyph in the text
+      expect([id, textOf(screen.getByTestId(id))]).toEqual([id, ''])
+    }
+  }
+  // the value sits between its arrows
+  const row = screen.getByTestId('study-input-amplitude')
+  const order = (n: unknown): string[] => {
+    const node = n as { props?: { testID?: string }; children?: unknown[] }
+    const own = node.props?.testID ? [node.props.testID] : []
+    return [...own, ...(node.children ?? []).flatMap(order)]
+  }
+  expect(order(row).filter((id) => /amplitude/.test(id) && id !== 'study-input-amplitude')).toEqual(
+    ['study-less-amplitude', 'study-input-amplitude-value', 'study-more-amplitude'],
+  )
+  // at its lowest the Left arrow is dimmed: Left can go no further
+  await focus('study-input-amplitude')
+  await tv('left')
+  expect(text('study-input-amplitude-value')).toBe('1')
+  expect(look('study-less-amplitude').opacity as number).toBeLessThan(1)
+  expect(look('study-more-amplitude').opacity ?? 1).toBe(1)
+  // a choice wraps around, so neither arrow is ever dimmed
+  expect(look('study-less-source').opacity ?? 1).toBe(1)
+  // a switch: its words, a track and a knob that moves with it
+  expect(text('study-input-showLabels-value')).toBe('On')
+  expect(look('study-knob-showLabels').alignSelf).toBe('flex-end')
+  const onTrack = look('study-switch-showLabels').backgroundColor
+  await press('study-input-showLabels')
+  expect(text('study-input-showLabels-value')).toBe('Off')
+  expect(look('study-knob-showLabels').alignSelf).toBe('flex-start')
+  expect(look('study-switch-showLabels').backgroundColor).not.toBe(onTrack)
+  // a colour: its swatch beside its name
+  expect(look('study-swatch-upColor')).toMatchObject({ backgroundColor: '#2962ff' })
+  expect(text('study-input-upColor-value')).toBe('Blue')
+})
+
+test('OK on a number or a choice that has not changed keeps the menu and posts nothing; once something changed, OK applies (task 9b, C3)', async () => {
+  await openSettings()
+  await focus('study-input-amplitude')
+  await press('study-input-amplitude')
+  await focus('study-input-source')
+  await press('study-input-source')
+  expect(onClose).not.toHaveBeenCalled()
+  expect(posted).toEqual([])
+  expect(screen.getByTestId('study-input-source')).toBeTruthy()
+  // a step there and back is no change either
+  await tv('right')
+  await tv('left')
+  await press('study-input-source')
+  expect(onClose).not.toHaveBeenCalled()
+  await tv('right')
+  await press('study-input-source')
+  expect(posted).toEqual([
+    { op: 'studySettings', pane: 'p1', instanceId: 'h1', settings: { source: 'open' } },
+  ])
+  expect(onClose).toHaveBeenCalledTimes(1)
+})
+
+test("a row's focus grow fits inside the panel: each list insets its rows by at least what 1.05 adds, so the ring is never cut (task 9b, C6)", async () => {
+  const fits = (id: string) => {
+    const pad = Object.assign(
+      {},
+      ...[screen.getByTestId(id).props.contentContainerStyle].flat(9),
+    ) as Record<string, number>
+    const inset = pad.paddingHorizontal ?? 0
+    const width = PANE_MENU_WIDTH - 2 * spacing.md - 2 * inset
+    // half of what the grow adds to the row's width, on each side, and as much for its height
+    expect([id, inset >= (width * (FOCUS.scale - 1)) / 2]).toEqual([id, true])
+    expect([id, (pad.paddingVertical ?? 0) >= (56 * (FOCUS.scale - 1)) / 2]).toEqual([id, true])
+  }
+  await open()
+  fits('pane-menu-list')
+  await press('pane-menu-indicators')
+  await press('pane-menu-settings')
+  await press('pane-menu-settings-h1')
+  fits('study-list')
+})
+
+const LABELS: PaneStudy = {
+  instanceId: 'o1',
+  indicatorId: 'openscript:labels',
+  name: 'Labels',
+  inputs: [
+    { key: 'showLabels', label: 'Show labels', kind: 'boolean', value: false },
+    {
+      key: 'labelColor',
+      label: 'Label colour',
+      kind: 'color',
+      value: '#2962ff',
+      active: false,
+      when: { key: 'showLabels', is: true },
+    },
+    {
+      key: 'size',
+      label: 'Size',
+      kind: 'number',
+      value: 2,
+      min: 1,
+      max: 5,
+      active: false,
+      // a setting the TV does not show decides it: the page's word stands
+      when: { key: 'style', is: 'big' },
+    },
+  ],
+}
+
+test('a setting whose condition is false shows as disabled: dimmed, OK and Left/Right change nothing, the hint says why; turning its switch on in the draft enables it (task 9b, C7)', async () => {
+  seed({ panes: { p0: pane({ id: 'p0' }), p1: { ...P1, studies: [LABELS] } } })
+  await openSettings('o1')
+  expect(look('study-input-labelColor').opacity as number).toBeLessThan(1)
+  expect(look('study-input-size').opacity as number).toBeLessThan(1)
+  expect(look('study-input-showLabels').opacity ?? 1).toBe(1)
+  await focus('study-input-labelColor')
+  expect(lastHint()).toBe(HINT_COPY.inactive)
+  expect(HINT_COPY.inactive).toBe('Off with these settings · Back: go back')
+  await press('study-input-labelColor')
+  expect(screen.queryByTestId('study-colour-Blue')).toBeNull()
+  await focus('study-input-size')
+  await tv('right')
+  expect(text('study-input-size-value')).toBe('2')
+  // Show labels on: the colour can be changed now, before Apply
+  await focus('study-input-showLabels')
+  await press('study-input-showLabels')
+  expect(look('study-input-labelColor').opacity ?? 1).toBe(1)
+  await focus('study-input-labelColor')
+  expect(lastHint()).toBe(HINT_COPY.colour)
+  await press('study-input-labelColor')
+  expect(screen.getByTestId('study-colour-Blue')).toBeTruthy()
+  await press('study-colour-Red')
+  // the size still waits for a setting the TV cannot change
+  expect(look('study-input-size').opacity as number).toBeLessThan(1)
+  await press('study-apply')
+  expect(posted).toEqual([
+    {
+      op: 'studySettings',
+      pane: 'p1',
+      instanceId: 'o1',
+      settings: { showLabels: true, labelColor: NAMED_COLOURS[1]?.hex },
+    },
+  ])
+})
+
+test("a change the page refuses says so on one line, 'Could not change the interval' and the like; a pane error with no change waiting says nothing (task 9b, C5)", async () => {
+  /** The page: it refuses every change, as an error of that pane. */
+  const refusing = (c: GridCommand) => {
+    posted.push(c)
+    if (!('pane' in c) || c.pane === null) return
+    const pane = c.pane
+    void Promise.resolve().then(() =>
+      useGridStore
+        .getState()
+        .fromEvent({ v: 1, kind: 'event', name: 'error', message: 'No.', pane }),
+    )
+  }
+  controls.post.mockImplementation(refusing)
+  const said = () => useGridStore.getState().said?.line ?? null
+  // a pane's error that no change waits for (older history that did not load)
+  useGridStore
+    .getState()
+    .fromEvent({ v: 1, kind: 'event', name: 'error', message: 'Could not load', pane: 'p1' })
+  expect(said()).toBeNull()
+  const cases: Array<[PanePanel, string, string]> = [
+    ['interval', 'pane-menu-interval-1h', 'Could not change the interval'],
+    ['chartType', 'pane-menu-charttype-heikin-ashi', 'Could not change the chart type'],
+  ]
+  for (const [start, id, line] of cases) {
+    await open(start)
+    await press(id)
+    expect([id, said()]).toEqual([id, line])
+    await cleanup()
+  }
+  await open('indicators')
+  await press('pane-menu-add')
+  await press('pane-menu-category-Momentum')
+  await press('pane-menu-study-rsi')
+  expect(said()).toBe('Could not change the indicators')
+  await cleanup()
+  await openSettings()
+  await focus('study-input-amplitude')
+  await tv('right')
+  await press('study-apply')
+  expect(said()).toBe('Could not change the HalfTrend settings')
+  // none of them was the TV's change
+  expect(chartSync.tvChanges).toBe(0)
 })

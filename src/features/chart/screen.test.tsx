@@ -116,6 +116,18 @@ jest.mock('~/dom/bridge/DomHost', () => {
 })
 // The page's own code runs in the dom project; here it is never loaded.
 jest.mock('./entry', () => ({ GridDom: () => null }))
+/** The remote's search key, as the voice module hears it; whether the TV has Google's voice input. */
+const mockVoice = { available: true, keys: new Set<() => void>() }
+jest.mock('../../../modules/voice-input', () => ({
+  ...jest.requireActual('../../../modules/voice-input'),
+  isAvailable: () => mockVoice.available,
+  onSearchKey: (fn: () => void) => {
+    mockVoice.keys.add(fn)
+    return () => {
+      mockVoice.keys.delete(fn)
+    }
+  },
+}))
 /**
  * Native view tags, as Android's focus engine names views (`nextFocusUp`): the test renderer has
  * none, so each view gets its own number here, kept with the testID it was made with.
@@ -353,6 +365,8 @@ beforeEach(() => {
   mockDom.mounts = 0
   mockDom.host = null
   chartSync = null
+  mockVoice.available = true
+  mockVoice.keys.clear()
   delivered = []
   everything = []
   keepExpectedLogs(HARNESS_LOGS)
@@ -1997,18 +2011,18 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       await event({ name: 'active', id: 'p1' })
       await event({ name: 'pane', pane: { ...four(1), interval: '15m', chartType: 'line' } })
       expect(VALUES.slice(0, 3).map(text)).toEqual(['INFY', '15m', 'Line'])
-      // a futures symbol shows whole; a longer one ends in an ellipsis at 16 characters
+      // a future names its underlying, FUT and its expiry (task 9b, C1)
       await event({
         name: 'pane',
         pane: { ...four(1), symbol: 'NIFTY29DEC26FUT', exchange: 'NFO' },
       })
-      expect(text('topbar-symbol')).toBe('NIFTY29DEC26FUT')
+      expect(text('topbar-symbol')).toBe('NIFTY FUT 29DEC26')
       await event({
         name: 'pane',
         pane: { ...four(1), symbol: 'BANKNIFTY29DEC26FUT', exchange: 'NFO' },
       })
-      expect(text('topbar-symbol')).toBe('BANKNIFTY29DEC2…')
-      expect(text('topbar-symbol')).toHaveLength(16)
+      // task 9b (C1): the underlying and FUT, then the expiry, never cut off at the end
+      expect(text('topbar-symbol')).toBe('BANKNIFTY FUT 29DEC26')
       // the same pills as the chart tools, with the large ring when focused
       for (const id of VALUES) {
         expect([id, look(id)]).toEqual([
@@ -2641,6 +2655,174 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       expect(entered.borderColor).toBe(buildTheme('dark').entered)
       expect(entered.borderColor).not.toBe(tokens.dark.primary)
       expect(entered.transform).toEqual([{ scale: 1 }])
+    })
+  })
+
+  describe('the symbol search (task 9b)', () => {
+    const look = (id: string) =>
+      Object.assign({}, ...[screen.getByTestId(id).props.style].flat(9)) as Record<string, unknown>
+    const four = (i: number) => FOUR[i] as (typeof FOUR)[number]
+    const arrive = async (id: string) => {
+      await fireEvent(screen.getByTestId(id), 'focus')
+      await settle()
+    }
+    const RELIANCE = { exchange: 'NSE', symbol: 'RELIANCE' }
+    /** The search over the chart, which picks `inst` for `pane` (or nothing) and goes back. */
+    async function searched(pick: { inst: typeof RELIANCE; pane: string | null } | null) {
+      await setFocus(false)
+      if (pick !== null) {
+        await act(async () => useGridStore.getState().setPick(pick.inst, pick.pane))
+      }
+      await setFocus(true)
+    }
+
+    test('a pick posts symbol for the pane, then maximize; Back then restores the grid', async () => {
+      chartSync = fakeChartSync({ epoch: 1 })
+      await readyOnFour('p0')
+      await focusPane('p2')
+      await press('topbar-symbol')
+      expect(mockRouter.push).toHaveBeenLastCalledWith('/search?pane=p2')
+      const n = commands().length
+      await searched({ inst: RELIANCE, pane: 'p2' })
+      expect(commands().slice(n)).toEqual([
+        { op: 'symbol', pane: 'p2', inst: RELIANCE },
+        { op: 'maximize', pane: 'p2' },
+      ])
+      expect(useGridStore.getState().pick).toBeNull()
+      // the TV's change once the page shows it
+      expect(chartSync.tvChanges).toBe(0)
+      await event({ name: 'pane', pane: { ...four(2), ...RELIANCE, status: 'loading' } })
+      expect(chartSync.tvChanges).toBe(1)
+      await event({
+        name: 'layout',
+        cells: [{ id: 'p2', x: 0, y: 0, w: 1728, h: 884 }],
+        maximized: 'p2',
+        viewport: VIEWPORT,
+      })
+      // the focus goes to that pane, in the grid, never nowhere
+      expect(screen.getByTestId('pane-overlay-p2').props.hasTVPreferredFocus).toBe(true)
+      await arrive('pane-overlay-p2')
+      expect(hint()).toBe(gridHint({ top: true, bottom: true }))
+      expect(await pressBack()).toBe(true)
+      expect(commands().at(-1)).toEqual({ op: 'maximize', pane: null })
+    })
+
+    test('a pick for a pane that is gone goes to the active pane; a grid of one is not maximized', async () => {
+      await setup()
+      await open()
+      await load()
+      await ready()
+      const n = commands().length
+      await searched({ inst: RELIANCE, pane: 'p9' })
+      expect(commands().slice(n)).toEqual([{ op: 'symbol', pane: 'p0', inst: RELIANCE }])
+    })
+
+    test('a pick made while the chart is not ready waits for it', async () => {
+      await setup()
+      await open()
+      await load()
+      await searched({ inst: RELIANCE, pane: 'p0' })
+      expect(commands()).toEqual([])
+      await ready()
+      expect(commands()).toEqual([{ op: 'symbol', pane: 'p0', inst: RELIANCE }])
+    })
+
+    test('back from the search with no pick: the focus is back on the top bar symbol, or inside the pane whose menu opened it', async () => {
+      await readyOnFour('p0')
+      await focusPane('p1')
+      await arrive('topbar-symbol')
+      await press('topbar-symbol')
+      const button = screen.getByTestId('topbar-symbol')
+      await searched(null)
+      expect(screen.getByTestId('topbar-symbol')).not.toBe(button)
+      expect(screen.getByTestId('topbar-symbol').props.hasTVPreferredFocus).toBe(true)
+      await arrive('topbar-symbol')
+      expect(hint()).toBe(HINT_COPY.topBar)
+      // from the pane menu, opened inside p1
+      expect(await pressBack()).toBe(true)
+      await arrive('pane-overlay-p1')
+      await press('pane-overlay-p1')
+      await press('pane-entered-p1')
+      await press('pane-menu-symbol')
+      expect(mockRouter.push).toHaveBeenLastCalledWith('/search?pane=p1')
+      await pass(MENU_CLOSE_WAIT_MS)
+      const inside = screen.getByTestId('pane-entered-p1')
+      await searched(null)
+      expect(screen.queryByTestId('pane-menu')).toBeNull()
+      expect(screen.getByTestId('pane-entered-p1')).not.toBe(inside)
+      expect(screen.getByTestId('pane-entered-p1').props.hasTVPreferredFocus).toBe(true)
+      expect(hint()).toBe(PANE_HINT)
+    })
+
+    test("the remote's search key on the chart opens the search for the active pane with voice input; without voice input it is never listened for", async () => {
+      await readyOnFour('p0')
+      await focusPane('p1')
+      expect(mockVoice.keys.size).toBe(1)
+      await act(async () => {
+        for (const fn of [...mockVoice.keys]) fn()
+      })
+      await settle()
+      expect(mockRouter.push).toHaveBeenLastCalledWith('/search?pane=p1&voice=1')
+      // the chart behind the search hears no key
+      await setFocus(false)
+      expect(mockVoice.keys.size).toBe(0)
+      await setFocus(true)
+      expect(mockVoice.keys.size).toBe(1)
+      await cleanup()
+      mockVoice.available = false
+      await render(tree())
+      await pass(10)
+      expect(mockVoice.keys.size).toBe(0)
+    })
+
+    test('the top bar keeps what a trader needs of an option or a future: underlying, strike and side, then expiry (C1)', async () => {
+      await readyOnFour('p0')
+      for (const [symbol, label] of [
+        ['NIFTY02DEC2626000CE', 'NIFTY 26000 CE 02DEC26'],
+        ['NIFTY02DEC2626000PE', 'NIFTY 26000 PE 02DEC26'],
+        ['BANKNIFTY29DEC26FUT', 'BANKNIFTY FUT 29DEC26'],
+      ] as const) {
+        await event({ name: 'pane', pane: { ...four(0), symbol, exchange: 'NFO' } })
+        expect([symbol, text('topbar-symbol')]).toEqual([symbol, label])
+      }
+    })
+
+    test("Sync now on the sync line is a pill as the top bar's buttons are, inside the line, which lies over the chart (C2)", async () => {
+      chartSync = fakeChartSync({ epoch: 1, status: { kind: 'changed' } })
+      await readyOnFour('p0')
+      expect(look('chart-sync-now')).toMatchObject({
+        borderRadius: 999,
+        backgroundColor: tokens.dark.secondary,
+        borderWidth: 3,
+        borderColor: tokens.dark.border,
+      })
+      expect(text('chart-sync-now')).toBe('Sync now')
+      // over the chart's top edge, not in the layout: the chart keeps its size
+      expect(look('chart-sync-line')).toMatchObject({ position: 'absolute', top: 0 })
+      const parts = screen
+        .getByTestId('screen')
+        .children.map((c) => (c as { props: { testID?: string } }).props.testID)
+      expect(parts).toEqual(['chart-top-bar', 'chart-area', 'chart-toolbar', 'chart-hint'])
+      await arrive('chart-sync-now')
+      expect(look('chart-sync-now')).toMatchObject({ borderColor: tokens.dark.primary })
+      expect(hint()).toBe(HINT_COPY.syncNow)
+    })
+
+    test("a change the page refuses shows 'Could not change the interval' over the chart for 4 s (C5)", async () => {
+      await readyOnFour('p0')
+      await press('topbar-interval')
+      await press('pane-menu-interval-1m')
+      expect(commands().at(-1)).toEqual({ op: 'interval', pane: 'p0', interval: '1m' })
+      const logged = expectLog('warn', /\[chart\] page error: The chart has no 1m interval\.$/)
+      await event({ name: 'error', message: 'The chart has no 1m interval.', pane: 'p0' })
+      expect(logged).toHaveLength(1)
+      expect(text('chart-refused')).toBe('Could not change the interval')
+      expect(look('chart-refused')).toMatchObject({ position: 'absolute' })
+      expect(screen.getByTestId('chart-refused').props.focusable).not.toBe(true)
+      await pass(3_800)
+      expect(screen.getByTestId('chart-refused')).toBeTruthy()
+      await pass(300)
+      expect(screen.queryByTestId('chart-refused')).toBeNull()
     })
   })
 })

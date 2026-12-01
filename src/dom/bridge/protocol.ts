@@ -225,31 +225,58 @@ export const MAX_INPUT_OPTIONS = 32
 /** The longest text value of a setting (a choice's value, a colour). */
 export const MAX_SETTING_TEXT = 64
 
+/** A value a setting's condition compares with. */
+export type ConditionValue = string | number | boolean
+
+/**
+ * A study descriptor's `activeWhen`, as data (openalgo-charts' IndicatorInputCondition): `is` holds
+ * when the setting under `key` equals the value (or one in a list), `isNot` is its negation, `all`
+ * and `any` combine conditions. At most MAX_CONDITION_DEPTH deep, MAX_CONDITION_ITEMS per list.
+ */
+export type InputCondition =
+  | { key: string; is: ConditionValue | ConditionValue[] }
+  | { key: string; isNot: ConditionValue | ConditionValue[] }
+  | { all: InputCondition[] }
+  | { any: InputCondition[] }
+
+/** How deep a setting's condition nests (`all` in `any` in `all`), and the most items in a list. */
+export const MAX_CONDITION_DEPTH = 4
+export const MAX_CONDITION_ITEMS = 16
+
+/**
+ * Whether a setting can be changed now (task 9b): `active: false` while the study turns it off for
+ * its settings now (its `activeWhen`, as the library reads it), and `when`, that condition, which
+ * native reads again against the settings the trader is changing.
+ */
+export type StudyInputState = { active?: false; when?: InputCondition }
+
 /**
  * A setting of a study the TV can change from the remote (task 9a, ruling M2-R14), at its value on
  * the pane now: a number (a stepper by its `step`, within `min` and `max`), a switch, a choice
  * among its options (the study's `select` and `source` inputs) or a colour. The study's other
  * inputs (text, symbols, times, intervals) stay as the web set them.
  */
-export type StudyInput =
-  | {
-      key: string
-      label: string
-      kind: 'number'
-      value: number
-      min?: number
-      max?: number
-      step?: number
-    }
-  | { key: string; label: string; kind: 'boolean'; value: boolean }
-  | {
-      key: string
-      label: string
-      kind: 'choice'
-      value: string
-      options: { label: string; value: string }[]
-    }
-  | { key: string; label: string; kind: 'color'; value: string }
+export type StudyInput = StudyInputState &
+  (
+    | {
+        key: string
+        label: string
+        kind: 'number'
+        value: number
+        min?: number
+        max?: number
+        step?: number
+      }
+    | { key: string; label: string; kind: 'boolean'; value: boolean }
+    | {
+        key: string
+        label: string
+        kind: 'choice'
+        value: string
+        options: { label: string; value: string }[]
+      }
+    | { key: string; label: string; kind: 'color'; value: string }
+  )
 
 /** A study's settings as the pane menu changes them: each key's new value. */
 export type StudySettings = { [key: string]: number | boolean | string }

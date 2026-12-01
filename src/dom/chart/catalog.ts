@@ -3,6 +3,10 @@
 // each pane as native names it in its top bar and menu. Each study on a pane carries the settings
 // the TV can change with the remote (task 9a, ruling M2-R14): its numbers, switches, choices and
 // colours, at their values now, read from the study's own input descriptor.
+// Task 9b: a descriptor is read defensively (an OpenScript study's is compiled from the trader's
+// script): an input it cannot read (no label, a choice without options) is left out, and never
+// stops the pane's `ready` or `pane` events. A setting the study turns off for now (its
+// `activeWhen`, read by the library's own inputStates) says so, with its condition.
 import {
   getIndicator,
   hasIndicator,
@@ -16,9 +20,14 @@ import {
   chartTypeChoices,
   chartTypeLabel,
   inputConditionMet,
+  inputStates,
 } from 'openalgo-charts/widget'
 import {
   type Catalog,
+  type ConditionValue,
+  type InputCondition,
+  MAX_CONDITION_DEPTH,
+  MAX_CONDITION_ITEMS,
   MAX_INPUT_OPTIONS,
   MAX_SETTING_TEXT,
   MAX_STUDY_INPUTS,
@@ -46,10 +55,47 @@ export function catalog(): Catalog {
 const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
 const text = (x: unknown): x is string => typeof x === 'string' && x.length <= MAX_SETTING_TEXT
 
+/** A value a condition compares with, as the bridge carries it. */
+const conditionValue = (v: unknown): boolean =>
+  typeof v === 'boolean' || finite(v) || (typeof v === 'string' && v.length <= MAX_SETTING_TEXT)
+
+/**
+ * A descriptor's condition as the bridge carries it (task 9b): the same data, or null when it is
+ * deeper, longer or of another shape than the bridge takes (native then goes by `active` alone).
+ */
+function conditionOf(c: unknown, depth = 1): InputCondition | null {
+  if (depth > MAX_CONDITION_DEPTH || typeof c !== 'object' || c === null) return null
+  const o = c as Record<string, unknown>
+  for (const op of ['all', 'any'] as const) {
+    const list = o[op]
+    if (list === undefined) continue
+    if (!Array.isArray(list) || list.length > MAX_CONDITION_ITEMS) return null
+    const out: InputCondition[] = []
+    for (const x of list) {
+      const one = conditionOf(x, depth + 1)
+      if (one === null) return null
+      out.push(one)
+    }
+    return op === 'all' ? { all: out } : { any: out }
+  }
+  if (typeof o.key !== 'string' || o.key === '' || o.key.length > KEY_MAX) return null
+  for (const op of ['is', 'isNot'] as const) {
+    const v = o[op]
+    if (v === undefined) continue
+    const values = Array.isArray(v) ? v : [v]
+    if (values.length > MAX_CONDITION_ITEMS || !values.every(conditionValue)) return null
+    const value = (Array.isArray(v) ? [...v] : v) as ConditionValue | ConditionValue[]
+    return op === 'is' ? { key: o.key, is: value } : { key: o.key, isNot: value }
+  }
+  return null
+}
+
 /** One input as the TV shows it, at `value`; null for a kind the remote does not change. */
 function inputOf(input: IndicatorInput, value: unknown): StudyInput | null {
   const key = input.key
-  if (key === '' || key.length > KEY_MAX) return null
+  if (typeof key !== 'string' || key === '' || key.length > KEY_MAX) return null
+  // a descriptor compiled from a script may have no label: the row would say nothing
+  if (typeof input.label !== 'string' || input.label === '') return null
   const label = input.label.slice(0, LABEL_MAX)
   switch (input.type) {
     case 'number': {
@@ -70,8 +116,17 @@ function inputOf(input: IndicatorInput, value: unknown): StudyInput | null {
       return text(value) ? { key, label, kind: 'color', value } : null
     case 'select':
     case 'source': {
-      const options = (input.type === 'select' ? input.options : INDICATOR_SOURCES)
-        .filter((o) => text(o.value))
+      const listed: unknown = input.type === 'select' ? input.options : INDICATOR_SOURCES
+      if (!Array.isArray(listed)) return null
+      const options = listed
+        .filter(
+          (o): o is { label: string; value: string } =>
+            typeof o === 'object' &&
+            o !== null &&
+            typeof o.label === 'string' &&
+            o.label !== '' &&
+            text(o.value),
+        )
         .slice(0, MAX_INPUT_OPTIONS)
         .map((o) => ({ label: o.label.slice(0, LABEL_MAX), value: o.value }))
       // a value the options do not hold (another study's output) stays as the web set it
@@ -89,29 +144,48 @@ function inputOf(input: IndicatorInput, value: unknown): StudyInput | null {
  */
 export function studyInputs(indicatorId: string, settings: Record<string, unknown>): StudyInput[] {
   if (!hasIndicator(indicatorId)) return []
+  const inputs: unknown = getIndicator(indicatorId).inputs
+  if (!Array.isArray(inputs)) return []
+  const values = { ...settings }
+  for (const input of inputs as IndicatorInput[]) {
+    if (typeof input?.key === 'string' && !Object.hasOwn(values, input.key)) {
+      values[input.key] = input.default
+    }
+  }
+  // whether each input can be changed now, as the library's own settings form decides it
+  let states: ReturnType<typeof inputStates> = new Map()
+  try {
+    states = inputStates(inputs as IndicatorInput[], values)
+  } catch {
+    // a descriptor the reader cannot take: every input counts as one that can be changed
+  }
   const out: StudyInput[] = []
-  for (const input of getIndicator(indicatorId).inputs) {
-    if (!inputConditionMet(input.visibleWhen, settings as never)) continue
-    const one = inputOf(input, settings[input.key] ?? input.default)
-    if (one !== null) out.push(one)
+  for (const input of inputs as IndicatorInput[]) {
+    // one odd input is left out; the study's others, and its pane, go on
+    try {
+      if (!inputConditionMet(input.visibleWhen, values as never)) continue
+      const one = inputOf(input, values[input.key] ?? input.default)
+      if (one === null) continue
+      if (states.get(input.key)?.active === false) one.active = false
+      const when = input.activeWhen === undefined ? null : conditionOf(input.activeWhen)
+      if (when !== null) one.when = when
+      out.push(one)
+    } catch {
+      continue
+    }
     if (out.length === MAX_STUDY_INPUTS) break
   }
   return out
 }
 
 function studyOf(i: IndicatorApi): PaneStudy {
-  let settings: Record<string, unknown> = {}
+  let inputs: StudyInput[] = []
   try {
-    settings = i.settings()
+    inputs = studyInputs(i.indicatorId, i.settings())
   } catch {
-    // a study being taken down says no settings
+    // a study being taken down says no settings, and one the TV cannot read shows none
   }
-  return {
-    instanceId: i.id,
-    indicatorId: i.indicatorId,
-    name: i.name,
-    inputs: studyInputs(i.indicatorId, settings),
-  }
+  return { instanceId: i.id, indicatorId: i.indicatorId, name: i.name, inputs }
 }
 
 /**

@@ -12,7 +12,10 @@ import {
   CUSTOM_JS_PROBES,
   type DomToNative,
   DROPPED_REASONS,
+  type InputCondition,
   type JSONValue,
+  MAX_CONDITION_DEPTH,
+  MAX_CONDITION_ITEMS,
   MAX_GRID_PANES,
   MAX_INPUT_OPTIONS,
   MAX_SETTING_TEXT,
@@ -142,9 +145,55 @@ const socketMsg = z.discriminatedUnion('op', [
   z.strictObject({ v, kind: z.literal('socket'), sid, op: z.literal('close') }),
 ])
 
-/** A study's setting the TV can change (task 9a): strict, finite and bounded. */
-const studyInputBase = { key: z.string().min(1).max(MAX_ID), label: z.string().max(MAX_NAME) }
 const settingText = z.string().max(MAX_SETTING_TEXT)
+
+/** A value a setting's condition compares with: a switch, a finite number or a short text. */
+const isConditionValue = (v: unknown): boolean =>
+  typeof v === 'boolean' ||
+  (typeof v === 'number' && Number.isFinite(v)) ||
+  (typeof v === 'string' && v.length <= MAX_SETTING_TEXT)
+
+/**
+ * A setting's condition (task 9b): data only, each object one of `{key, is}`, `{key, isNot}`,
+ * `{all}` or `{any}` and nothing else, at most MAX_CONDITION_DEPTH deep and MAX_CONDITION_ITEMS
+ * to a list.
+ */
+function isCondition(x: unknown, depth = 1): boolean {
+  if (depth > MAX_CONDITION_DEPTH || typeof x !== 'object' || x === null || Array.isArray(x)) {
+    return false
+  }
+  const o = x as Record<string, unknown>
+  const keys = Object.keys(o)
+  const list = keys.length === 1 ? (o.all ?? o.any) : undefined
+  if (list !== undefined) {
+    return (
+      Array.isArray(list) &&
+      list.length <= MAX_CONDITION_ITEMS &&
+      list.every((c) => isCondition(c, depth + 1))
+    )
+  }
+  if (keys.length !== 2 || typeof o.key !== 'string' || o.key === '' || o.key.length > MAX_ID) {
+    return false
+  }
+  const op = keys.find((k) => k !== 'key')
+  if (op !== 'is' && op !== 'isNot') return false
+  const v = o[op]
+  return Array.isArray(v)
+    ? v.length <= MAX_CONDITION_ITEMS && v.every(isConditionValue)
+    : isConditionValue(v)
+}
+const inputCondition = z.custom<InputCondition>((x) => isCondition(x))
+
+/**
+ * A study's setting the TV can change (task 9a): strict, finite and bounded; off for now, and the
+ * condition that turns it on, when its study says so (task 9b).
+ */
+const studyInputBase = {
+  key: z.string().min(1).max(MAX_ID),
+  label: z.string().max(MAX_NAME),
+  active: z.literal(false).optional(),
+  when: inputCondition.optional(),
+}
 const studyInput = z.discriminatedUnion('kind', [
   z.strictObject({
     ...studyInputBase,

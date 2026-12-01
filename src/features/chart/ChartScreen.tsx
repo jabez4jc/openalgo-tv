@@ -38,6 +38,19 @@
 // it was opened from is made again as the preferred view while the menu is still on screen, so
 // the focus moves straight from the menu to it and nothing focused is taken away; the menu goes
 // when that place reports the focus (or after MENU_CLOSE_WAIT_MS, should it never come).
+//
+// Task 9b (ruling M2-R9, design 5.3, 5.6):
+// - The top bar's symbol and the pane menu's Symbol open the symbol search for that pane (its id
+//   encoded); the remote's search key, where the TV has Google's voice input, opens it for the
+//   active pane with voice input started. The key is listened for only while the chart is in front
+//   and ready.
+// - A symbol picked there (`gridStore.pick`) goes into that pane (the active one if it is gone)
+//   once the chart is in front and ready, and the pane goes full screen in a grid of more than one
+//   (TV design 5.3, "Where a picked symbol opens"); the focus is on that pane, in the grid, so Back
+//   restores the grid. The pick is the TV's change once the page shows it. Back from the search
+//   with no pick gives the focus back where the search was opened from: the top bar's symbol, or
+//   the pane. Never nowhere.
+// - A change the page refused is one line over the chart's bottom edge for REFUSED_MS (C5).
 import { useRouter } from 'expo-router'
 import { type JSX, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -56,16 +69,19 @@ import { useTheme } from '~/ui/theme'
 import { spacing } from '~/ui/tokens'
 import { Focusable } from '~/ui/tv/Focusable'
 import { Screen } from '~/ui/tv/Screen'
+import { isAvailable, onSearchKey } from '../../../modules/voice-input'
 import { ChartToolbar } from './ChartToolbar'
+import { whenShown } from './changes'
 import { type GridControls, GridControlsContext } from './controls'
-import { CHART_COPY, gridHint, HINT_COPY, TIMEOUT_COPY } from './copy'
+import { CHART_COPY, gridHint, HINT_COPY, REFUSED_COPY, TIMEOUT_COPY } from './copy'
 import { GridDom } from './entry'
-import { type GridState, homePane, useGridStore } from './gridStore'
+import { type GridState, homePane, targetPane, useGridStore } from './gridStore'
 import { LayoutMenu } from './LayoutMenu'
 import { PaneMenu, type PanePanel } from './PaneMenu'
 import { PANE_NOTICE_HEIGHT, PaneNotice, usePaneProblem } from './PaneNotice'
 import { PaneOverlay, type PaneViewListener } from './PaneOverlay'
 import type { RemoteEffect } from './remote'
+import { searchHref } from './SearchScreen'
 import { SyncNote, useSyncLine } from './SyncNote'
 import { TopBar, type TopItem } from './TopBar'
 import { useGridPage } from './useGridPage'
@@ -96,6 +112,12 @@ type Menu =
  * goes anyway. On the TV the report comes within a frame or two.
  */
 export const MENU_CLOSE_WAIT_MS = 300
+
+/** How long the line that says a change was refused stays (task 9b, C5). */
+export const REFUSED_MS = 4_000
+
+/** Where the symbol search was opened from: the focus goes back there when it closes. */
+type SearchFrom = 'symbol' | 'pane'
 
 /** Where the focus is, besides what the remote tracks: the hint line says what each one does. */
 type Spot = 'cover' | 'reload' | 'syncNow' | 'failedReload' | null
@@ -216,6 +238,70 @@ export function ChartScreen(): JSX.Element {
   }, [closing])
 
   useEffect(() => (sync ? sync.chartMounted() : undefined), [sync])
+
+  // ── the symbol search (task 9b) ──
+  /** The search is over the chart, opened from here; null otherwise. */
+  const searchFrom = useRef<SearchFrom | null>(null)
+  const openSearch = useCallback(
+    (pane: string, from: SearchFrom, voice = false) => {
+      searchFrom.current = from
+      router.push(searchHref(pane, voice))
+    },
+    [router],
+  )
+  // The remote's search key, where the TV has voice input: the search for the active pane, voice
+  // input started, while the chart is in front and ready.
+  const [hasVoice] = useState(isAvailable)
+  const modeRef = useRef(remote.state.mode)
+  modeRef.current = remote.state.mode
+  useEffect(() => {
+    if (!hasVoice || !active || !ready) return
+    return onSearchKey(() => {
+      const pane = targetPane(useGridStore.getState())
+      if (pane === null || menuRef.current !== null) return
+      openSearch(pane, modeRef.current.kind === 'topBar' ? 'symbol' : 'pane', true)
+    })
+  }, [hasVoice, active, ready, openSearch])
+  // A symbol picked in the search: into its pane once the chart is in front and ready.
+  const pick = useGridStore((s) => s.pick)
+  const post = page.post
+  useEffect(() => {
+    if (pick === null || !active || !ready) return
+    const s = useGridStore.getState()
+    s.setPick(null)
+    searchFrom.current = null
+    const pane = pick.pane !== null && s.order.includes(pick.pane) ? pick.pane : targetPane(s)
+    if (pane === null) return
+    const { inst } = pick
+    if (homePane(s) !== pane) {
+      s.ask(pane)
+      post({ op: 'focus', pane })
+    }
+    post({ op: 'symbol', pane, inst })
+    if (s.order.length > 1 && s.maximized !== pane) post({ op: 'maximize', pane })
+    whenShown(
+      pane,
+      (p) => p.symbol === inst.symbol && p.exchange === inst.exchange,
+      () => sync?.markTvChange(),
+      REFUSED_COPY.symbol,
+    )
+    // the focus on that pane, in the grid: Back restores the grid
+    leavePane()
+    paneFocusBack()
+  }, [pick, active, ready, post, sync, leavePane, paneFocusBack])
+  // Back from the search with no pick: the focus where the search was opened from.
+  const wasActive = useRef(active)
+  useEffect(() => {
+    const was = wasActive.current
+    wasActive.current = active
+    if (was || !active) return
+    const from = searchFrom.current
+    searchFrom.current = null
+    if (from === null || useGridStore.getState().pick !== null) return
+    if (from === 'symbol') focusTop('symbol')
+    else paneFocusBack()
+  }, [active, focusTop, paneFocusBack])
+  const said = useGridStore((s) => s.said)
 
   // A page that cannot be shown: Back from the top bar returns to Reload; from Reload it is the
   // app's, as from the chart.
@@ -349,7 +435,7 @@ export function ChartScreen(): JSX.Element {
             ready={ready}
             focus={topFocus}
             onFocus={onTopFocus}
-            onSymbol={(pane) => router.push(`/search?pane=${pane}`)}
+            onSymbol={(pane) => openSearch(pane, 'symbol')}
             onPanel={(pane, start, from) =>
               setMenu({ kind: 'pane', pane, start, from, n: ++opened.current })
             }
@@ -423,8 +509,10 @@ export function ChartScreen(): JSX.Element {
                 closing={menu.closing === true}
                 onClose={closePaneMenu}
                 onHint={setMenuHint}
+                onSearch={(pane) => openSearch(pane, 'pane')}
               />
             ) : null}
+            {said === null ? null : <Refused key={said.n} line={said.line} n={said.n} />}
           </View>
           {shown ? (
             <ChartToolbar
@@ -447,8 +535,44 @@ export function ChartScreen(): JSX.Element {
   )
 }
 
+/**
+ * A change the page refused (task 9b, C5): one line over the chart's bottom edge for REFUSED_MS,
+ * never focusable, so the remote is never sent to it.
+ */
+function Refused({ line, n }: { line: string; n: number }) {
+  const { c } = useTheme()
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const s = useGridStore.getState()
+      if (s.said?.n === n) s.say(null)
+    }, REFUSED_MS)
+    return () => clearTimeout(t)
+  }, [n])
+  return (
+    <View
+      testID="chart-refused"
+      accessibilityRole="alert"
+      pointerEvents="none"
+      style={[styles.refused, { backgroundColor: c.card, borderColor: c.border }]}
+    >
+      <Text variant="caption" numberOfLines={1}>
+        {line}
+      </Text>
+    </View>
+  )
+}
+
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  refused: {
+    position: 'absolute',
+    left: spacing.md,
+    bottom: spacing.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
   chart: { flex: 1 },
   cover: {
     position: 'absolute',

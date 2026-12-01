@@ -492,7 +492,7 @@ Written for the TV (not a copy):
 - Native: `TopBar.tsx` (the active pane's symbol, interval, chart type, Indicators, then Layout and Settings),
   `SyncNote.tsx` (chart sync's line under the top bar, only when it applies), `PaneMenu.tsx` (the seven items, the
   interval, chart type and indicator panels, the settings rows and the named colours; `markTvChange` once the page
-  shows a change), `SearchSoon.tsx` and the route `src/app/(app)/search.tsx` (until task 9b), the store's intervals
+  shows a change), `SearchSoon.tsx` and the route `src/app/(app)/search.tsx` (until task 9b; task 9b replaced both), the store's intervals
   and favourites and `targetPane` (`gridStore.ts`), the hint line by the focus's place and the failed page's Back
   (`ChartScreen.tsx`), the entered pane's ring and the cover's focus (`PaneOverlay.tsx`, `remote.ts`), and the copy
   (`copy.ts`: `gridHint`, `intervalName`, `NAMED_COLOURS`, `MENU_COPY`, `syncNote`). `Focusable` gained `ringWidth`,
@@ -516,3 +516,14 @@ that had never fetched a setup was `waiting` from the moment its record was read
 has the same pre-read `waiting`: its chart setup note says so during the first open's first read. The phone may want
 the same change; it is not made there. Covered by `controller.test.ts` ("a TV that never fetched: while the first read
 of this run waits for the unlock or is out ...").
+
+## Symbol search and voice input (milestone 2, task 9b; nothing copied)
+
+Task 9b copies no file from the phone and changes no shared file, so the phone needs nothing from it. It is TV-only:
+the search screen (`src/features/chart/SearchScreen.tsx`, `spoken.ts`, `changes.ts`, `conditions.ts`), the local
+voice module (`modules/voice-input`: Google's voice input through RecognizerIntent, and the remote's search key), the
+top bar's derivative label (`copy.ts` `symbolLabel`), the settings rows' controls and the refused-change line
+(`PaneMenu.tsx`, `ChartScreen.tsx`), and on the page the guarded `studyInputs` with each setting's `active` and `when`
+(`src/dom/chart/catalog.ts`, `StudyInput` in `protocol.ts` and `schemas.ts`). The phone's own symbol search and its
+`studyInputs` counterpart are untouched; if the phone shows a study's settings natively later, the defensive reading
+of a compiled OpenScript descriptor (an input with no label, a choice with no options) applies there too.

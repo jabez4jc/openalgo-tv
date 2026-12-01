@@ -79,6 +79,8 @@ export const HINT_COPY = {
   colour: 'OK: pick a colour · Back: go back',
   apply: 'OK: apply · Back: go back',
   back: 'OK: go back',
+  /** A setting its study turns off while another one has some value (task 9b). */
+  inactive: 'Off with these settings · Back: go back',
 } as const
 
 /** The top bar's buttons (ruling M2-R18): what each is, until the chart says what it shows. */
@@ -95,6 +97,28 @@ export const SYMBOL_CHARS = 16
 /** A symbol as the top bar shows it: whole, or cut to SYMBOL_CHARS with an ellipsis. */
 export function shortSymbol(symbol: string): string {
   return symbol.length <= SYMBOL_CHARS ? symbol : `${symbol.slice(0, SYMBOL_CHARS - 1)}…`
+}
+
+/**
+ * An option or a future as OpenAlgo writes it: the underlying, the expiry (day, month, year), then
+ * a strike with CE or PE, or FUT (`NIFTY02DEC2626000CE`, `NIFTY29DEC26FUT`).
+ */
+const DERIVATIVE =
+  /^([A-Z0-9&_-]+?)(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(\d{2})(?:(\d+(?:\.\d+)?)(CE|PE)|FUT)$/
+
+/**
+ * A symbol as the top bar and the pane menu show it (task 9b, from task 9a's review): an option is
+ * its underlying, strike and side, then its expiry as the symbol writes it (`NIFTY 26000 CE
+ * 02DEC26`); a future its underlying, FUT and expiry (`NIFTY FUT 29DEC26`). What a trader needs
+ * comes first, so it is never the part cut off, and two contracts never look the same. Any other
+ * symbol is shown as shortSymbol shows it.
+ */
+export function symbolLabel(symbol: string): string {
+  const m = DERIVATIVE.exec(symbol)
+  if (m === null) return shortSymbol(symbol)
+  const [, under, day, month, year, strike, side] = m
+  const expiry = `${day}${month}${year}`
+  return strike === undefined ? `${under} FUT ${expiry}` : `${under} ${strike} ${side} ${expiry}`
 }
 
 /** The pane menu's words (task 9a, rulings M2-R14 and M2-R18). */
@@ -166,11 +190,44 @@ export function intervalName(code: string): string {
   return `${n} ${n === 1 ? unit[0] : unit[1]}`
 }
 
-/** The search's place until task 9b builds it: one sentence and one button (task 9a brief A). */
-export const SEARCH_SOON_COPY = {
-  line: 'Search arrives in the next build',
-  back: 'Back to the chart',
-  hint: 'OK: back to the chart · Back: back to the chart',
+/** The symbol search's words (task 9b; TV design 5.3, 5.6). */
+export const SEARCH_COPY = {
+  /** The microphone button, and the words on Google's voice input overlay. */
+  mic: 'Say a symbol',
+  prompt: 'Say a symbol',
+  field: 'Symbol',
+  retry: 'Retry',
+  empty: (query: string) => `No symbols match ${query}`,
+  heardNothing: 'Nothing was heard. Try again, or type the symbol.',
+  voiceFailed: 'Voice input did not work. Type the symbol instead.',
+  /** A search that failed with no sentence of the server's. */
+  failed: 'The search did not work. Try again.',
+} as const
+
+/** The symbol search's hint line, true for where the focus is (ruling M2-R16 item 2). */
+export const SEARCH_HINT = {
+  mic: 'OK: speak · Down: type',
+  field: 'Type a symbol · Down: results',
+  list: 'OK: open chart · Back: return to chart',
+  retry: 'OK: try again · Back: return to chart',
+} as const
+
+/** A row of the search: `RELIANCE · NSE · RELIANCE INDUSTRIES`. */
+export function searchRow(r: { symbol: string; exchange: string; name?: string | null }): string {
+  return [r.symbol, r.exchange, r.name ?? ''].filter((part) => part !== '').join(' · ')
+}
+
+/**
+ * A change the page refused (task 9b, from task 9a's review): one line that names what did not
+ * change, shown for REFUSED_MS, instead of nothing at all.
+ */
+export const refusedLine = (thing: string) => `Could not change ${thing}`
+export const REFUSED_COPY = {
+  symbol: 'the symbol',
+  interval: 'the interval',
+  chartType: 'the chart type',
+  indicators: 'the indicators',
+  settings: (study: string) => `the ${study} settings`,
 } as const
 
 /** The chart tools under the chart (ruling M2-R17): plain words, and the grid lines as they are. */

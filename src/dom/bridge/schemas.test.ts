@@ -252,6 +252,43 @@ test("a pane's studies carry the settings the TV can change (task 9a): numbers, 
   ).toBe(false)
 })
 
+test('a setting may say it is off for now and the condition that turns it on (task 9b): bounded data, never a callback', () => {
+  const withInput = (i: object) =>
+    event({
+      name: 'pane',
+      pane: pane({
+        studies: [{ instanceId: 'i1', indicatorId: 'x', name: 'X', inputs: [i as never] }],
+      }),
+    })
+  const colour = { key: 'labelColor', label: 'Label colour', kind: 'color', value: '#2962ff' }
+  const when = { key: 'showLabels', is: true }
+  expect(ok(withInput({ ...colour, active: false, when }))).toBe(true)
+  expect(
+    ok(withInput({ ...colour, when: { all: [when, { key: 'mode', isNot: ['a', 2] }] } })),
+  ).toBe(true)
+  expect(ok(withInput({ ...colour, when: { any: [] } }))).toBe(true)
+  const deep = (n: number): object => (n === 0 ? when : { all: [deep(n - 1)] })
+  expect(ok(withInput({ ...colour, when: deep(3) }))).toBe(true)
+  const wide = (n: number) => ({ any: Array.from({ length: n }, () => when) })
+  expect(ok(withInput({ ...colour, when: wide(16) }))).toBe(true)
+  for (const bad of [
+    { ...colour, active: true },
+    { ...colour, active: 'no' },
+    { ...colour, when: deep(4) },
+    { ...colour, when: wide(17) },
+    { ...colour, when: { key: 'showLabels' } },
+    { ...colour, when: { key: 'showLabels', is: { nested: 1 } } },
+    { ...colour, when: { key: 'showLabels', is: Number.NaN } },
+    { ...colour, when: { key: 'showLabels', is: 'x'.repeat(65) } },
+    { ...colour, when: { key: '', is: true } },
+    { ...colour, when: { key: 'showLabels', is: true, isNot: false } },
+    { ...colour, when: { key: 'showLabels', is: true, extra: 1 } },
+    { ...colour, when: 'showLabels' },
+  ]) {
+    expect([bad, ok(withInput(bad))]).toEqual([bad, false])
+  }
+})
+
 test('pane, active, layout and error events are strict', () => {
   expect(ok(event({ name: 'pane', pane: { ...pane(), extra: 1 } }))).toBe(false)
   expect(ok(event({ name: 'pane' }))).toBe(false)

@@ -18,15 +18,19 @@ import { Focusable } from './Focusable'
  * dimmed while the chart loads and enabled again at ready would pull the focus out of the chart.
  * A button made while dimmed is not preferred (it cannot take the focus then). To ask for the
  * focus again, make the button again (a new `key`), as the chart's top bar does.
+ * `compact` is the same pill with caption-size words and little padding, for a button inside a
+ * one-line notice over the chart (the sync line's Sync now, task 9b); `onBlur` hears the focus go.
  */
 export function TvButton({
   label,
   testID,
   onPress,
   onFocus,
+  onBlur,
   preferred = false,
   disabled = false,
   shrink = false,
+  compact = false,
   nextFocusUp,
   ref,
 }: {
@@ -34,9 +38,11 @@ export function TvButton({
   testID: string
   onPress: () => void
   onFocus?: () => void
+  onBlur?: () => void
   preferred?: boolean
   disabled?: boolean
   shrink?: boolean
+  compact?: boolean
   /** The native tag of the view Up goes to (Focusable). */
   nextFocusUp?: number
   ref?: Ref<HostInstance>
@@ -51,17 +57,23 @@ export function TvButton({
       disabled={disabled}
       skip={disabled}
       onFocus={onFocus}
+      onBlur={onBlur}
       onPress={onPress}
       nextFocusUp={nextFocusUp}
       restBorderColor={c.border}
       style={[
         styles.pill,
+        compact ? styles.compact : null,
         { backgroundColor: c.secondary },
         shrink ? styles.shrink : null,
         disabled ? styles.disabled : null,
       ]}
     >
-      <Text numberOfLines={1} style={{ color: c.secondaryForeground }}>
+      <Text
+        numberOfLines={1}
+        variant={compact ? 'caption' : undefined}
+        style={{ color: c.secondaryForeground }}
+      >
         {label}
       </Text>
     </Focusable>
@@ -76,6 +88,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  compact: { paddingVertical: 0 },
   shrink: { flexShrink: 1, minWidth: 0 },
   disabled: { opacity: 0.4 },
 })

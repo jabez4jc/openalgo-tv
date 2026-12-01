@@ -1,0 +1,17 @@
+// The app's local voice input module (TV design 5.6, ruling M2-R9): Google's voice input through
+// RecognizerIntent, and the remote's search key. Autolinked from modules/ by Expo.
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'in.openalgo.tv'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.voiceinput"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+}

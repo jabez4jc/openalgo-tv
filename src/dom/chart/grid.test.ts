@@ -2467,6 +2467,102 @@ test('studySettings on HalfTrend: amplitude 3 lands on the study and its pane ev
   expect(ht.settings()).toMatchObject({ amplitude: 3, showLabels: false, upColor: '#26a69a' })
 })
 
+/** An OpenScript-like study whose descriptor a compiler could have emitted oddly (task 9b, C4). */
+function registerOdd() {
+  registerIndicator({
+    id: 'openscript:odd',
+    name: 'Odd',
+    placement: 'onchart',
+    inputs: [
+      // no label
+      { key: 'length', type: 'number', default: 14 },
+      // a choice with no options, and one whose option has no label
+      { key: 'mode', type: 'select', label: 'Mode', default: 'a' },
+      { key: 'pick', type: 'select', label: 'Pick', default: 'a', options: [{ value: 'a' }] },
+      // a label that is not text
+      { key: 'width', type: 'number', label: 7, default: 2 },
+      // what the TV can show
+      { key: 'factor', type: 'number', label: 'Factor', default: 3, min: 1, max: 9, step: 1 },
+      { key: 'showLabels', type: 'boolean', label: 'Show labels', default: false },
+      {
+        key: 'labelColor',
+        type: 'color',
+        label: 'Label colour',
+        default: '#2962ff',
+        activeWhen: { key: 'showLabels', is: true },
+      },
+    ],
+    plots: [{ key: 'v', type: 'line' }],
+    calc: (bars: unknown[]) => ({ v: bars.map(() => null) }),
+  } as never)
+}
+
+test('a study with an odd descriptor (no label, a choice without options) leaves those settings out: its pane is still ready, with the settings the TV can show (task 9b, C4)', async () => {
+  registerOdd()
+  const init = fixtureGridInit()
+  const ws = clone(init.workspace) as Obj & { panes: Array<Obj & { chart: { indicators: Obj[] } }> }
+  ws.panes[1]?.chart.indicators.push({
+    instanceId: 'odd1',
+    indicatorId: 'openscript:odd',
+    paneIndex: 0,
+    visible: true,
+    settings: {},
+  })
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, { ...init, workspace: ws } as unknown as JSONValue)
+  await waitFor(page.ready)
+  expect(page.loadErrors()).toEqual([])
+  const odd = page.info().panes[1]?.studies.find((s) => s.indicatorId === 'openscript:odd')
+  expect(odd?.inputs?.map((i) => i.key)).toEqual(['factor', 'showLabels', 'labelColor'])
+  // later pane events say the same
+  page.push(GRID_TOPICS.command, { op: 'interval', pane: 'p1', interval: '5m' })
+  const last = paneEventsOf(page, 'p1').at(-1)
+  expect(last?.studies.find((s) => s.instanceId === odd?.instanceId)?.inputs).toHaveLength(3)
+})
+
+test('a setting with activeWhen says it is off while its condition is false, and carries the condition native reads its draft with (task 9b, C7)', async () => {
+  registerOdd()
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  page.push(GRID_TOPICS.command, { op: 'addStudy', pane: 'p1', indicatorId: 'openscript:odd' })
+  const odd = page
+    .cell('p1')
+    .widget.chart.indicators()
+    .find((i) => i.indicatorId === 'openscript:odd')
+  if (odd === undefined) throw new Error('no odd study on p1')
+  const inputsOf = () =>
+    paneEventsOf(page, 'p1')
+      .at(-1)
+      ?.studies.find((s) => s.instanceId === odd.id)?.inputs
+  expect(inputsOf()).toEqual([
+    { key: 'factor', label: 'Factor', kind: 'number', value: 3, min: 1, max: 9, step: 1 },
+    { key: 'showLabels', label: 'Show labels', kind: 'boolean', value: false },
+    {
+      key: 'labelColor',
+      label: 'Label colour',
+      kind: 'color',
+      value: '#2962ff',
+      active: false,
+      when: { key: 'showLabels', is: true },
+    },
+  ])
+  page.push(GRID_TOPICS.command, {
+    op: 'studySettings',
+    pane: 'p1',
+    instanceId: odd.id,
+    settings: { showLabels: true },
+  })
+  expect(inputsOf()?.find((i) => i.key === 'labelColor')).toEqual({
+    key: 'labelColor',
+    label: 'Label colour',
+    kind: 'color',
+    value: '#2962ff',
+    when: { key: 'showLabels', is: true },
+  })
+  expect(page.errors()).toEqual([])
+})
+
 test('the pane menu commands with a field the page does not read are refused', () => {
   for (const bad of [
     { op: 'symbol', pane: 'p0' },

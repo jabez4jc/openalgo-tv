@@ -7,8 +7,10 @@
 // said here: only when it applies, one line under the bar (SyncNote).
 // - While the chart loads or cannot be shown, the value buttons are dimmed and the focus engine
 //   passes them by (they could change nothing); Layout and Settings work all the time.
-// - Every button is a TvButton pill (task 8 fix round 1). The symbol ends in an ellipsis past
-//   SYMBOL_CHARS, and the symbol and chart type give up width first in a full row.
+// - Every button is a TvButton pill (task 8 fix round 1). An option or a future names its
+//   underlying, strike and side (or FUT), then its expiry (symbolLabel, task 9b), so no two
+//   contracts look the same; any other symbol ends in an ellipsis past SYMBOL_CHARS. The symbol and
+//   chart type give up width first in a full row.
 // - `focus` makes one button the preferred view again (a new `n`), so it takes the focus: the
 //   Layout menu or a pane menu panel closed, or the remote's Menu key asked for the top bar. The
 //   flag is decided as the button is made (TvButton, fix round 1): a value button dimmed while the
@@ -16,7 +18,7 @@
 import { StyleSheet, View } from 'react-native'
 import { spacing } from '~/ui/tokens'
 import { TvButton } from '~/ui/tv/TvButton'
-import { CHART_COPY, shortSymbol, TOP_COPY } from './copy'
+import { CHART_COPY, symbolLabel, TOP_COPY } from './copy'
 import { targetPane, useGridStore } from './gridStore'
 
 /** The top bar's height, in dp (Global Constraints). */
@@ -70,7 +72,7 @@ export function TopBar({
         key={key('symbol')}
         preferred={preferred('symbol')}
         testID="topbar-symbol"
-        label={pane === null ? TOP_COPY.symbol : shortSymbol(pane.symbol)}
+        label={pane === null ? TOP_COPY.symbol : symbolLabel(pane.symbol)}
         disabled={off}
         shrink
         onFocus={onFocus}

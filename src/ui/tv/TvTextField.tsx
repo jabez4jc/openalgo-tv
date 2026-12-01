@@ -6,7 +6,8 @@ import { focus, spacing } from '../tokens'
 
 /**
  * A labelled single-line field for an address. Select on it opens the TV's on-screen keyboard;
- * its Done key calls `onSubmit`. Nothing is capitalised or corrected.
+ * its Done key calls `onSubmit`. Nothing is corrected; `capitals` types in capitals (a symbol).
+ * `onFocus` hears the focus arrive (a screen's hint line).
  */
 export function TvTextField({
   value,
@@ -15,6 +16,8 @@ export function TvTextField({
   onSubmit,
   testID,
   preferred = false,
+  capitals = false,
+  onFocus,
 }: {
   value: string
   onChangeText: (text: string) => void
@@ -23,6 +26,8 @@ export function TvTextField({
   testID: string
   /** Takes the screen's first focus. */
   preferred?: boolean
+  capitals?: boolean
+  onFocus?: () => void
 }) {
   const t = useTheme()
   const [focused, setFocused] = useState(false)
@@ -37,10 +42,13 @@ export function TvTextField({
         value={value}
         onChangeText={onChangeText}
         onSubmitEditing={onSubmit}
-        onFocus={() => setFocused(true)}
+        onFocus={() => {
+          setFocused(true)
+          onFocus?.()
+        }}
         onBlur={() => setFocused(false)}
         hasTVPreferredFocus={preferred}
-        autoCapitalize="none"
+        autoCapitalize={capitals ? 'characters' : 'none'}
         autoCorrect={false}
         returnKeyType="done"
         placeholderTextColor={t.c.mutedForeground}

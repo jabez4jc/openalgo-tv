@@ -1,8 +1,11 @@
-// The symbol search, `/search?pane=<id>` (TV design 5.3): the top bar's symbol and the pane menu's
-// Symbol open it for that pane. Task 9b builds the search; until then it says so (SearchSoon), and
+// The symbol search, `/search?pane=<id>` (TV design 5.3, 5.6): the top bar's symbol and the pane
+// menu's Symbol open it for that pane, and the remote's search key on the chart opens it with
+// `&voice=1`, which starts voice input at once. The pane is read decoded (the chart encodes it).
 // Back (Android's own) returns to the chart.
-import { SearchSoon } from '~/features/chart/SearchSoon'
+import { useLocalSearchParams } from 'expo-router'
+import { paneParam, SearchScreen } from '~/features/chart/SearchScreen'
 
 export default function SearchRoute() {
-  return <SearchSoon />
+  const { pane, voice } = useLocalSearchParams<{ pane?: string; voice?: string }>()
+  return <SearchScreen pane={paneParam(pane)} voice={voice === '1'} />
 }

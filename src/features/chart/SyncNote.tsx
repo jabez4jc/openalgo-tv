@@ -16,6 +16,11 @@
 // - Over the web's own layout, when it has more panes than the grid shows: how many show.
 // Sync now going while it has the focus (the setup came, a pane's notice took the line's place)
 // hands the focus back through `onLeave`, so the remote is never left without one.
+// Task 9b (from task 9a's review): Sync now is a real pill (TvButton, compact to fit the line), so
+// it reads as a button at rest, as the top bar's do. The line stays an overlay over the chart's top
+// edge rather than a reserved row: a reserved 32 dp would take that height from the chart on a
+// 540 dp screen at all times for a line that shows rarely, while the overlay costs nothing when it
+// is gone and the pane overlays start under it while it shows.
 import { useEffect, useRef } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { useChartSync, useChartSyncState } from '~/core/chartsync/contract'
@@ -23,7 +28,7 @@ import { log } from '~/core/log/logger'
 import { Text } from '~/ui/Text'
 import { useTheme } from '~/ui/theme'
 import { spacing } from '~/ui/tokens'
-import { Focusable } from '~/ui/tv/Focusable'
+import { TvButton } from '~/ui/tv/TvButton'
 import { CHART_COPY, syncNote } from './copy'
 import { useGridStore } from './gridStore'
 import { PANE_NOTICE_HEIGHT } from './PaneNotice'
@@ -100,9 +105,10 @@ function SyncNow({ onFocus, onLeave }: { onFocus?: () => void; onLeave?: () => v
     [],
   )
   return (
-    <Focusable
+    <TvButton
       testID="chart-sync-now"
-      grow={false}
+      label={CHART_COPY.syncNow}
+      compact
       onFocus={() => {
         focused.current = true
         onFocus?.()
@@ -113,10 +119,7 @@ function SyncNow({ onFocus, onLeave }: { onFocus?: () => void; onLeave?: () => v
       onPress={() => {
         sync?.syncNow().catch((e: unknown) => log.warn('chart', 'Sync now failed', e))
       }}
-      style={styles.button}
-    >
-      <Text variant="caption">{CHART_COPY.syncNow}</Text>
-    </Focusable>
+    />
   )
 }
 
@@ -131,8 +134,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     paddingLeft: spacing.md,
+    paddingRight: spacing.sm,
     borderBottomWidth: 1,
   },
   text: { flexShrink: 1 },
-  button: { paddingHorizontal: spacing.md, paddingVertical: 1, borderRadius: 6 },
 })

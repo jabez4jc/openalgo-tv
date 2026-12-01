@@ -32,6 +32,18 @@
 // is one plain view of its own (`collapsable={false}`, never flattened away), made again for each
 // panel: the guide holds the focus until the new panel's preferred row takes it. A row's preferred
 // flag is decided as it is made (a flag that turned true later would be a requestFocus on the TV).
+//
+// Task 9b (from task 9a's review, design 5.0):
+// - A settings row looks like its control: a number and a choice have their Left and Right arrows
+//   drawn as shapes around the value (an arrow is dimmed where the number can go no further), a
+//   switch its track and knob beside On or Off, a colour its swatch beside its name. OK on a
+//   number or a choice applies only when something changed; otherwise it does nothing.
+// - A setting its study turns off for now (`activeWhen`) is dimmed, and OK and Left/Right do
+//   nothing on it, the hint says so; a switch turned in the menu enables what it governs at once
+//   (conditions.ts reads the condition against the draft).
+// - The lists inset their rows (ROW_INSET), so the focus ring's 1.05 grow is never cut.
+// - A change the page refuses says "Could not change <thing>" on one line (changes.ts).
+// - Symbol opens the search with the pane's id encoded (`onSearch`, or the router).
 import { useRouter } from 'expo-router'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
@@ -57,13 +69,30 @@ import { useTheme } from '~/ui/theme'
 import { spacing } from '~/ui/tokens'
 import { Focusable } from '~/ui/tv/Focusable'
 import { TvButton } from '~/ui/tv/TvButton'
+import { whenShown } from './changes'
+import { activeSettings } from './conditions'
 import { useGridControls } from './controls'
-import { colourName, HINT_COPY, intervalName, MENU_COPY, NAMED_COLOURS, paneLine } from './copy'
+import {
+  colourName,
+  HINT_COPY,
+  intervalName,
+  MENU_COPY,
+  NAMED_COLOURS,
+  paneLine,
+  REFUSED_COPY,
+  symbolLabel,
+} from './copy'
 import { useGridStore } from './gridStore'
 import { keyOf } from './remote'
+import { searchHref } from './SearchScreen'
 
-/** How long a change waits for the page to show it before it is given up as the TV's change. */
-export const CHANGE_WAIT_MS = 5_000
+/** The menu's width, in dp: a side panel over the chart's right edge. */
+export const PANE_MENU_WIDTH = 380
+/**
+ * How far the lists inset their rows, in dp: at least what the focus grow (1.05) adds on each side
+ * of a row as wide as the panel's (task 9b).
+ */
+export const ROW_INSET = 10
 
 /** Where the menu opens: its seven items, or one item's panel (the top bar's buttons). */
 export type PanePanel = 'root' | 'interval' | 'chartType' | 'indicators'
@@ -128,38 +157,21 @@ function shown(input: StudyInput, value: StudySettings[string]): string {
   }
 }
 
-/**
- * Calls `mark` once the page shows the change on the pane (`shows`), within CHANGE_WAIT_MS: a
- * change the page refused, or one a new page swept away, is never the TV's.
- */
-function whenShown(pane: string, shows: (p: PaneInfo) => boolean, mark: () => void) {
-  const done = (p: PaneInfo | undefined) => p !== undefined && shows(p)
-  if (done(useGridStore.getState().panes[pane])) {
-    mark()
-    return
-  }
-  let timer: ReturnType<typeof setTimeout> | null = null
-  const off = useGridStore.subscribe((s) => {
-    if (!done(s.panes[pane])) return
-    if (timer !== null) clearTimeout(timer)
-    off()
-    mark()
-  })
-  timer = setTimeout(off, CHANGE_WAIT_MS)
-}
-
 export function PaneMenu({
   pane,
   start = 'root',
   closing = false,
   onClose,
   onHint,
+  onSearch,
 }: {
   pane: string
   start?: PanePanel
   /** The screen is closing the menu: it stays until the focus is back where it came from. */
   closing?: boolean
   onClose: () => void
+  /** Symbol: the search for this pane (the screen's; without it, the router's). */
+  onSearch?: (pane: string) => void
   /** What the keys do where the focus is in the menu. */
   onHint?: (hint: string) => void
 }) {
@@ -228,12 +240,19 @@ export function PaneMenu({
     setRow(null)
   }
 
-  /** Posts a change and closes; the TV's change once the page shows it. */
-  const change = (c: GridCommand & { pane: string }, shows: (p: PaneInfo) => boolean) => {
+  /**
+   * Posts a change and closes; the TV's change once the page shows it, and "Could not change
+   * <thing>" if the page refuses it.
+   */
+  const change = (
+    c: GridCommand & { pane: string },
+    shows: (p: PaneInfo) => boolean,
+    thing: string,
+  ) => {
     onClose()
     if (controls === null || !controls.ready) return
     controls.post(c)
-    whenShown(c.pane, shows, () => sync?.markTvChange())
+    whenShown(c.pane, shows, () => sync?.markTvChange(), thing)
   }
   /** A command that is no change of the setup: posted, and the menu closes. */
   const run = (c: GridCommand) => {
@@ -255,6 +274,9 @@ export function PaneMenu({
     const id = study.instanceId
     setDrafts((d) => ({ ...d, [id]: { ...(d[id] ?? {}), [key]: value } }))
   }
+  /** Whether each setting can be changed now, at the draft's values (task 9b). */
+  const active = activeSettings(inputs, Object.fromEntries(inputs.map((i) => [i.key, draftOf(i)])))
+  const isActive = (i: StudyInput) => active.get(i.key) !== false
   /** The settings changed from what the study has now. */
   const patch = (): StudySettings => {
     const out: StudySettings = {}
@@ -272,13 +294,17 @@ export function PaneMenu({
       return
     }
     const id = study.instanceId
-    change({ op: 'studySettings', pane, instanceId: id, settings: p }, (now) => {
-      const s = now.studies.find((x) => x.instanceId === id)
-      return (
-        s !== undefined &&
-        Object.entries(p).every(([k, v]) => s.inputs?.find((i) => i.key === k)?.value === v)
-      )
-    })
+    change(
+      { op: 'studySettings', pane, instanceId: id, settings: p },
+      (now) => {
+        const s = now.studies.find((x) => x.instanceId === id)
+        return (
+          s !== undefined &&
+          Object.entries(p).every(([k, v]) => s.inputs?.find((i) => i.key === k)?.value === v)
+        )
+      },
+      REFUSED_COPY.settings(study.name),
+    )
   }
 
   // Left and Right on a number or a choice: its draft moves by one, from the latest draft (a held
@@ -288,6 +314,7 @@ export function PaneMenu({
     if (panel.kind !== 'settings' || row === null || study === null) return
     const input = inputs.find((i) => i.key === row)
     if (input === undefined || (input.kind !== 'number' && input.kind !== 'choice')) return
+    if (!isActive(input)) return
     const id = study.instanceId
     setDrafts((d) => {
       const mine = d[id] ?? {}
@@ -322,11 +349,13 @@ export function PaneMenu({
           ? HINT_COPY.back
           : focusedInput === undefined
             ? HINT_COPY.apply
-            : focusedInput.kind === 'boolean'
-              ? HINT_COPY.toggle
-              : focusedInput.kind === 'color'
-                ? HINT_COPY.colour
-                : HINT_COPY.stepper
+            : !isActive(focusedInput)
+              ? HINT_COPY.inactive
+              : focusedInput.kind === 'boolean'
+                ? HINT_COPY.toggle
+                : focusedInput.kind === 'color'
+                  ? HINT_COPY.colour
+                  : HINT_COPY.stepper
   const hinted = useRef(onHint)
   hinted.current = onHint
   useEffect(() => hinted.current?.(hint), [hint])
@@ -343,10 +372,11 @@ export function PaneMenu({
         {
           id: 'pane-menu-symbol',
           label: MENU_COPY.symbol,
-          value: info.symbol,
+          value: symbolLabel(info.symbol),
           onPress: () => {
             onClose()
-            router.push(`/search?pane=${pane}`)
+            if (onSearch !== undefined) onSearch(pane)
+            else router.push(searchHref(pane))
           },
         },
         {
@@ -403,7 +433,11 @@ export function PaneMenu({
           onPress: () =>
             code === info.interval
               ? onClose()
-              : change({ op: 'interval', pane, interval: code }, (p) => p.interval === code),
+              : change(
+                  { op: 'interval', pane, interval: code },
+                  (p) => p.interval === code,
+                  REFUSED_COPY.interval,
+                ),
         })
       }
       break
@@ -417,7 +451,11 @@ export function PaneMenu({
           onPress: () =>
             t.id === info.chartType
               ? onClose()
-              : change({ op: 'chartType', pane, chartType: t.id }, (p) => p.chartType === t.id),
+              : change(
+                  { op: 'chartType', pane, chartType: t.id },
+                  (p) => p.chartType === t.id,
+                  REFUSED_COPY.chartType,
+                ),
         })
       }
       break
@@ -466,7 +504,11 @@ export function PaneMenu({
           id: `pane-menu-study-${s.id}`,
           label: s.name,
           onPress: () =>
-            change({ op: 'addStudy', pane, indicatorId: s.id }, (p) => count(p) > before),
+            change(
+              { op: 'addStudy', pane, indicatorId: s.id },
+              (p) => count(p) > before,
+              REFUSED_COPY.indicators,
+            ),
         })
       }
       break
@@ -481,6 +523,7 @@ export function PaneMenu({
             change(
               { op: 'removeStudy', pane, instanceId: s.instanceId },
               (p) => !p.studies.some((x) => x.instanceId === s.instanceId),
+              REFUSED_COPY.indicators,
             ),
         })
       }
@@ -545,6 +588,7 @@ export function PaneMenu({
               inputs={inputs}
               focus={top.focus}
               draftOf={draftOf}
+              isActive={isActive}
               onRow={(key) => {
                 setRow(key)
                 setOnButton(null)
@@ -554,19 +598,25 @@ export function PaneMenu({
                 setOnButton(b)
               }}
               onPressRow={(input) => {
+                if (!isActive(input)) return
                 if (input.kind === 'boolean') setDraft(input.key, !draftOf(input))
                 else if (input.kind === 'color') {
                   push(
                     { kind: 'colour', instanceId: study?.instanceId ?? '', key: input.key },
                     `study-input-${input.key}`,
                   )
-                } else apply()
+                } else if (Object.keys(patch()).length > 0) apply()
+                // OK on a number or a choice with nothing changed: the menu stays
               }}
               onApply={apply}
               onBack={back}
             />
           ) : (
-            <ScrollView style={styles.list}>
+            <ScrollView
+              testID="pane-menu-list"
+              style={styles.list}
+              contentContainerStyle={styles.inset}
+            >
               {rows.map((r) => (
                 <MenuRow key={r.id} item={r} preferred={r.id === preferredId} />
               ))}
@@ -625,6 +675,7 @@ function SettingsPanel({
   inputs,
   focus,
   draftOf,
+  isActive,
   onRow,
   onButton,
   onPressRow,
@@ -635,6 +686,8 @@ function SettingsPanel({
   /** The row that has the focus when the panel shows again (back from the colours). */
   focus?: string
   draftOf: (i: StudyInput) => StudySettings[string]
+  /** The setting can be changed now (its study does not turn it off). */
+  isActive: (i: StudyInput) => boolean
   onRow: (key: string) => void
   onButton: (b: 'apply' | 'back') => void
   onPressRow: (i: StudyInput) => void
@@ -644,9 +697,10 @@ function SettingsPanel({
   const first = focus ?? (inputs[0] === undefined ? 'study-apply' : `study-input-${inputs[0].key}`)
   return (
     <>
-      <ScrollView style={styles.list}>
+      <ScrollView testID="study-list" style={styles.list} contentContainerStyle={styles.inset}>
         {inputs.map((i) => {
           const id = `study-input-${i.key}`
+          const on = isActive(i)
           return (
             <Focusable
               key={i.key}
@@ -654,15 +708,13 @@ function SettingsPanel({
               preferred={id === first}
               onFocus={() => onRow(i.key)}
               onPress={() => onPressRow(i)}
-              style={styles.item}
+              style={[styles.item, on ? null : styles.off]}
             >
               <View style={styles.row}>
                 <Text numberOfLines={1} style={styles.label}>
                   {i.label}
                 </Text>
-                <Text testID={`${id}-value`} tone="muted" numberOfLines={1} style={styles.value}>
-                  {shown(i, draftOf(i))}
-                </Text>
+                <Control input={i} value={draftOf(i)} />
               </View>
             </Focusable>
           )
@@ -687,13 +739,78 @@ function SettingsPanel({
   )
 }
 
+/**
+ * A setting's value drawn as its control (task 9b): a number or a choice between its Left and Right
+ * arrows (shapes, not text; an arrow is dimmed where a number can go no further), a switch as its
+ * words beside a track and knob, a colour as its swatch beside its name.
+ */
+function Control({ input, value }: { input: StudyInput; value: StudySettings[string] }) {
+  const theme = useTheme()
+  const { c } = theme
+  const key = input.key
+  const words = (
+    <Text testID={`study-input-${key}-value`} tone="muted" numberOfLines={1} style={styles.value}>
+      {shown(input, value)}
+    </Text>
+  )
+  switch (input.kind) {
+    case 'number':
+    case 'choice': {
+      const n = Number(value)
+      const atLeast = input.kind === 'number' && input.min !== undefined && n <= input.min
+      const atMost = input.kind === 'number' && input.max !== undefined && n >= input.max
+      return (
+        <View style={styles.control}>
+          <View
+            testID={`study-less-${key}`}
+            style={[styles.less, { borderRightColor: c.foreground }, atLeast ? styles.dim : null]}
+          />
+          {words}
+          <View
+            testID={`study-more-${key}`}
+            style={[styles.more, { borderLeftColor: c.foreground }, atMost ? styles.dim : null]}
+          />
+        </View>
+      )
+    }
+    case 'boolean':
+      return (
+        <View style={styles.control}>
+          {words}
+          <View
+            testID={`study-switch-${key}`}
+            style={[
+              styles.track,
+              { backgroundColor: value === true ? theme.entered : c.mutedForeground },
+            ]}
+          >
+            <View
+              testID={`study-knob-${key}`}
+              style={[styles.knob, { alignSelf: value === true ? 'flex-end' : 'flex-start' }]}
+            />
+          </View>
+        </View>
+      )
+    case 'color':
+      return (
+        <View style={styles.control}>
+          <View
+            testID={`study-swatch-${key}`}
+            style={[styles.swatch, { backgroundColor: String(value), borderColor: c.border }]}
+          />
+          {words}
+        </View>
+      )
+  }
+}
+
 const styles = StyleSheet.create({
   panel: {
     position: 'absolute',
     top: 0,
     right: 0,
     bottom: 0,
-    width: 380,
+    width: PANE_MENU_WIDTH,
     padding: spacing.md,
     borderLeftWidth: 1,
   },
@@ -701,6 +818,31 @@ const styles = StyleSheet.create({
   title: { marginBottom: spacing.sm },
   body: { flexShrink: 1 },
   list: { flexGrow: 0, flexShrink: 1 },
+  // the rows' focus grow fits inside the list (task 9b)
+  inset: { paddingHorizontal: ROW_INSET, paddingVertical: ROW_INSET / 2 },
+  off: { opacity: 0.4 },
+  dim: { opacity: 0.3 },
+  control: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexShrink: 1 },
+  less: {
+    width: 0,
+    height: 0,
+    borderTopWidth: 7,
+    borderBottomWidth: 7,
+    borderRightWidth: 10,
+    borderTopColor: 'transparent',
+    borderBottomColor: 'transparent',
+  },
+  more: {
+    width: 0,
+    height: 0,
+    borderTopWidth: 7,
+    borderBottomWidth: 7,
+    borderLeftWidth: 10,
+    borderTopColor: 'transparent',
+    borderBottomColor: 'transparent',
+  },
+  track: { width: 40, height: 22, borderRadius: 11, padding: 3, justifyContent: 'center' },
+  knob: { width: 16, height: 16, borderRadius: 8, backgroundColor: '#ffffff' },
   item: { marginVertical: 2 },
   row: {
     flexDirection: 'row',

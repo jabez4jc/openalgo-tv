@@ -12,6 +12,9 @@
 // offers (task 9a): the web's favourites first, then the server's list, as the page's init had
 // them. One page at a time: a page that loads starts it over (`pick` and the grid lines choice
 // aside, which outlive a page).
+// Task 9b: `pick` names the pane the search was opened for (null: the active one), and the store
+// keeps the page's latest error that named a pane (`paneError`), so a change the pane menu or a
+// pick waits for knows when the page refused it, and the one line that says so (`said`).
 import { create } from 'zustand'
 import type {
   Catalog,
@@ -51,7 +54,12 @@ export type GridState = {
   intervals: string[]
   /** The web's interval favourites, from the projection this page was built from; [] for none. */
   favorites: string[]
-  pick: Inst | null
+  /** A symbol picked in the search for a pane (null: the active one), until the chart posts it. */
+  pick: { inst: Inst; pane: string | null } | null
+  /** The page's latest error that named a pane, counted (`n`), not a first load's; else null. */
+  paneError: { pane: string; message: string; n: number } | null
+  /** One line the screen shows for a moment (a change the page refused), counted; else null. */
+  said: { line: string; n: number } | null
   /** The TV's grid lines for every pane; null: each pane keeps the web's. */
   gridLines: boolean | null
 }
@@ -63,7 +71,9 @@ export type GridStore = GridState & {
   /** The intervals the page's init carried, and the web's favourites. */
   setIntervals(intervals: readonly string[], favorites: readonly string[]): void
   setTvLayout(layout: TvLayout): void
-  setPick(i: Inst | null): void
+  setPick(i: Inst | null, pane?: string | null): void
+  /** The screen shows `line` for a moment (null: nothing). */
+  say(line: string | null): void
   setGridLines(on: boolean | null): void
   /** A pane's overlay took the focus: native asks the page to make it active. */
   ask(pane: string): void
@@ -86,6 +96,8 @@ export const EMPTY_GRID: Omit<GridState, 'pick' | 'gridLines'> = {
   linesShown: null,
   intervals: [],
   favorites: [],
+  paneError: null,
+  said: null,
 }
 
 export const useGridStore = create<GridStore>()((set) => ({
@@ -127,8 +139,13 @@ export const useGridStore = create<GridStore>()((set) => ({
           asked: s.asked !== null && ids.includes(s.asked) ? s.asked : null,
         }))
       }
+      case 'error':
+        if (e.pane === undefined || e.load === true) return
+        return set((s) => ({
+          paneError: { pane: e.pane as string, message: e.message, n: (s.paneError?.n ?? 0) + 1 },
+        }))
       default:
-        // snapshot, error and link change nothing shown here
+        // snapshot and link change nothing shown here
         return
     }
   },
@@ -136,7 +153,8 @@ export const useGridStore = create<GridStore>()((set) => ({
   setIntervals: (intervals, favorites) =>
     set({ intervals: [...intervals], favorites: [...favorites] }),
   setTvLayout: (tvLayout) => set({ tvLayout }),
-  setPick: (pick) => set({ pick }),
+  setPick: (inst, pane = null) => set({ pick: inst === null ? null : { inst, pane } }),
+  say: (line) => set((s) => ({ said: line === null ? null : { line, n: (s.said?.n ?? 0) + 1 } })),
   setGridLines: (gridLines) => set({ gridLines }),
   ask: (asked) => set({ asked }),
 }))
