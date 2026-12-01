@@ -2,6 +2,8 @@
 // over the one live feed, and its live subscription can be switched off, as when another pane is
 // maximized or the chart screen is hidden, and on again.
 import { type Bar, BarCache, type BarsRequest, type DataFeed } from 'openalgo-charts'
+import { LOADING } from './gridOptions'
+import { lookbackDays } from './lookback'
 import { createPaneFeeds } from './paneFeeds'
 
 // A window the cache can answer again: its one bar closed long ago, and it ends before that bar's
@@ -194,6 +196,49 @@ describe('the first load of a pane', () => {
     // the next ask (a refresh with the same dates, say) is not widened again
     await pane.getBars({ ...LOAD, noCache: true, to: TO + 1 })
     expect(getBars.mock.calls[1]?.[0]).toMatchObject({ from: LOAD.from })
+  })
+
+  // Final review, finding 3: lookbackDays gives any seconds interval 2 calendar days, which a 1s
+  // pane on MCX is about 104,000 rows, every one parsed and checked on native's JS thread (the
+  // remote's), sent over the bridge and parsed again, for a pane that keeps the last 10,000. The
+  // first load reaches no further back than the bars a pane keeps would fill if the market never
+  // closed (maxBars times the interval in clock time, as the library's own scroll-back reach); a
+  // coarser interval keeps the web's window.
+  test.each([
+    ['1s', 10_000],
+    ['5s', 50_000],
+    ['2m', 1_200_000],
+    ['3m', 1_800_000],
+  ])(
+    'reaches back no further than a pane keeps on %s: maxBars of clock time (final review, finding 3)',
+    async (interval, reach) => {
+      expect(LOADING.maxBars).toBe(10_000)
+      const getBars = jest.fn(async (_req: BarsRequest) => [] as Bar[])
+      const pane = createPaneFeeds(new BarCache({ getBars })).forPane('p0')
+      const load = { ...REQ, interval, from: TO - 500, to: TO }
+      await pane.getCachedBars?.(load)
+      await pane.getBars({ ...load, noCache: true })
+      expect(getBars.mock.calls[0]?.[0]).toMatchObject({ from: TO - reach, to: TO })
+      expect(reach).toBeLessThan(lookbackDays(interval) * DAY)
+    },
+  )
+
+  test.each([
+    ['1m', 7],
+    ['5m', 30],
+    ['15m', 60],
+    ['1h', 180],
+    ['D', 3 * 365],
+  ])('keeps the web window on %s: %i days (final review, finding 3)', async (interval, days) => {
+    const getBars = jest.fn(async (_req: BarsRequest) => [] as Bar[])
+    const pane = createPaneFeeds(new BarCache({ getBars })).forPane('p0')
+    // a minute's 10,000 bars of clock time is 6.9 days: the web's 7 stand within a day's slack
+    const load = { ...REQ, interval, from: TO - 500, to: TO }
+    await pane.getCachedBars?.(load)
+    await pane.getBars({ ...load, noCache: true })
+    const from = getBars.mock.calls[0]?.[0]?.from ?? 0
+    expect(TO - from).toBeGreaterThan((days - 1) * DAY)
+    expect(TO - from).toBeLessThanOrEqual(days * DAY)
   })
 
   test('is not served from a cache that holds only a narrower window', async () => {

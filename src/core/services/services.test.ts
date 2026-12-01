@@ -358,6 +358,48 @@ test('a sign-in status of revoked stops the feed and calls deps.onSignedOut once
   expect(h.ws.sockets).toHaveLength(1)
 })
 
+// Final review (task 10 carry): only Settings' sign-out deleted chart sync's copy and the TV's
+// desk. A sign-in the server ended, or a cold start with no stored tokens, left both for the next
+// sign-in to the same profile (another account, perhaps) to be shown.
+describe('a sign-in that ends without Settings forgets the chart (final review)', () => {
+  const DESK = `oa.${PID}.chartTvDesk`
+  const RECORD = `oa.${PID}.chartSync`
+  async function seeded() {
+    const h = setup({ chartSync: true })
+    await h.files.write('document', `chart-sync/${PID}/state.json`, '{"revision":42}')
+    await h.files.write('cache', `chart-sync/${PID}/modules/${'a'.repeat(64)}`, 'study')
+    h.kv.data.set(RECORD, '{"v":1}')
+    h.kv.data.set(DESK, JSON.stringify({ v: 1, signIn: T0 }))
+    return h
+  }
+  const forgotten = async (h: Awaited<ReturnType<typeof seeded>>) => {
+    expect(await h.files.list('document', `chart-sync/${PID}`)).toEqual([])
+    expect(await h.files.list('cache', `chart-sync/${PID}/modules`)).toEqual([])
+    expect(h.kv.data.has(RECORD)).toBe(false)
+    expect(h.kv.data.has(DESK)).toBe(false)
+  }
+
+  test('the server ends it: the copy, its record and the desk go before the server step', async () => {
+    const h = await seeded()
+    await h.s.lifecycle.coldStart()
+    await flush()
+    h.fake.revokeAll()
+    await h.s.api.call('history', HISTORY_BODY, HistorySchema).catch(() => {})
+    await flush()
+    expect(h.onSignedOut).toHaveBeenCalledTimes(1)
+    await forgotten(h)
+  })
+
+  test('no tokens are stored at a cold start: the same', async () => {
+    const h = await seeded()
+    h.secure.data.clear()
+    await h.s.lifecycle.coldStart()
+    await flush()
+    expect(h.onSignedOut).toHaveBeenCalledTimes(1)
+    await forgotten(h)
+  })
+})
+
 test('disposeServices closes the socket and nothing opens again', async () => {
   const h = setup()
   await h.s.lifecycle.coldStart()

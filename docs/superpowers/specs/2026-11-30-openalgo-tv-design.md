@@ -259,8 +259,11 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
       then ("Left/Right: change · Back: go back" before); a setting its study turns off for now (`activeWhen`) is
       dimmed and inert (its words dimmed, never its focus ring, task 10), its hint "Off with these settings · Back: go
       back", and a switch turned
-      in the menu enables what it governs before Apply; the lists inset their rows so the focus grow is never cut; a
-      descriptor the TV cannot read in part, such as an OpenScript input with no label, leaves that setting out and
+      in the menu enables what it governs before Apply; the lists inset their rows so the focus grow is never cut;
+      Apply and Back are one focus guide across the panel, inset as the rows are and entered at Apply, so Left and
+      Right on a row only change its value and Down from the last row reaches Apply, never Back; once something
+      changed, every hint on the panel says "Back: cancel changes" (Back on the button: "OK: cancel changes"; M2
+      final review); a descriptor the TV cannot read in part, such as an OpenScript input with no label, leaves that setting out and
       never stops the pane); Full screen or Exit full screen (not in a grid of one); Reset view; Sync now (not where
       chart sync is off, for a device without Charts, or for an app too old for the web's setup: nothing there to
       bring, task 10 fix round 1). Back
@@ -299,8 +302,10 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
 
 - While the chart is in front and the app is active, the app keeps the screen awake (`expo-keep-awake`, tag
   `openalgo-tv-chart`), so the TV's screensaver never starts over live prices (the owner saw it cover the chart).
-  Settings, the search over the chart, the app in the background, and sign-in let the screensaver run. Keep-awake needs
-  no setting. Milestone 3 adds Watchlist and Option chain to the screens that keep it.
+  Settings, the search over the chart, the app in the background, and sign-in let the screensaver run, and so does a
+  chart that cannot be shown ("The chart didn't load.", a second lost renderer: M2 final review), so a TV left on
+  overnight over it still sleeps. Keep-awake needs no setting. Milestone 3 adds Watchlist and Option chain to the
+  screens that keep it.
 - **The TV keeps its changes** (owner, 2026-12-01: "Keep on the TV"; rulings M2-R12, M2-R13). What the trader changes on
   the TV (a symbol, an interval, a chart type, a study and its settings, a layout and the panes it filled) is kept on
   the TV for the signed-in profile, as its **desk**: the grid's workspace as the page last sent it (2 s after each change,
@@ -322,8 +327,11 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
     from the server), the desk and the chart stay as they are, and the changes made while it ran are kept. A chart Sync
     now leaves as it is keeps the TV's later changes as before. Sync now waits at most an open's wait plus the longest
     read (63 s); a chart sync that cannot send then goes on by itself.
-  - Sign-out deletes the desk, and a desk made under another sign-in (another account, or another server on the same
-    profile) is deleted when read, so no account sees another's charts.
+  - The end of a sign-in deletes the desk and chart sync's copy: Settings' sign-out, a sign-in the server ended, and a
+    cold start with no stored tokens (M2 final review). The desk goes after any save already asked for, and nothing
+    keeps it again on that sign-in (the chart, still on screen for a moment, sends its snapshot 2 s after a change). A
+    desk or a chart sync copy made under another sign-in (another account, or another server on the same profile) is
+    deleted when read, so no account sees another's charts.
   - There is no timed sync: a timer would replace the trader's TV changes without warning.
 - "App open" keeps the phone's meaning: a cold start, or a return after more than two minutes away (for example the
   Home button, or another app).
@@ -350,10 +358,14 @@ Task 10 (ruling M2-R18) adds the chart's setup, only where chart sync applies:
   setup (task 10 fix round 1), as the line under the top bar offers none there.
 - **Left out on this TV**: each study the chart left out, in the phone's words with "on this TV" ("rsi_div (could not
   be compiled) on NIFTY"), how many of the web layout's charts show ("Showing 4 of the 8 charts in your OpenAlgo web
-  layout"), and "Drawings on 3 instruments stayed on OpenAlgo web." Only when there is something to say.
+  layout", over the web's layout only: a layout the TV picked shows what it shows), and "Drawings on 3 instruments
+  stayed on OpenAlgo web." Only when there is something to say.
 
 Every control is a pill with the large ring, and one hint line says what the keys do where the focus is (design 5.0),
-for example "OK: sync now · Up/Down: move · Back: return to chart".
+for example "OK: sync now · Up/Down: move · Back: return to chart". While the sign-out confirm shows, Back cancels it
+wherever the focus is, and every hint says "Back: stay signed in"; while the sign-out runs, the hint says "Signing out
+of this TV…" and Back waits for it (the revoke's few seconds), so its result always shows: the server step, or the
+notice naming the device to remove on the web (M2 final review).
 
 ### 5.6 Voice search (owner, 2026-11-30)
 
@@ -429,7 +441,9 @@ The WebView never takes D-pad focus on its own: it is patched non-focusable. Nat
   `error` (no candles, its load failed) or `stale` (its candles kept, a refresh failed while its market is in
   session), with the reason. Native shows the active pane's problem as one line over the chart's top edge, under the
   top bar, with Reload (`grid.redraw` for that pane), which takes the focus only when the chart is in front, no menu is
-  open and the focus is on a pane or nowhere (task 8); it goes when the pane is ready again. While it shows, the pane
+  open and the focus is on a pane or nowhere (task 8); it goes when the pane is ready again. Reload is a pill, as Sync
+  now is, so it reads as a button whether or not it has the focus, and so is a failed page's Reload (M2 final
+  review). While it shows, the pane
   overlays start under it, so Down from Reload reaches the pane, and Back from Reload returns to the pane.
   When OpenAlgo is reachable again (the feed live or polling, the broker logged in), the panes in trouble reload once
   by themselves.
@@ -477,7 +491,13 @@ it. Panes past the cap are never built. Panes share one bar cache and one bridge
   market is closed refreshes once. A live tick outside the session (a broker's pre-open snapshot) never becomes a
   candle, and a refresh that comes back empty while the market is closed, or before a bar of the session has closed
   in its window, is not a problem (task 7b).
-- Each pane holds at most 10,000 bars and loads 500 at a time.
+- Each pane holds at most 10,000 bars. Its first load reaches back as OpenAlgo web does (`lookbackDays`: 7 days for
+  1m, 30 for 5m, 60 for 15m, 180 for an hour, 3 years for a day), but never further than 10,000 bars of its interval
+  would reach in clock time (M2 final review): a 1s pane about 2.8 hours, 5s about 14 hours, 2m about 14 days, so a
+  seconds pane never pulls days of rows through native and the bridge to keep the last 10,000. History is asked by
+  whole dates, so a first load can also bring the rest of its first day. Older history comes 500 bars at a time as
+  the trader scrolls back. The panes share one bar cache of at most 8 series and 40,000 bars (four panes' worth); a
+  larger series is not kept.
 
 **The measurement rule.** Memory is measured on the owner's TV (1.8 GB, 32-bit) with `scripts/tv-check.mjs mem`, which
 reads the app's `dumpsys meminfo` plus the WebView renderer's own process if it has one. It is read at 1 pane, at 4

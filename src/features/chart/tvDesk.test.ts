@@ -7,6 +7,7 @@ import {
   FETCH_TOTAL_MS,
   OPEN_WAIT_MS,
 } from '~/core/chartsync/contract'
+import { forgetDesk } from '~/core/chartsync/desk'
 import { profileStorage } from '~/core/config/storage'
 import { MAX_SNAPSHOT_CHARS } from '~/dom/bridge/protocol'
 import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
@@ -112,6 +113,27 @@ describe('on the TV (the profile storage)', () => {
     const read = readTvDesk(storage, SIGN_IN)
     await Promise.all([saved, gone])
     expect(await read).toBeNull()
+  })
+
+  // Final review (task 10 carry): sign-out deleted the desk outside the desk's own order, and the
+  // chart, still mounted under Settings, kept it again 2 s after its last change, so the last
+  // account's chart setup stayed on a shared TV. The end of a sign-in (chart sync's forget, which
+  // calls forgetDesk on the services' storage) lands after any save already asked for, and nothing
+  // keeps the desk again on that storage, not even a save asked for just before it.
+  test("the end of the sign-in deletes the desk in its order, and neither a save on its way nor the chart's later snapshot keeps it (final review)", async () => {
+    const kv = memoryKV()
+    const storage = profileStorage(kv, PID)
+    expect(await saveTvDesk(storage, SIGN_IN, ENTRY)).toBe(true)
+    const onItsWay = saveTvDesk(storage, SIGN_IN, ENTRY)
+    const gone = forgetDesk(storage)
+    expect(await onItsWay).toBe(false)
+    await gone
+    expect(kv.data.has(`oa.${PID}.chartTvDesk`)).toBe(false)
+    expect(await saveTvDesk(storage, SIGN_IN, ENTRY)).toBe(false)
+    expect(kv.data.has(`oa.${PID}.chartTvDesk`)).toBe(false)
+    // the next sign-in's services have a storage of their own
+    const next = profileStorage(kv, PID)
+    expect(await saveTvDesk(next, SIGN_IN + 1, ENTRY)).toBe(true)
   })
 
   test('a store that fails costs only the desk: a read is none, a write says so', async () => {

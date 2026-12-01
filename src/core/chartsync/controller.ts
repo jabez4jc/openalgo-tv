@@ -51,9 +51,9 @@ import {
   MODULE_MAX_BYTES,
   OPEN_WAIT_MS,
   type SkippedModule,
-  TV_DESK_NAME,
   TV_MAX_PANES,
 } from './contract'
+import { forgetDesk } from './desk'
 import type { ChartSyncFiles } from './files'
 import { CHART_STATE_VERSION, LIBRARY_MAJOR } from './libraryVersions'
 import { createModuleCache } from './modules'
@@ -104,7 +104,11 @@ export type ChartSyncController = ChartSync & {
   appState(next: AppStateName): void
   /** `canSend()` may have turned true: an unlock, a ban lifted, a sign-in working again. */
   poke(): void
-  /** Sign-out (design 7.4): stops, then deletes both folders and the record, and the TV's desk. */
+  /**
+   * The sign-in has ended (design 7.4: Settings' sign-out; since the M2 final review also a sign-in
+   * the server ended, and a cold start with no stored tokens): stops, then deletes both folders and
+   * the record, and the TV's desk, which nothing keeps again on this storage.
+   */
   forget(): Promise<void>
   /** The group unmounts: nothing more is sent or written. */
   dispose(): void
@@ -223,7 +227,9 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
     store &&
     createModuleCache({ files, dir: store.modulesDir, fetchModule: (sha) => fetchModule(sha) })
 
-  let record: ChartSyncRecord = freshRecord(d.profile().restOrigin)
+  /** The sign-in this run is under: a copy made under another is discarded (final review). */
+  const signIn = () => d.profile().auth?.signedInAt ?? null
+  let record: ChartSyncRecord = freshRecord(d.profile().restOrigin, signIn())
   /** The copy in state.json, checked; null while there is none this build can use. */
   let copy: ChartSetup | null = null
   let epoch = 0
@@ -392,7 +398,7 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
 
   const loaded: Promise<void> = store
     ? store
-        .load(d.profile().restOrigin)
+        .load(d.profile().restOrigin, signIn())
         .then((r) => {
           record = r
           epoch = r.epoch
@@ -808,8 +814,9 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
     forget() {
       controller.dispose()
       forgotten = true
-      // the TV's own changes to the chart go too (task 10): no chart setup is left for the next
-      const desk = d.storage.del(TV_DESK_NAME).catch((e: unknown) => {
+      // the TV's own changes to the chart go too (task 10): no chart setup is left for the next;
+      // after any save already asked for, and none is kept again (final review)
+      const desk = forgetDesk(d.storage).catch((e: unknown) => {
         log.warn(TAG, "the TV's chart could not be deleted", e)
       })
       return (store ? store.forget() : Promise.resolve()).then(() => desk)

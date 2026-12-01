@@ -198,6 +198,54 @@ describe('feeds', () => {
   })
 })
 
+// Final review, finding 3: the shared cache kept the web terminal's defaults (24 series, 250,000
+// bars), far past what four panes of 10,000 bars need on a 1.8 GB TV, and a whole 1s series with
+// them. It is sized to the TV: a few series past the four panes, and four panes' worth of bars; a
+// series larger than that is not kept at all.
+describe('the shared cache', () => {
+  function bridged(rows: (symbol: string) => JSONValue[]) {
+    const client = createDomClient(async (m) => {
+      const msg = m as DomToNative
+      if (msg.kind !== 'request') return ACCEPTED
+      const symbol = String((msg.body as { symbol?: string } | null)?.symbol ?? '')
+      return ok(msg.path === '/api/v1/history' ? rows(symbol) : [])
+    })
+    return createChartFeeds(client)
+  }
+  const OPEN = utc('2026-11-26T03:45:00Z')
+  const row = (t: number) => ({ timestamp: t, open: 1, high: 2, low: 1, close: 2, volume: 1 })
+
+  test('keeps 8 series at most: a ninth evicts the least used', async () => {
+    const { live, cached } = bridged(() => [row(OPEN)])
+    for (let n = 0; n < 9; n++) {
+      await cached.getBars({
+        symbol: `S${n}`,
+        exchange: 'NSE',
+        interval: '5m',
+        from: OPEN,
+        to: OPEN + 3_600,
+      })
+    }
+    expect(cached.stats()).toMatchObject({ entries: 8, evictions: 1 })
+    live.close()
+  })
+
+  test('keeps four panes of bars at most: a 1s series past 40,000 bars is not kept', async () => {
+    const big = Array.from({ length: 40_001 }, (_, i) => row(OPEN + i))
+    const { live, cached } = bridged(() => big)
+    const bars = await cached.getBars({
+      symbol: 'GOLD',
+      exchange: 'MCX',
+      interval: '1s',
+      from: OPEN,
+      to: OPEN + 40_001,
+    })
+    expect(bars.length).toBeGreaterThan(40_000)
+    expect(cached.stats().entries).toBe(0)
+    live.close()
+  })
+})
+
 describe('calendars', () => {
   test('an index uses its exchange calendar', () => {
     const calendars = sessionCalendarOf({ NSE, CRYPTO })

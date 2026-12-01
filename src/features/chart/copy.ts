@@ -77,14 +77,22 @@ export const HINT_COPY = {
   submenu: 'OK: pick · Back: go back',
   /** A number or a choice with nothing changed yet: OK does nothing there (task 10, C3). */
   stepper: 'Left/Right: change · Back: go back',
-  /** ...and once something on the panel changed, OK applies it. */
-  stepperApply: 'Left/Right: change · OK: apply · Back: go back',
+  /**
+   * ...and once something on the panel changed, OK applies it, and Back lets it go: each hint on
+   * the panel says so from then on (final review, finding 1).
+   */
+  stepperApply: 'Left/Right: change · OK: apply · Back: cancel changes',
   toggle: 'OK: switch · Back: go back',
+  toggleChanged: 'OK: switch · Back: cancel changes',
   colour: 'OK: pick a colour · Back: go back',
+  colourChanged: 'OK: pick a colour · Back: cancel changes',
   apply: 'OK: apply · Back: go back',
+  applyChanged: 'OK: apply · Back: cancel changes',
   back: 'OK: go back',
+  backChanged: 'OK: cancel changes',
   /** A setting its study turns off while another one has some value (task 9b). */
   inactive: 'Off with these settings · Back: go back',
+  inactiveChanged: 'Off with these settings · Back: cancel changes',
 } as const
 
 /** The top bar's buttons (ruling M2-R18): what each is, until the chart says what it shows. */

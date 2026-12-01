@@ -58,12 +58,17 @@ const ChartSyncRecordSchema = z.object({
     .nullable(),
   /** The chart-storage epoch (design 10.1): 0 until the first apply, bumped by each. */
   epoch: z.number().int().min(0),
+  /**
+   * The sign-in the copy was fetched under (the profile's `signedInAt`, final review): a record of
+   * another sign-in is discarded with the files. Null on a record from before records named it.
+   */
+  signIn: z.number().nullable().default(null),
   /** The last state read's outcome, for diagnostics. */
   lastResult: z.string().nullable(),
 })
 export type ChartSyncRecord = z.infer<typeof ChartSyncRecordSchema>
 
-export function freshRecord(origin: string): ChartSyncRecord {
+export function freshRecord(origin: string, signIn: number | null = null): ChartSyncRecord {
   return {
     v: 1,
     origin,
@@ -74,6 +79,7 @@ export function freshRecord(origin: string): ChartSyncRecord {
     fetchedAt: null,
     applied: null,
     epoch: 0,
+    signIn,
     lastResult: null,
   }
 }
@@ -107,15 +113,23 @@ export function createChartSyncStore(d: {
     modulesDir: `${dir}/modules`,
 
     /**
-     * The record for `origin`. None, or one this build cannot read, is the fresh record; one of
-     * another origin is discarded with the files first. Loading stores nothing.
+     * The record for `origin`, under the sign-in `signIn` (the profile's `signedInAt`; omitted, any).
+     * None, or one this build cannot read, is the fresh record; one of another origin, or made
+     * under another sign-in (the profile signed in again: another account, perhaps, after a
+     * sign-out that left the copy), is discarded with the files first. A record from before
+     * records named their sign-in is this one's. Loading stores nothing.
      */
-    load: (origin: string): Promise<ChartSyncRecord> =>
+    load: (origin: string, signIn: number | null = null): Promise<ChartSyncRecord> =>
       d.storage.getJSON(RECORD_NAME, ChartSyncRecordSchema).then((r) => {
-        if (r === null) return freshRecord(origin)
-        if (r.origin === origin) return r
-        log.info(TAG, 'the server address changed: the local copy is discarded')
-        return forget().then(() => freshRecord(origin))
+        if (r === null) return freshRecord(origin, signIn)
+        if (r.origin !== origin) {
+          log.info(TAG, 'the server address changed: the local copy is discarded')
+          return forget().then(() => freshRecord(origin, signIn))
+        }
+        if (signIn === null || r.signIn === signIn) return r
+        if (r.signIn === null) return { ...r, signIn }
+        log.info(TAG, 'the TV was signed in again: the local copy is discarded')
+        return forget().then(() => freshRecord(origin, signIn))
       }),
     save: (r: ChartSyncRecord): Promise<void> => d.storage.setJSON(RECORD_NAME, r),
     /** The document in state.json, parsed; null when there is none or it cannot be read. */

@@ -53,7 +53,8 @@
 // - A change the page refused is one line over the chart's bottom edge for REFUSED_MS (C5).
 //
 // Task 10 (TV design 5.3.1; rulings M2-R12, M2-R13, M2-R18):
-// - While the chart is in front and the app is active the screen stays awake (useChartKeepAwake).
+// - While the chart is in front and the app is active the screen stays awake (useChartKeepAwake),
+//   only while a chart shows (loading or ready): never over a page that cannot be shown.
 // - The TV keeps its changes across app opens (useGridPage, tvDesk.ts): a change the TV made goes
 //   through the page (`markTvChange`), and Sync now and Web layout let the TV's desk go.
 // - Picking the symbol a pane already shows opens that pane, and is no change (C9).
@@ -75,8 +76,8 @@ import type { GridDomProps } from '~/dom/bridge/protocol'
 import { Text } from '~/ui/Text'
 import { useTheme } from '~/ui/theme'
 import { spacing } from '~/ui/tokens'
-import { Focusable } from '~/ui/tv/Focusable'
 import { Screen } from '~/ui/tv/Screen'
+import { TvButton } from '~/ui/tv/TvButton'
 import { isAvailable, onSearchKey } from '../../../modules/voice-input'
 import { ChartToolbar } from './ChartToolbar'
 import { whenShown } from './changes'
@@ -154,8 +155,6 @@ export function ChartScreen(): JSX.Element {
   const { scheme, c } = useTheme()
   const page = useGridPage()
   const active = useScreenActive()
-  // a TV left on all day: no screensaver over the chart while it is in front (task 10)
-  useChartKeepAwake(active)
   /** The chart area's size in dp, which the page's cells are scaled to. */
   const [host, setHost] = useState<{ width: number; height: number } | null>(null)
   const [menu, setMenu] = useState<Menu | null>(null)
@@ -206,6 +205,10 @@ export function ChartScreen(): JSX.Element {
   const syncLine = useSyncLine()
   const lineShown = ready && !notice && syncLine !== null
   const shown = page.phase === 'loading' || ready
+  // A TV left on all day: no screensaver over the chart while it is in front (task 10), and only
+  // while a chart shows: over a page that cannot be shown the screensaver and sleep may come
+  // (final review, task 10 carry).
+  useChartKeepAwake(active && shown)
 
   /** The pane the remote is inside, as the screen last drew it (the pane menu's pane). */
   const enteredRef = useRef<string | null>(null)
@@ -523,15 +526,15 @@ export function ChartScreen(): JSX.Element {
                 <Text testID="chart-failed" accessibilityRole="alert">
                   {page.message ?? TIMEOUT_COPY}
                 </Text>
-                <Focusable
+                {/* a pill, as every button is (final review, finding 2); made again to take the focus */}
+                <TvButton
                   key={`reload:${reloadFocus}`}
                   testID="chart-reload"
+                  label={CHART_COPY.reload}
                   preferred
                   onFocus={() => setSpot('failedReload')}
                   onPress={page.reload}
-                >
-                  <Text style={styles.button}>{CHART_COPY.reload}</Text>
-                </Focusable>
+                />
               </View>
             )}
             {lineShown ? (
@@ -621,6 +624,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   failed: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg },
-  button: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   hint: { marginTop: spacing.xs },
 })

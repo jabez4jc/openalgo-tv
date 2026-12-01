@@ -638,6 +638,26 @@ describe('a page that does not load', () => {
     expect(failed).toHaveLength(1)
   })
 
+  test('a page that cannot be shown has its Reload as a pill, which takes the focus (final review, finding 2)', async () => {
+    await setup()
+    await open()
+    await load()
+    const timedOut = expectLog('warn', /\[chart\] the chart was not ready in 45 s$/)
+    await pass(GRID_READY_TIMEOUT_MS)
+    expect(timedOut).toHaveLength(1)
+    const look = Object.assign({}, ...[screen.getByTestId('chart-reload').props.style].flat(9))
+    expect(look).toMatchObject({
+      borderRadius: 999,
+      backgroundColor: tokens.dark.secondary,
+      borderWidth: 3,
+      borderColor: tokens.dark.border,
+    })
+    expect(text('chart-reload')).toBe('Reload')
+    expect(screen.getByTestId('chart-reload').props.hasTVPreferredFocus).toBe(true)
+    await press('chart-reload')
+    expect(mockDom.mounts).toBe(2)
+  })
+
   test('a killed renderer is built again at once; a second loss within 60 s shows its sentence and Reload; an error after ready is only logged', async () => {
     await setup()
     await open()
@@ -1184,6 +1204,38 @@ describe('a pane in trouble (task 7b)', () => {
     // preferred one it takes the focus, so the remote is never left without one
     expect(screen.getByTestId('pane-overlay')).not.toBe(overlay)
     expect(screen.getByTestId('pane-overlay').props.hasTVPreferredFocus).toBe(true)
+  })
+
+  // Final review, finding 2: the owner found buttons that "look like plain text at rest" on the
+  // TV (task 8); the pills that followed missed both Reloads. The notice's often does not have the
+  // focus (the remote is on the top bar, the tools or inside a pane), and then read as one more
+  // word of the sentence.
+  test("the notice's Reload looks pressable at rest, focused or not: a pill with a soft fill and edge, the large ring when focused (final review, finding 2)", async () => {
+    const look = (id: string) =>
+      Object.assign({}, ...[screen.getByTestId(id).props.style].flat(9)) as Record<string, unknown>
+    const PILL = {
+      borderRadius: 999,
+      backgroundColor: tokens.dark.secondary,
+      borderWidth: 3,
+      borderColor: tokens.dark.border,
+    }
+    await setup()
+    await open()
+    await load()
+    await ready({ ...READY, panes: [ERROR] })
+    expect(look('pane-notice-reload')).toMatchObject(PILL)
+    expect(screen.getByTestId('pane-notice-reload').props.hasTVPreferredFocus).toBe(true)
+    await fireEvent(screen.getByTestId('pane-notice-reload'), 'focus')
+    expect(look('pane-notice-reload')).toMatchObject({ borderColor: tokens.dark.primary })
+    expect(text('pane-notice-reload')).toBe('Reload')
+    await press('pane-notice-reload')
+    expect(pushes(GRID_TOPICS.redraw)).toEqual([{ pane: 'p0' }])
+    // focus elsewhere when the notice comes: it is still a pill, not a word of the sentence
+    await event({ name: 'pane', pane: PANE })
+    await fireEvent(screen.getByTestId('top-settings'), 'focus')
+    await event({ name: 'pane', pane: ERROR })
+    expect(screen.getByTestId('pane-notice-reload').props.hasTVPreferredFocus).not.toBe(true)
+    expect(look('pane-notice-reload')).toMatchObject(PILL)
   })
 
   test('a notice that goes while the focus is elsewhere leaves the focus where it is', async () => {
@@ -3497,6 +3549,37 @@ describe('app opens, Sync now and a lost renderer: the TV keeps its changes (tas
     await load()
     expect(inits()).toEqual([expect.objectContaining({ source: 'web', workspace: GRID.workspace })])
     expect(useGridStore.getState().tvLayout).toBe('web')
+  })
+
+  // Final review (task 10 carry): a chart that cannot be shown kept the screen on indefinitely,
+  // overnight included, over "The chart didn't load.": the screensaver and sleep never came.
+  test('a page that cannot be shown lets the screensaver run; Reload keeps the screen awake again while the chart loads and shows (final review)', async () => {
+    await setup()
+    await open()
+    await load()
+    expect(mockAwake.on).toEqual(new Set(['openalgo-tv-chart']))
+    const timedOut = expectLog('warn', /\[chart\] the chart was not ready in 45 s$/)
+    await pass(GRID_READY_TIMEOUT_MS)
+    expect(timedOut).toHaveLength(1)
+    expect(text('chart-failed')).toBe(TIMEOUT_COPY)
+    await settle()
+    expect(mockAwake.on).toEqual(new Set())
+    await press('chart-reload')
+    await settle()
+    expect(mockAwake.on).toEqual(new Set(['openalgo-tv-chart']))
+    await load()
+    await ready()
+    expect(mockAwake.on).toEqual(new Set(['openalgo-tv-chart']))
+    // a second lost renderer within the minute: its sentence, and the screensaver may run
+    await act(async () => host().onGone())
+    await pass(20)
+    await load()
+    await ready()
+    await act(async () => host().onGone())
+    await pass(20)
+    expect(text('chart-failed')).toBe(GONE_COPY)
+    await settle()
+    expect(mockAwake.on).toEqual(new Set())
   })
 
   test('the chart keeps the screen awake while it is in front and the app is active; Settings over it lets the screensaver run', async () => {

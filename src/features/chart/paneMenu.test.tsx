@@ -14,10 +14,21 @@ import { type FakeChartSync, fakeChartSync } from '../../../test/helpers/fakeCha
 import { type GridControls, GridControlsContext } from './controls'
 import { HINT_COPY, intervalName, MENU_COPY, NAMED_COLOURS } from './copy'
 import { EMPTY_GRID, useGridStore } from './gridStore'
-import { PANE_MENU_WIDTH, PaneMenu, type PanePanel } from './PaneMenu'
+import { PANE_MENU_WIDTH, PaneMenu, type PanePanel, ROW_INSET } from './PaneMenu'
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() }
 jest.mock('expo-router', () => ({ useRouter: () => mockRouter }))
+// A focus guide's destinations go to Android by a command on a TV (react-native-tvos), never as a
+// prop: the guide here is the real one, and it also carries them as `testOnlyDestinations`.
+jest.mock('react-native/Libraries/Components/TV/TVFocusGuideView', () => {
+  const { createElement } = require('react')
+  const Real = jest.requireActual('react-native/Libraries/Components/TV/TVFocusGuideView').default
+  return {
+    __esModule: true,
+    default: (props: { destinations?: unknown }) =>
+      createElement(Real, { ...props, testOnlyDestinations: props.destinations }),
+  }
+})
 
 const HALFTREND: PaneStudy = {
   instanceId: 'h1',
@@ -445,7 +456,8 @@ test('Indicator settings on HalfTrend: Amplitude 2 -> Right -> 3, Apply posts st
   await tv('right')
   expect(text('study-input-amplitude-value')).toBe('3')
   expect(lastHint()).toBe(HINT_COPY.stepperApply)
-  expect(HINT_COPY.stepperApply).toBe('Left/Right: change · OK: apply · Back: go back')
+  // once something changed, Back lets it go, and the hint says so (final review, finding 1)
+  expect(HINT_COPY.stepperApply).toBe('Left/Right: change · OK: apply · Back: cancel changes')
   // Left at the lowest value stays there
   await tv('left')
   await tv('left')
@@ -467,7 +479,7 @@ test('Indicator settings on HalfTrend: Amplitude 2 -> Right -> 3, Apply posts st
   // nothing is posted until Apply
   expect(posted).toEqual([])
   await focus('study-apply')
-  expect(lastHint()).toBe(HINT_COPY.apply)
+  expect(lastHint()).toBe(HINT_COPY.applyChanged)
   await press('study-apply')
   expect(posted).toEqual([
     { op: 'studySettings', pane: 'p1', instanceId: 'h1', settings: { amplitude: 3 } },
@@ -508,7 +520,8 @@ test('a switch turns with OK, a choice cycles with Left and Right, a colour is p
   // around the end
   expect(text('study-input-source-value')).toBe('High')
   await focus('study-input-upColor')
-  expect(lastHint()).toBe(HINT_COPY.colour)
+  // the switch turned: Back would let that go
+  expect(lastHint()).toBe(HINT_COPY.colourChanged)
   expect(text('study-input-upColor-value')).toBe('Blue')
   await press('study-input-upColor')
   expect(items('study-colour-').map((id) => text(id))).toEqual(NAMED_COLOURS.map((c) => c.name))
@@ -822,6 +835,80 @@ test("a row's focus grow fits inside the panel: each list insets its rows by at 
   fits('study-list')
 })
 
+// Final review, finding 1. Inside the menu's trap Android's FocusFinder searches the trap's
+// children only (ReactViewGroup.focusSearch). The rows sit inset by ROW_INSET; Apply and Back sat
+// at the panel's left edge in a row of their own, so FOCUS_LEFT from any row found Apply (its left
+// and right edges are both left of the row's: FocusFinder.isCandidate), and Down from the last row
+// found Back (its centre is nearer the row's). Left on a number stepped it and also moved the focus
+// to Apply; Down then OK threw the change away. Now Apply and Back sit in one focus guide across the
+// panel's width, inset as the rows are, whose destination is Apply. From a row Android sees the
+// guide alone (react-native-tvos adds a guide with destinations as one focusable while the focus is
+// outside it): its rect spans the panel, so it is never left or right of a row, and Down from the
+// last row enters it at Apply. Inside it, Left and Right move between Apply and Back.
+test('Apply and Back are one focus guide across the panel, inset as the rows are, entered at Apply: Left and Right stay on a row, Down from the last row enters at Apply (final review, finding 1)', async () => {
+  await openSettings()
+  const guide = screen.getByTestId('study-buttons')
+  // its destination is Apply (react-native-tvos sends it by a command; the test sees the prop)
+  const to = (guide.props.testOnlyDestinations ?? []) as Array<{ props?: { testID?: string } }>
+  expect(to.map((d) => d.props?.testID)).toEqual(['study-apply'])
+  // across the panel's width, its buttons inset as the rows are
+  expect(look('study-buttons')).toMatchObject({
+    alignSelf: 'stretch',
+    paddingHorizontal: ROW_INSET,
+  })
+  const rows = Object.assign(
+    {},
+    ...[screen.getByTestId('study-list').props.contentContainerStyle].flat(9),
+  ) as Record<string, number>
+  expect(rows.paddingHorizontal).toBe(ROW_INSET)
+  // Apply and Back are inside it, Apply first
+  const inGuide = (id: string) => {
+    let p = screen.getByTestId(id).parent
+    while (p !== null && p.props.testID !== 'study-buttons') p = p.parent
+    return p !== null
+  }
+  expect([inGuide('study-apply'), inGuide('study-back')]).toEqual([true, true])
+  // FocusFinder's rule for Left and Right (isCandidate) over the rects the styles give, in the
+  // trap's width: a row spans [ROW_INSET, W - ROW_INSET], the guide [0, W]
+  const W = PANE_MENU_WIDTH - 1 - 2 * spacing.md
+  const row = { left: ROW_INSET, right: W - ROW_INSET }
+  const buttons = { left: 0, right: W }
+  const leftOf = (src: typeof row, dest: typeof row) =>
+    (src.right > dest.right || src.left >= dest.right) && src.left > dest.left
+  const rightOf = (src: typeof row, dest: typeof row) =>
+    (src.left < dest.left || src.right <= dest.left) && src.right < dest.right
+  expect([leftOf(row, buttons), rightOf(row, buttons)]).toEqual([false, false])
+})
+
+test('once a setting changed, the hint says Back cancels the changes, on a row and on Back (final review, finding 1)', async () => {
+  await openSettings()
+  await focus('study-input-amplitude')
+  expect(lastHint()).toBe(HINT_COPY.stepper)
+  await focus('study-back')
+  expect(lastHint()).toBe(HINT_COPY.back)
+  expect(HINT_COPY.back).toBe('OK: go back')
+  await focus('study-input-amplitude')
+  await tv('right')
+  expect(lastHint()).toBe(HINT_COPY.stepperApply)
+  expect(HINT_COPY.stepperApply).toBe('Left/Right: change · OK: apply · Back: cancel changes')
+  await focus('study-input-showLabels')
+  expect(lastHint()).toBe(HINT_COPY.toggleChanged)
+  expect(HINT_COPY.toggleChanged).toBe('OK: switch · Back: cancel changes')
+  await focus('study-input-upColor')
+  expect(lastHint()).toBe(HINT_COPY.colourChanged)
+  await focus('study-apply')
+  expect(lastHint()).toBe(HINT_COPY.applyChanged)
+  expect(HINT_COPY.applyChanged).toBe('OK: apply · Back: cancel changes')
+  await focus('study-back')
+  expect(lastHint()).toBe(HINT_COPY.backChanged)
+  expect(HINT_COPY.backChanged).toBe('OK: cancel changes')
+  // OK there lets the change go, as the hint said
+  await press('study-back')
+  await press('pane-menu-settings-h1')
+  expect(text('study-input-amplitude-value')).toBe('2')
+  expect(posted).toEqual([])
+})
+
 const LABELS: PaneStudy = {
   instanceId: 'o1',
   indicatorId: 'openscript:labels',
@@ -870,7 +957,8 @@ test('a setting whose condition is false shows as disabled: dimmed, OK and Left/
   await press('study-input-showLabels')
   expect(look('content-study-input-labelColor').opacity ?? 1).toBe(1)
   await focus('study-input-labelColor')
-  expect(lastHint()).toBe(HINT_COPY.colour)
+  // the switch turned: Back would let that go
+  expect(lastHint()).toBe(HINT_COPY.colourChanged)
   await press('study-input-labelColor')
   expect(screen.getByTestId('study-colour-Blue')).toBeTruthy()
   await press('study-colour-Red')

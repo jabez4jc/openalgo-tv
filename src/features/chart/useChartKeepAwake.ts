@@ -11,7 +11,7 @@ import { log } from '~/core/log/logger'
 /** The keep-awake's tag: the chart's own, so nothing else's keep-awake is released with it. */
 export const KEEP_AWAKE_TAG = 'openalgo-tv-chart'
 
-/** Keeps the screen awake while `active` (the chart in front, the app active). */
+/** Keeps the screen awake while `active` (the chart in front and shown, the app active). */
 export function useChartKeepAwake(active: boolean): void {
   useEffect(() => {
     if (!active) return

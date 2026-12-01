@@ -80,6 +80,32 @@ test("a record of another origin (a server move) is discarded with the profile's
   expect(await store.readCopy()).toBeNull()
 })
 
+// Final review (task 10 carry): the profile is reused by the next sign-in to the same server, and
+// a sign-out the server started left the copy behind; the next sign-in, another account perhaps,
+// was shown that sign-in's web setup until its own fetch. A copy names the sign-in it was fetched
+// under, and one made under another is discarded with the files, as for a server move.
+test("a record made under another sign-in (the profile's signedInAt) is discarded with the profile's files (final review)", async () => {
+  const { store, files, kv } = setup()
+  const r = copied(await store.load(ORIGIN, 1_000))
+  expect(r.signIn).toBe(1_000)
+  await store.writeCopy(JSON.stringify(DOC), { ...r, epoch: 4 })
+  await files.write('cache', `chart-sync/${PID}/modules/${'a'.repeat(64)}`, 'x')
+  // the same sign-in: as it was
+  expect(await store.load(ORIGIN, 1_000)).toEqual({ ...r, epoch: 4 })
+  // signed in again
+  expect(await store.load(ORIGIN, 2_000)).toEqual(freshRecord(ORIGIN, 2_000))
+  expect([...files.data.keys()]).toEqual([])
+  expect(kv.data.has(`oa.${PID}.chartSync`)).toBe(false)
+  expect(await store.readCopy()).toBeNull()
+})
+
+test('a record from before records named their sign-in is kept, and names the sign-in from then on', async () => {
+  const { store, kv } = setup()
+  const { signIn: _none, ...old } = { ...copied(freshRecord(ORIGIN)), epoch: 2 }
+  kv.data.set(`oa.${PID}.chartSync`, JSON.stringify(old))
+  expect(await store.load(ORIGIN, 1_000)).toEqual({ ...old, signIn: 1_000 })
+})
+
 test('a record an earlier build wrote with the gone API key offer field loads as it was, the field dropped', async () => {
   const { store, kv } = setup()
   const r = { ...copied(await store.load(ORIGIN)), epoch: 5 }

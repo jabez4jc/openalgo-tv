@@ -1,5 +1,6 @@
 // Settings (design 5.5, as far as the sign-in milestone goes): the server, its version, this app's
-// version, the theme and Sign out. Sign out asks first (Cancel has the focus, and Back cancels),
+// version, the theme and Sign out. Sign out asks first (Cancel has the focus, and Back cancels,
+// wherever the focus is; while the sign-out runs Back waits for it, final review),
 // then signs this TV out on OpenAlgo, deletes its tokens and opens the server address step; when
 // OpenAlgo could not be told (ruling R3) the tokens are deleted all the same and the screen says
 // so, with the device's name for the web's Connected devices page, before the server step. The
@@ -16,8 +17,9 @@
 //   reads "Syncing…" until that has run (at most SYNC_NOW_WAIT_MS), and a press meanwhile starts
 //   nothing more.
 // - Left out on this TV: the studies the chart left out (the phone's sheet sentences, on the chart
-//   that has each), how many of the web layout's charts show, and the drawings that stayed on the
-//   web. Only when there is something to say.
+//   that has each), how many of the web layout's charts show (over the web's layout only, as on the
+//   chart's sync line: a layout the TV picked shows what it shows), and the drawings that stayed on
+//   the web. Only when there is something to say.
 // Every control is a pill with the app's large ring, and one hint line at the bottom says what the
 // keys do where the focus is (design 5.0). The rows sit in a list that scrolls to the focus.
 import { useRouter } from 'expo-router'
@@ -28,7 +30,7 @@ import { usePrefs } from '~/core/config/prefs'
 import { log } from '~/core/log/logger'
 import { useServices } from '~/core/services/services'
 import { useSignedInState } from '~/features/account/context'
-import { SETTINGS_COPY, SETTINGS_HINT } from '~/features/account/copy'
+import { SETTINGS_COPY, SETTINGS_HINT, SETTINGS_SIGNING_OUT } from '~/features/account/copy'
 import { signOut } from '~/features/account/signOut'
 import {
   CHART_COPY,
@@ -49,7 +51,7 @@ import pkg from '../../../package.json'
 const APP_VERSION: string = pkg.version
 
 /** Where the focus is, for the hint line. */
-type Spot = keyof typeof SETTINGS_HINT
+type Spot = 'theme' | 'syncNow' | 'signOut' | 'cancel' | 'confirm'
 
 function Row({ id, label, value }: { id: string; label: string; value: string }) {
   return (
@@ -159,6 +161,8 @@ export default function SettingsRoute() {
         : null
   const panes = useGridStore((s) => s.panes)
   const dropped = useGridStore((s) => s.dropped)
+  /** A layout the TV picked shows what it shows: the web layout's count is not said (final review). */
+  const tvLayout = useGridStore((s) => s.tvLayout)
   const report = state?.report
   // each line once: the same study left out twice on one chart is said once
   const leftOut = [
@@ -177,7 +181,8 @@ export default function SettingsRoute() {
                 pane === undefined ? d.pane : symbolLabel(pane.symbol),
               )
             }),
-            ...(report !== undefined &&
+            ...(tvLayout === 'web' &&
+            report !== undefined &&
             report.panesShown > 0 &&
             report.panesOnWeb > report.panesShown
               ? [CHART_COPY.capped(report.panesShown, report.panesOnWeb)]
@@ -195,17 +200,20 @@ export default function SettingsRoute() {
     setSignOutFocus(true)
   }, [])
 
-  // Back on the confirm is Cancel. Not while the sign-out runs: Back then leaves Settings, and the
-  // chart route opens the server step once the tokens are gone.
-  const backCancels = confirming && !busy
+  // Back on the confirm is Cancel, wherever the focus is. While the sign-out runs, Back waits for
+  // it (the revoke's few seconds at most): leaving Settings then would let it go on out of sight
+  // to the server step, and with OpenAlgo unreachable its notice, which names the device to remove
+  // on the web, would never show (final review). The hint says so.
+  const busyRef = useRef(busy)
+  busyRef.current = busy
   useEffect(() => {
-    if (!backCancels) return
+    if (!confirming) return
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      cancel()
+      if (!busyRef.current) cancel()
       return true
     })
     return () => sub.remove()
-  }, [backCancels, cancel])
+  }, [confirming, cancel])
 
   // The tokens are gone while the notice shows: Back does what Continue does, so no path leads
   // back into the app group.
@@ -241,6 +249,20 @@ export default function SettingsRoute() {
       running.current = false
     }
   }
+
+  // What the keys do where the focus is: with the confirm open, Back keeps the TV signed in
+  // wherever the focus is; while the sign-out runs, it is what happens (final review).
+  const hint = busy
+    ? SETTINGS_SIGNING_OUT
+    : spot === 'syncNow' && syncing
+      ? confirming
+        ? SETTINGS_HINT.syncingConfirming
+        : SETTINGS_HINT.syncing
+      : confirming && spot === 'theme'
+        ? SETTINGS_HINT.themeConfirming
+        : confirming && spot === 'syncNow'
+          ? SETTINGS_HINT.syncNowConfirming
+          : SETTINGS_HINT[spot]
 
   if (unreachable !== null) {
     return (
@@ -379,7 +401,7 @@ export default function SettingsRoute() {
         )}
       </ScrollView>
       <Text testID="settings-hint" variant="caption" tone="muted" numberOfLines={1}>
-        {spot === 'syncNow' && syncing ? SETTINGS_HINT.syncing : SETTINGS_HINT[spot]}
+        {hint}
       </Text>
     </Screen>
   )

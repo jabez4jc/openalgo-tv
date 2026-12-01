@@ -1,4 +1,5 @@
 import { createTokenStore } from '~/core/auth/tokenStore'
+import { deskEnded } from '~/core/chartsync/desk'
 import { testFiles } from '~/core/chartsync/testFiles'
 import { createProfileRepo } from '~/core/config/profile'
 import { createServices, disposeServices, type Services } from '~/core/services/services'
@@ -142,4 +143,17 @@ test("after sign-out the TV's desk is gone: no chart setup of this account stays
   await signOut(svc)
   expect(s.kv.data.has(`oa.${pid}.chartTvDesk`)).toBe(false)
   expect(s.kv.data.has('oa.pother.chartTvDesk')).toBe(true)
+})
+
+// Final review (task 10 carry): sign-out deleted the desk outside the desk's own order, and the
+// chart, still mounted under Settings, kept it again 2 s after its last change. The desk now goes
+// in its own order and nothing keeps it again on the services' storage (tvDesk.test.ts has the
+// chart's side of it).
+test("sign-out ends the desk on the services' storage, the one the chart keeps it on (final review)", async () => {
+  const s = await seedSignedIn()
+  const { services: svc } = await services(s)
+  expect(deskEnded(svc.storage)).toBe(false)
+  await signOut(svc)
+  expect(deskEnded(svc.storage)).toBe(true)
+  expect(s.kv.data.has(`oa.${s.profile.id}.chartTvDesk`)).toBe(false)
 })

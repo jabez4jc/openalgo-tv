@@ -13,7 +13,7 @@ import { PingSchema } from '~/core/http/schemas'
 import { useConnection } from '~/core/services/connection'
 import { PlatformProvider, type Services } from '~/core/services/services'
 import { AccountProvider, SignedInProvider, useSignedInState } from '~/features/account/context'
-import { SETTINGS_COPY, SETTINGS_HINT } from '~/features/account/copy'
+import { SETTINGS_COPY, SETTINGS_HINT, SETTINGS_SIGNING_OUT } from '~/features/account/copy'
 import { EMPTY_GRID, useGridStore } from '~/features/chart/gridStore'
 import { TV_DESK_NAME } from '~/features/chart/tvDesk'
 import { expectLog, keepExpectedLogs } from './helpers/consoleLogs'
@@ -361,6 +361,82 @@ describe('Settings', () => {
     expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(true)
   })
 
+  // Final review (task 10 carry): the only destructive flow's hint said something false. With the
+  // confirm open, Back cancels it wherever the focus is, yet the theme's hint said "Back: return to
+  // chart". While the sign-out ran, the hint said "Back: stay signed in", Back left Settings, and
+  // the sign-out went on to the server step (and, with OpenAlgo unreachable, its notice naming the
+  // device to remove on the web never showed).
+  test('with the confirm open, every hint says Back keeps the TV signed in (final review)', async () => {
+    const s = await seedSignedIn()
+    await inAppGroup(s, () => (
+      <ChartSyncContext.Provider value={fakeChartSync()}>
+        <SettingsRoute />
+      </ChartSyncContext.Provider>
+    ))
+    const hint = () => screen.getByTestId('settings-hint')
+    await fireEvent.press(screen.getByTestId('settings-sign-out'))
+    await fireEvent(screen.getByTestId('settings-cancel'), 'focus')
+    expect(hint()).toHaveTextContent(SETTINGS_HINT.cancel)
+    await fireEvent(screen.getByTestId('settings-theme'), 'focus')
+    expect(hint()).toHaveTextContent(SETTINGS_HINT.themeConfirming)
+    expect(SETTINGS_HINT.themeConfirming).toBe(
+      'OK: switch theme · Down: move · Back: stay signed in',
+    )
+    await fireEvent(screen.getByTestId('settings-sync-now'), 'focus')
+    expect(hint()).toHaveTextContent(SETTINGS_HINT.syncNowConfirming)
+    expect(SETTINGS_HINT.syncNowConfirming).toBe(
+      'OK: sync now · Up/Down: move · Back: stay signed in',
+    )
+    // cancelled: the hints say Back returns to the chart again
+    await fireEvent.press(screen.getByTestId('settings-cancel'))
+    await fireEvent(screen.getByTestId('settings-theme'), 'focus')
+    expect(hint()).toHaveTextContent(SETTINGS_HINT.theme)
+  })
+
+  test('while the sign-out runs, the hint says so and Back waits for it: its result always shows (final review)', async () => {
+    let backs: Array<() => boolean> = []
+    jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_e, h) => {
+      backs.push(h as () => boolean)
+      return {
+        remove: () => {
+          backs = backs.filter((x) => x !== h)
+        },
+      }
+    })
+    const s = await seedSignedIn()
+    // the revoke waits until the test lets it go, then finds no server
+    let release = () => {}
+    const held = new Promise<void>((r) => {
+      release = r
+    })
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (String(input).endsWith('/oauth/device/revoke')) {
+        await held
+        throw new TypeError('Network request failed')
+      }
+      return s.fake.fetch(input, init)
+    }
+    await inAppGroup(s, () => <SettingsRoute />, fetch)
+    await signOutConfirmed()
+    expect(screen.getByTestId('settings-confirm-sign-out')).toHaveTextContent(
+      SETTINGS_COPY.signingOut,
+    )
+    expect(screen.getByTestId('settings-hint')).toHaveTextContent(SETTINGS_SIGNING_OUT)
+    expect(SETTINGS_SIGNING_OUT).toBe('Signing out of this TV…')
+    // Back is Settings' while it runs: nothing leaves, nothing is cancelled
+    expect(backs).toHaveLength(1)
+    let handled: boolean | undefined
+    await act(async () => {
+      handled = backs.at(-1)?.()
+    })
+    expect(handled).toBe(true)
+    expect(screen.getByTestId('settings-confirm-sign-out')).toBeTruthy()
+    await act(async () => release())
+    // the result shows: the device's name to remove on the web
+    expect(await screen.findByTestId('settings-unreachable')).toBeTruthy()
+    expect(mockReplace).not.toHaveBeenCalled()
+  })
+
   test('Sign out revokes at the server, deletes the tokens and opens /server', async () => {
     const s = await settings()
     await signOutConfirmed()
@@ -417,7 +493,7 @@ describe('Settings', () => {
     expect(mockReplace).toHaveBeenCalledWith('/server')
   })
 
-  test('Back while the sign-out is in flight: once the tokens are gone the chart opens /server, not a blank screen', async () => {
+  test('Settings gone while the sign-out is in flight (never by Back, which waits for it since the final review): once the tokens are gone the chart opens /server, not a blank screen', async () => {
     const s = await seedSignedIn()
     // the revoke waits until the test lets it go, then finds no server
     let release = () => {}
@@ -436,7 +512,7 @@ describe('Settings', () => {
     expect(screen.getByTestId('settings-confirm-sign-out')).toHaveTextContent(
       SETTINGS_COPY.signingOut,
     )
-    // Back pops Settings while the revoke is out: the chart is on screen again
+    // Settings goes while the revoke is out: the chart is on screen again
     await act(async () => popSettings.current())
     expect(screen.queryByTestId('settings-confirm-sign-out')).toBeNull()
     expect(screen.getByTestId('chart-screen')).toBeTruthy()
@@ -577,6 +653,20 @@ describe("Settings: the chart's setup from OpenAlgo web (task 10, ruling M2-R18)
       'Showing 4 of the 8 charts in your OpenAlgo web layout',
       'Drawings on 3 instruments stayed on OpenAlgo web.',
     ])
+  })
+
+  // Final review (task 10 carry): a layout the TV picked (ruling M2-R13, kept across app opens)
+  // shows what it shows; the sentence about the web layout's charts belongs to the web's layout
+  // only, as on the chart's sync line.
+  test("over a layout the TV picked, the left-out list does not say 'Showing 4 of the 8 charts…' (final review)", async () => {
+    useGridStore.setState({ tvLayout: '2x2' })
+    const sync = fakeChartSync({
+      report: { drawingsLeftOnWeb: 3, skippedModules: [], panesOnWeb: 8, panesShown: 4 },
+    })
+    await settingsOver(sync)
+    expect(
+      screen.getAllByTestId(/^settings-left-out-\d+$/).map((n) => textOf(n.props.testID)),
+    ).toEqual(['Drawings on 3 instruments stayed on OpenAlgo web.'])
   })
 
   test("with the TV's changes on screen, Chart setup says what they were made over; a newer web setup says to Sync now", async () => {

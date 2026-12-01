@@ -65,7 +65,8 @@ export type AppDeps = {
   chartSync?: { files: ChartSyncFiles; xhr: XhrFactory; os: string }
   /**
    * This device's sign-in is over: the server ended it, or no tokens are stored. The tokens are
-   * already deleted; the app group leaves for the server step. Called once.
+   * already deleted, and chart sync's files and the TV's desk are on their way out; the app group
+   * leaves for the server step. Called once.
    */
   onSignedOut: () => void
 }
@@ -208,6 +209,12 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
   function leave() {
     if (left || disposed) return
     left = true
+    // The sign-in is over without Settings (the server ended it, or no tokens are stored): as
+    // Settings' sign-out does, chart sync's copy and the TV's desk go, so nothing of this sign-in's
+    // chart setup is left for the next one to the profile (M2 final review).
+    chartSync.forget().catch((e: unknown) => {
+      log.warn(TAG, 'the chart sync files were not deleted', e)
+    })
     deps.onSignedOut()
   }
 

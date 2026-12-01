@@ -560,3 +560,34 @@ Fix round 1 (TV only; the phone needs none, as it keeps no desk): Sync now lets 
 (`tvDesk.ts`, `useGridPage.ts`); a chart Sync now leaves as it is keeps the TV's later changes; the pane menu and
 Settings offer Sync now only where chart sync can bring the web's setup (`PaneMenu.tsx`, `settings.tsx`, and
 `syncNowOffered` in `copy.ts`, a TV addition beside the phone's sentences, which are unchanged).
+
+## Milestone 2 final review fix wave
+
+Shared files changed:
+
+- `src/core/chartsync/store.ts` (from the phone's `src/core/chartsync/store.ts`): the record names the sign-in its copy
+  was fetched under (`signIn`, the profile's `signedInAt`; null on a record from before, which is kept and named), and
+  `load(origin, signIn)` discards a copy made under another sign-in with its files, as it does for a server move. **The
+  phone needs the same change:** its profile id is reused by the next sign-in to the same server too, and a sign-in the
+  server ended leaves its copy (see the next item), so the next account can be shown the last one's web setup until
+  its own read lands.
+- `src/core/services/services.tsx` (from the phone's `src/core/services/services.tsx`): a sign-in that ends without
+  Settings (the server ended it, or a cold start finds no stored tokens) forgets chart sync (`chartSync.forget()`: its
+  copy, record and module cache, and the TV's desk) before the group leaves for the server step. **The phone needs the
+  same change** for chart sync's files: its `signedOut.leave` switches to onboarding and leaves them (it has no desk).
+- `src/core/chartsync/controller.ts` (from the phone's `src/core/chartsync/controller.ts`): `forget()` deletes the TV's
+  desk through the desk's own queue and ends its writes (`src/core/chartsync/desk.ts`, new: `deskInOrder`,
+  `forgetDesk`, `deskEnded`), and the record is loaded and made with the profile's sign-in. The phone keeps no desk, so
+  only the sign-in part applies there (with `store.ts`).
+- `src/dom/chart/feeds.ts` (from the phone's `src/dom/chart/feeds.ts`, until now unchanged): the shared bar cache is
+  sized to the TV (`BAR_CACHE_SIZE`: 8 series, 40,000 bars, from `PANE_MAX_BARS` in `gridOptions.ts`) instead of the
+  web terminal's defaults (24 series, 250,000 bars). The phone, with one chart of 20,000 bars, may size its own the
+  same way (24 series of a 1s chart is past its memory); not required.
+
+Written for the TV (not a copy): the first-load reach cap (`firstLoadFrom` in `src/dom/chart/paneFeeds.ts`: the web's
+window, never past `PANE_MAX_BARS` bars of the interval in clock time); Apply and Back as one focus guide entered at
+Apply, and the "Back: cancel changes" hints (`PaneMenu.tsx`, `copy.ts`); the Reloads as pills (`PaneNotice.tsx`,
+`ChartScreen.tsx`); keep-awake only while a chart shows (`ChartScreen.tsx`); Settings' hints under the sign-out
+confirm and while it runs, Back waiting for a running sign-out, and the capped line over the web's layout only
+(`src/app/(app)/settings.tsx`, `src/features/account/copy.ts`). The phone's widened first load (if it adopts M2-R15's
+`lookbackDays`) would need the same reach cap for seconds intervals.

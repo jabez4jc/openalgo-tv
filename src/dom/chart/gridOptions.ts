@@ -9,6 +9,13 @@ import { type SessionCalendars, sessionCalendarOf } from './calendars'
 import { pickInterval, widgetIntervals } from './intervals'
 import { chartTheme } from './theme'
 
+/**
+ * The bars each pane keeps (TV design 6.3): the terminal keeps 100,000 and the phone 20,000; each
+ * of the TV's panes keeps 10,000. A pane's first load reaches no further (paneFeeds.ts), and the
+ * shared cache holds four panes' worth (feeds.ts).
+ */
+export const PANE_MAX_BARS = 10_000
+
 export const LOADING: Readonly<DataLoadingOptions> = Object.freeze({
   // A tail request every 30 s, one after each bar closes and one when the stream skips a bucket:
   // history is the only source of the forming bar's volume on a depth-only stream.
@@ -18,9 +25,7 @@ export const LOADING: Readonly<DataLoadingOptions> = Object.freeze({
   refreshWindowBars: 5,
   pageSize: 500,
   maxEmptyPages: 4,
-  // The terminal keeps 100,000 bars and the phone 20,000; each of the TV's panes keeps 10,000
-  // (TV design 6.3).
-  maxBars: 10_000,
+  maxBars: PANE_MAX_BARS,
   // Native's history timeout (design 7.5). The library's own default is 15 s.
   timeoutMs: 30_000,
 })

@@ -10,10 +10,13 @@
 //   storage, as the grid lines choice is (`oa.<profile id>.chartTvDesk`), with the web setup the
 //   changes were made over (`base`) and the layout picked. It names the sign-in it was made under
 //   (the profile's `signedInAt`), so a TV signed in again (another account, or another server under
-//   the same profile) never shows the last one's charts: that desk is deleted on read. Sign-out
-//   deletes it too (chart sync's `forget`). It holds chart setup only: no token and no server address. A workspace over
-//   MAX_SNAPSHOT_CHARS is not kept, and the last good desk stays. Reads, writes and deletes land in
-//   the order they were asked for, so a page made after a delete never reads what went.
+//   the same profile) never shows the last one's charts: that desk is deleted on read. The end of
+//   a sign-in deletes it too (chart sync's `forget`: Settings' sign-out, a sign-in the server
+//   ended, a cold start with no stored tokens), after any save already asked for, and nothing
+//   keeps it again on that sign-in's storage (final review). It holds chart setup only: no token
+//   and no server address. A workspace over MAX_SNAPSHOT_CHARS is not kept, and the last good desk
+//   stays. Reads, writes and deletes land in the order they were asked for (chart sync's queue,
+//   core/chartsync/desk.ts), so a page made after a delete never reads what went.
 // - Sync now lets the desk go only for the web's setup (fix round 1, finding 2): while it runs the
 //   page on screen keeps nothing new (`startDeskReset`); the desk goes once chart sync applies the
 //   web's setup (the epoch moves; the page built for it never reads the old desk), or, with no
@@ -32,6 +35,7 @@ import {
   OPEN_WAIT_MS,
   TV_DESK_NAME,
 } from '~/core/chartsync/contract'
+import { deskEnded, deskInOrder } from '~/core/chartsync/desk'
 import type { ProfileStorage } from '~/core/config/storage'
 import { log } from '~/core/log/logger'
 import { type JSONValue, MAX_SNAPSHOT_CHARS } from '~/dom/bridge/protocol'
@@ -96,14 +100,6 @@ export function createTvDesk(): TvDesk {
   }
 }
 
-// One queue for every desk read, write and delete.
-let tail: Promise<unknown> = Promise.resolve()
-function inOrder<T>(fn: () => Promise<T>): Promise<T> {
-  const next = tail.then(fn, fn)
-  tail = next.catch(() => {})
-  return next
-}
-
 /**
  * This profile's desk, made under the sign-in `signIn`; null for none (or one this build cannot
  * read, or a failed read). A desk made under another sign-in is deleted.
@@ -112,7 +108,7 @@ export function readTvDesk(
   storage: Pick<ProfileStorage, 'getJSON' | 'del'>,
   signIn: number,
 ): Promise<DeskEntry | null> {
-  return inOrder(async () => {
+  return deskInOrder(async () => {
     try {
       const desk = await storage.getJSON(TV_DESK_NAME, DeskSchema)
       if (desk === null) return null
@@ -134,14 +130,16 @@ export function readTvDesk(
 
 /**
  * Keeps `entry` as this profile's desk under the sign-in `signIn`. False when it was not kept: a
- * workspace over MAX_SNAPSHOT_CHARS (the last desk stays), or a store that failed.
+ * workspace over MAX_SNAPSHOT_CHARS (the last desk stays), a store that failed, or a sign-in that
+ * has ended on this storage (chart sync's `forget`: nothing is kept after it, final review).
  */
 export function saveTvDesk(
   storage: Pick<ProfileStorage, 'setJSON'>,
   signIn: number,
   entry: DeskEntry,
 ): Promise<boolean> {
-  return inOrder(async () => {
+  return deskInOrder(async () => {
+    if (deskEnded(storage)) return false
     if (JSON.stringify(entry.workspace).length > MAX_SNAPSHOT_CHARS) {
       log.warn(
         'chart',
@@ -161,7 +159,7 @@ export function saveTvDesk(
 
 /** This profile's desk goes (Sync now, Web layout, sign-out). */
 export function deleteTvDesk(storage: Pick<ProfileStorage, 'del'>): Promise<void> {
-  return inOrder(() =>
+  return deskInOrder(() =>
     storage.del(TV_DESK_NAME).catch((e: unknown) => {
       log.warn('chart', "the TV's chart could not be deleted", e)
     }),

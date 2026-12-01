@@ -15,14 +15,25 @@
 // clock time: 78 bars of 15m at 09:50, too few for HalfTrend's ATR 100 or an EMA 200. The library
 // reads the cache for a load (`getCachedBars`, never for a refresh or an older page) and then asks
 // `getBars` for the same window: the cache read marks the load, and its `getBars` is widened.
-import type {
-  Bar,
-  BarCache,
-  BarsRequest,
-  DataFeed,
-  LiveBarMeta,
-  UnsubscribeFn,
+//
+// M2 final review (finding 3): the widened load reaches back no further than the bars a pane keeps
+// (PANE_MAX_BARS) would fill if its market never closed: maxBars times the interval, in clock
+// time, as the library's own scroll-back reach. Clock time is never less than trading time, so the
+// load holds about what the pane keeps: a 1s pane asked 2 calendar days (about 104,000 rows on
+// MCX), all parsed and checked on native's JS thread, which also hears the remote, and sent over
+// the bridge, to keep the last 10,000. History is asked by whole dates, so a load can still bring
+// the rest of its first day. 1s to 15s and 2m to 4m are capped, 1m by under two hours of the web's
+// 7 days; the others keep the web's window.
+import {
+  type Bar,
+  type BarCache,
+  type BarsRequest,
+  type DataFeed,
+  intervalToSeconds,
+  type LiveBarMeta,
+  type UnsubscribeFn,
 } from 'openalgo-charts'
+import { PANE_MAX_BARS } from './gridOptions'
 import { lookbackDays } from './lookback'
 
 export type PaneFeeds = {
@@ -70,6 +81,23 @@ type Pane = {
  * the library fetch only the tail, so it is not used and the widened `getBars` runs instead.
  */
 const CACHE_REACH_SLACK_S = 5 * 86_400
+
+/**
+ * Where a pane's first load begins, for a load the library asks from `start` to `to`: the web's
+ * window (`lookbackDays`), but no further back than maxBars bars of the interval in clock time;
+ * never later than the library's own `start`. An interval with no fixed length (a calendar code)
+ * keeps the web's window.
+ */
+export function firstLoadFrom(interval: string, start: number, to: number): number {
+  const web = to - lookbackDays(interval) * 86_400
+  let reach = Number.NEGATIVE_INFINITY
+  try {
+    reach = to - PANE_MAX_BARS * intervalToSeconds(interval)
+  } catch {
+    // no seconds to give: the web's window alone
+  }
+  return Math.min(start, Math.max(web, reach))
+}
 
 const sameSeries = (a: BarsRequest, b: BarsRequest) =>
   a.symbol === b.symbol &&
@@ -148,7 +176,7 @@ export function createPaneFeeds(shared: BarCache, o: PaneFeedOptions = {}): Pane
         getCachedBars: async (req) => {
           const { from: start, to } = req
           if (start === undefined || to === undefined) return shared.getCachedBars(req)
-          const from = Math.min(start, to - lookbackDays(req.interval) * 86_400)
+          const from = firstLoadFrom(req.interval, start, to)
           pane.load = { req, from }
           const bars = await shared.getCachedBars({ ...req, from })
           const first = bars?.[0]

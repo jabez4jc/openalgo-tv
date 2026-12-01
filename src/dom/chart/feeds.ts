@@ -7,9 +7,16 @@ import { DOM_ORIGIN, DOM_WS_URL, NATIVE_KEY } from '~/dom/bridge/protocol'
 import type { DomClient } from '~/dom/web/client'
 import { createBridgedFetch } from '~/dom/web/fetch'
 import { createBridgedSocketFactory } from '~/dom/web/socket'
+import { PANE_MAX_BARS } from './gridOptions'
 
 /** The web terminal's warm-load cache (terminal.ts withBarCache, 10 minutes). */
 const BAR_CACHE_TTL_MS = 600_000
+/**
+ * The shared cache, sized to the TV (final review, finding 3), not the web terminal's defaults (24
+ * series, 250,000 bars): a few series past the grid's four panes (the pane cap, TV_MAX_PANES,
+ * design 6.3), and four panes' worth of bars. A series larger than that is not kept at all.
+ */
+export const BAR_CACHE_SIZE = { max: 8, maxBars: 4 * PANE_MAX_BARS } as const
 
 // frontend/src/lib/trading/openInterest.ts (c8b2896): open interest by segment. Another exchange
 // (CRYPTO) is unknown, and the library keeps whatever finite column the server sends.
@@ -51,5 +58,5 @@ export function createChartFeeds(client: DomClient): {
     timezone: 'Asia/Kolkata',
     hasOpenInterest,
   })
-  return { live, cached: withBarCache(live, { ttlMs: BAR_CACHE_TTL_MS }) }
+  return { live, cached: withBarCache(live, { ttlMs: BAR_CACHE_TTL_MS, ...BAR_CACHE_SIZE }) }
 }

@@ -12,13 +12,15 @@
 //   pane's overlay). `onFocus` tells the screen's remote the focus is above the chart.
 // - It covers one line of the chart at most: PANE_NOTICE_HEIGHT. While it shows, the pane overlays
 //   start under it (ChartScreen), so Down from Reload reaches the pane (fix round 1).
+// - Reload is a real pill (TvButton, compact to fit the line), as the sync line's Sync now is, so
+//   it reads as a button at rest, whether or not it has the focus (M2 final review, finding 2).
 import { useEffect, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import type { PaneInfo } from '~/dom/bridge/protocol'
 import { Text } from '~/ui/Text'
 import { useTheme } from '~/ui/theme'
 import { spacing } from '~/ui/tokens'
-import { Focusable } from '~/ui/tv/Focusable'
+import { TvButton } from '~/ui/tv/TvButton'
 import { useGridControls } from './controls'
 import { CHART_COPY, paneProblem } from './copy'
 import { activePane, useGridStore } from './gridStore'
@@ -92,10 +94,11 @@ function Notice({
       <Text testID="pane-notice-text" variant="caption" numberOfLines={1} style={styles.text}>
         {line}
       </Text>
-      <Focusable
+      <TvButton
         testID="pane-notice-reload"
+        label={CHART_COPY.reload}
+        compact
         preferred={preferred}
-        grow={false}
         onFocus={() => {
           focused.current = true
           onFocus?.()
@@ -104,10 +107,7 @@ function Notice({
           focused.current = false
         }}
         onPress={() => controls?.redraw(pane)}
-        style={styles.button}
-      >
-        <Text variant="caption">{CHART_COPY.reload}</Text>
-      </Focusable>
+      />
     </View>
   )
 }
@@ -123,8 +123,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     paddingLeft: spacing.md,
+    paddingRight: spacing.sm,
     borderBottomWidth: 1,
   },
   text: { flex: 1 },
-  button: { paddingHorizontal: spacing.md, paddingVertical: 1, borderRadius: 6 },
 })

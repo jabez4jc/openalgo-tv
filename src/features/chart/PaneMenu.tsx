@@ -56,10 +56,16 @@
 // - C7: a colour's swatch has an outline that reads at 3 m in both themes (Black, White).
 // - A change the TV made and Sync now go through the page (GridControls), which keeps the TV's
 //   desk (tvDesk.ts): Sync now lets the TV's changes go and builds the chart over the web's setup.
+//
+// M2 final review (finding 1): a study's Apply and Back are one focus guide across the panel,
+// inset as the rows are, entered at Apply, so Left and Right on a row only step its value and Down
+// from the last row reaches Apply, never Back; once something changed, the hints say Back cancels
+// the changes.
 import { useRouter } from 'expo-router'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
   BackHandler,
+  type HostInstance,
   ScrollView,
   StyleSheet,
   TVFocusGuideView,
@@ -137,6 +143,22 @@ function intervalChoices(favorites: string[], intervals: string[], current: stri
   const favs = favorites.filter((c) => intervals.includes(c))
   const list = [...new Set([...favs, ...intervals])]
   return current === '' || list.includes(current) ? list : [current, ...list]
+}
+
+/** Where the focus is on a study's settings panel: a kind of row, Apply or Back. */
+type SettingsSpot = 'stepper' | 'toggle' | 'colour' | 'inactive' | 'apply' | 'back'
+/**
+ * The settings panel's hint for each spot: with nothing changed, then once something changed,
+ * when OK on a number or a choice applies (task 10, C3) and Back, the key or the button, lets the
+ * change go (final review, finding 1).
+ */
+const SETTINGS_HINT: Readonly<Record<SettingsSpot, readonly [string, string]>> = {
+  stepper: [HINT_COPY.stepper, HINT_COPY.stepperApply],
+  toggle: [HINT_COPY.toggle, HINT_COPY.toggleChanged],
+  colour: [HINT_COPY.colour, HINT_COPY.colourChanged],
+  inactive: [HINT_COPY.inactive, HINT_COPY.inactiveChanged],
+  apply: [HINT_COPY.apply, HINT_COPY.applyChanged],
+  back: [HINT_COPY.back, HINT_COPY.backChanged],
 }
 
 /** The decimals of a step: 0.1 counts in tenths. */
@@ -357,24 +379,25 @@ export function PaneMenu({
   const [onButton, setOnButton] = useState<'apply' | 'back' | null>(null)
   /** Something on the settings panel changed: OK on a number or a choice applies it (C3). */
   const toApply = study !== null && Object.keys(patch()).length > 0
+  // where the focus is on the settings panel, for its hint
+  const where: SettingsSpot =
+    onButton === 'back'
+      ? 'back'
+      : focusedInput === undefined
+        ? 'apply'
+        : !isActive(focusedInput)
+          ? 'inactive'
+          : focusedInput.kind === 'boolean'
+            ? 'toggle'
+            : focusedInput.kind === 'color'
+              ? 'colour'
+              : 'stepper'
   const hint =
     panel.kind === 'root'
       ? HINT_COPY.menu
       : panel.kind !== 'settings'
         ? HINT_COPY.submenu
-        : onButton === 'back'
-          ? HINT_COPY.back
-          : focusedInput === undefined
-            ? HINT_COPY.apply
-            : !isActive(focusedInput)
-              ? HINT_COPY.inactive
-              : focusedInput.kind === 'boolean'
-                ? HINT_COPY.toggle
-                : focusedInput.kind === 'color'
-                  ? HINT_COPY.colour
-                  : toApply
-                    ? HINT_COPY.stepperApply
-                    : HINT_COPY.stepper
+        : SETTINGS_HINT[where][toApply ? 1 : 0]
   const hinted = useRef(onHint)
   hinted.current = onHint
   useEffect(() => hinted.current?.(hint), [hint])
@@ -729,6 +752,8 @@ function SettingsPanel({
   onBack: () => void
 }) {
   const first = focus ?? (inputs[0] === undefined ? 'study-apply' : `study-input-${inputs[0].key}`)
+  /** Apply's view: where the focus enters Apply and Back from the rows. */
+  const [apply, setApply] = useState<HostInstance | null>(null)
   return (
     <>
       <ScrollView testID="study-list" style={styles.list} contentContainerStyle={styles.inset}>
@@ -755,8 +780,22 @@ function SettingsPanel({
           )
         })}
       </ScrollView>
-      <View style={styles.buttons}>
+      {/*
+        Apply and Back (final review, finding 1): one focus guide across the panel's width, its
+        buttons inset as the rows are, entered at Apply. Inside the menu's trap Android's focus
+        search sees only the trap's children; from a row it sees this guide as one view (a guide
+        with destinations, the focus outside it), whose rect spans the panel: never left or right
+        of a row, so Left and Right stay on the row (they step its value), and Down from the last
+        row enters at Apply, never at Back, which would let the change go. Inside, Left and Right
+        move between Apply and Back, and Up goes back to the rows.
+      */}
+      <TVFocusGuideView
+        testID="study-buttons"
+        destinations={apply === null ? undefined : [apply]}
+        style={styles.buttons}
+      >
         <TvButton
+          ref={setApply}
           testID="study-apply"
           label={MENU_COPY.apply}
           preferred={first === 'study-apply'}
@@ -769,7 +808,7 @@ function SettingsPanel({
           onFocus={() => onButton('back')}
           onPress={onBack}
         />
-      </View>
+      </TVFocusGuideView>
     </>
   )
 }
@@ -895,5 +934,12 @@ const styles = StyleSheet.create({
   wide: { maxWidth: 220 },
   // an outline in the muted foreground reads at 3 m around Black and White in both themes (C7)
   swatch: { width: 20, height: 20, borderRadius: 10, borderWidth: 2 },
-  buttons: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.md },
+  // across the panel, its buttons inset as the rows are (final review, finding 1)
+  buttons: {
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    gap: spacing.md,
+    marginTop: spacing.md,
+    paddingHorizontal: ROW_INSET,
+  },
 })

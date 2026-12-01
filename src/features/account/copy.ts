@@ -65,4 +65,18 @@ export const SETTINGS_HINT = {
   cancel: 'OK: stay signed in · Right: sign out · Back: stay signed in',
   confirm: 'OK: sign out of this TV · Left: stay signed in · Back: stay signed in',
   continue: 'OK: continue · Back: continue',
+  /**
+   * The sign-out confirm shows: Back cancels it wherever the focus is, so every hint says it keeps
+   * the TV signed in (final review).
+   */
+  themeConfirming: 'OK: switch theme · Down: move · Back: stay signed in',
+  syncNowConfirming: 'OK: sync now · Up/Down: move · Back: stay signed in',
+  syncingConfirming: 'Syncing with OpenAlgo web · Up/Down: move · Back: stay signed in',
 } as const
+
+/**
+ * The hint while the sign-out runs (final review): no key does anything until it is done (Back
+ * waits for it, a few seconds at most), so its result always shows, the server step or the
+ * notice naming the device to remove on the web.
+ */
+export const SETTINGS_SIGNING_OUT = 'Signing out of this TV\u2026'
