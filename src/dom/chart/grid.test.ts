@@ -1192,8 +1192,10 @@ test('setLayout 2h shows two cells and sends layout with two rects', async () =>
   ])
   expect(grid.layout()).toMatchObject({ rows: 1, columns: 2, preset: '1x2' })
   const after = page.events().slice(before)
-  // the layout first, then the pane it made, loading the instrument it copied
-  expect(after.map((e) => e.name)).toEqual(['layout', 'pane'])
+  // the pane it made first, loading the instrument it copied, then the layout, which names it for
+  // native to fill (task 11b: nothing was kept off screen to bring back)
+  expect(after.map((e) => e.name)).toEqual(['pane', 'layout'])
+  expect(after.at(-1)).toMatchObject({ name: 'layout', fill: ['p1'] })
   expect(
     layouts(page)
       .at(-1)
@@ -2735,3 +2737,144 @@ test('a TV layout and the panes it fills are followed by one snapshot, so the TV
   expect((snapshots(page)[1] as { layout: { preset?: string } }).layout.preset).toBe('1x1')
   expect(page.errors()).toEqual([])
 }, 20_000)
+
+// ── a layout pick keeps the TV's chart choices (task 11b, owner's TV 2026-12-01) ──────────────
+
+/** The `hidden` panes each snapshot carried, in order (none: []). */
+const hiddenOf = (page: Awaited<ReturnType<typeof mountGrid>>) =>
+  page
+    .events()
+    .flatMap((e) =>
+      e.name === 'snapshot' ? [((e as { hidden?: Obj[] }).hidden ?? []) as Obj[]] : [],
+    )
+/** What each pane shows, in reading order: its symbol, interval, chart type and studies. */
+const shows = (page: Awaited<ReturnType<typeof mountGrid>>) =>
+  page
+    .grid()
+    .cells()
+    .map((c) => [
+      c.widget.symbol(),
+      c.widget.interval(),
+      c.widget.chartType(),
+      c.widget.chart.indicators().map((i) => i.indicatorId),
+    ])
+
+test('2 x 2 -> 1 x 1 -> 2 x 2 shows the same four panes: the panes a smaller layout hides are kept, with their interval, chart type and studies, and come back before anything is filled', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fourPaneInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  // p0 active, so 1 x 1 keeps it (a smaller layout keeps the active pane)
+  page.push(GRID_TOPICS.command, { op: 'focus', pane: 'p0' })
+  // a TV change on p2 first: it is what comes back, not the web's
+  page.push(GRID_TOPICS.command, { op: 'chartType', pane: 'p2', chartType: 'line' })
+  page.push(GRID_TOPICS.command, { op: 'addStudy', pane: 'p2', indicatorId: 'supertrend' })
+  const four = shows(page)
+  expect(four.map((s) => s[0])).toEqual(['NIFTY', 'INFY', 'BANKNIFTY', 'RELIANCE'])
+  expect(four[2]).toEqual(['BANKNIFTY', '5m', 'line', ['supertrend']])
+
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '1x1' })
+  expect(shows(page)).toEqual([four[0]])
+  // the three it hid are kept: the snapshot after the change carries them, in reading order
+  await waitFor(() => hiddenOf(page).length > 0, 4_000)
+  expect(
+    hiddenOf(page)
+      .at(-1)
+      ?.map((p) => p.symbol),
+  ).toEqual(['INFY', 'BANKNIFTY', 'RELIANCE'])
+
+  const n = page.events().length
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '2x2' })
+  expect(shows(page)).toEqual(four)
+  // the panes it made are said as they are now, and then the layout, which names none to fill
+  const after = page.events().slice(n)
+  expect(after.map((e) => e.name)).toEqual(['pane', 'pane', 'pane', 'layout'])
+  expect(after.at(-1)).toMatchObject({ name: 'layout', fill: [] })
+  // a pane brought back links with no other
+  expect(
+    page
+      .grid()
+      .cells()
+      .slice(1)
+      .map((c) => c.linkGroup),
+  ).toEqual([null, null, null])
+  await waitFor(() => hiddenOf(page).length > 1 && hiddenOf(page).at(-1)?.length === 0, 4_000)
+  expect(page.errors()).toEqual([])
+}, 20_000)
+
+test('a larger layout with fewer panes kept than cells brings the kept ones back first, and names the rest to fill', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fourPaneInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  page.push(GRID_TOPICS.command, { op: 'focus', pane: 'p0' })
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '1x2' })
+  expect(shows(page).map((s) => s[0])).toEqual(['NIFTY', 'INFY'])
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '1x1' })
+  // hidden now: INFY (the latest to go comes back first), then BANKNIFTY and RELIANCE
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '1x2' })
+  expect(shows(page).map((s) => s[0])).toEqual(['NIFTY', 'INFY'])
+  const n = page.events().length
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '2x2' })
+  expect(shows(page).map((s) => s[0])).toEqual(['NIFTY', 'INFY', 'BANKNIFTY', 'RELIANCE'])
+  expect(page.events().slice(n).at(-1)).toMatchObject({ name: 'layout', fill: [] })
+  expect(page.errors()).toEqual([])
+})
+
+test('a layout larger than every pane the TV has names the panes it made beyond them to fill', async () => {
+  const page = await mountGrid()
+  page.push(
+    GRID_TOPICS.init,
+    fixtureGridInit({
+      source: 'none',
+      workspace: null,
+      settings: {},
+      drawings: {},
+      setup: null,
+    }) as unknown as JSONValue,
+  )
+  await waitFor(page.ready)
+  const n = page.events().length
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '2x2' })
+  const ids = page
+    .grid()
+    .cells()
+    .map((c) => c.id)
+  expect(page.events().slice(n).at(-1)).toMatchObject({ name: 'layout', fill: ids.slice(1) })
+})
+
+test("the panes a desk kept off screen come with grid.init and come back on a larger layout; the TV's snapshot command sends the grid at once", async () => {
+  const init = fourPaneInit()
+  const ws = clone(init.workspace) as Obj & { panes: Obj[]; layout: Obj }
+  const [p0, p1, p2] = ws.panes as [Obj, Obj, Obj]
+  const one = {
+    ...ws,
+    panes: [p0],
+    layout: {
+      rows: 1,
+      columns: 1,
+      slots: [{ paneId: 'p0', row: 0, column: 0, rowSpan: 1, columnSpan: 1 }],
+      preset: '1x1',
+      rowWeights: [1],
+      columnWeights: [1],
+    },
+    activePaneId: 'p0',
+  }
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, {
+    ...init,
+    source: 'tv',
+    workspace: one,
+    hidden: [p2, p1],
+  } as unknown as JSONValue)
+  await waitFor(page.ready)
+  expect(shows(page).map((s) => s[0])).toEqual(['NIFTY'])
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: 'left-2' })
+  expect(shows(page).map((s) => s[0])).toEqual(['NIFTY', 'BANKNIFTY', 'INFY'])
+  // INFY comes back with its studies (the web's sma)
+  expect(shows(page)[2]?.[3]).toEqual(['sma'])
+  // the snapshot at once, not 2 s later
+  const before = snapshots(page).length
+  page.push(GRID_TOPICS.command, { op: 'snapshot' } as JSONValue)
+  expect(snapshots(page)).toHaveLength(before + 1)
+  expect(isGridCommand({ op: 'snapshot' })).toBe(true)
+  expect(page.errors()).toEqual([])
+})

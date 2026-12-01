@@ -11,9 +11,22 @@
 // - The chart tools: Back returns the focus to the pane it came from. Up is the focus engine's:
 //   each tool names that pane's view as its native Up (ChartToolbar), so the focus moves on the
 //   key down with no round through here; along the row the focus engine moves too.
+// - The channel keys (Page Up and Page Down) are nothing to the chart: a long list takes them
+//   (the pane menu, task 11b, ruling M2-R23).
 import type { GridCommand } from '~/dom/bridge/protocol'
 
-export type RemoteKey = 'up' | 'down' | 'left' | 'right' | 'select' | 'back' | 'playPause' | 'menu'
+export type RemoteKey =
+  | 'up'
+  | 'down'
+  | 'left'
+  | 'right'
+  | 'select'
+  | 'back'
+  | 'playPause'
+  | 'menu'
+  /** The channel keys, where the remote has them: a page in a long list (task 11b, M2-R23). */
+  | 'pageUp'
+  | 'pageDown'
 
 export type RemoteMode =
   | { kind: 'grid' }
@@ -148,6 +161,8 @@ const KEYS: Readonly<Record<string, RemoteKey>> = {
   select: 'select',
   playPause: 'playPause',
   menu: 'menu',
+  channelUp: 'pageUp',
+  channelDown: 'pageDown',
 }
 
 /**

@@ -41,6 +41,11 @@ export type GridState = {
   maximized: string | null
   cells: CellRect[]
   viewport: { w: number; h: number } | null
+  /**
+   * The panes the page's last layout made for native to fill (a TV layout, task 11b); null when its
+   * last layout event named none.
+   */
+  fill: string[] | null
   catalog: Catalog | null
   dropped: PaneDropped[]
   /** The panes whose web chart settings the page could not apply in full (ready). */
@@ -89,6 +94,7 @@ export const EMPTY_GRID: Omit<GridState, 'pick' | 'gridLines'> = {
   maximized: null,
   cells: [],
   viewport: null,
+  fill: null,
   catalog: null,
   dropped: [],
   settingsRefused: [],
@@ -129,7 +135,12 @@ export const useGridStore = create<GridStore>()((set) => ({
         // the page's answer to native's ask; an answer to an older ask leaves the newer one standing
         return set((s) => ({ active: e.id, asked: s.asked === e.id ? null : s.asked }))
       case 'layout': {
-        const shown = { cells: e.cells, maximized: e.maximized, viewport: e.viewport }
+        const shown = {
+          cells: e.cells,
+          maximized: e.maximized,
+          viewport: e.viewport,
+          fill: e.fill ?? null,
+        }
         // While a pane is maximized the page lists that cell alone: the grid's panes are as they were.
         if (e.maximized !== null) return set(shown)
         const ids = e.cells.map((c) => c.id)

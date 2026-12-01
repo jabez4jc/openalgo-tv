@@ -46,6 +46,14 @@
 // The bar countdown (task 11a): a pane's countdown to its bar's close, where the web turned it on,
 // shows only while its market is in session (countdown.ts): the page switches it off when it puts a
 // closed pane's polls right, and on again in session; a snapshot keeps the web's countdown on.
+//
+// A layout pick keeps the TV's chart choices (task 11b, owner's TV 2026-12-01): the panes a smaller
+// layout drops are kept off screen (`hidden`, at most MAX_GRID_PANES, the latest to go first) and a
+// larger layout brings them back (commands.ts). They go with each snapshot, so the TV's desk keeps
+// them, and come back with `grid.init` (filtered as the workspace is: what this TV cannot run is
+// left out, and each links with no other pane). The `layout` event after a TV layout comes once the
+// panes it made are said, and names the ones native is to fill. Native's `snapshot` command sends
+// the snapshot at once.
 import { type DataFeed, type OpenAlgoLiveDataFeed, registeredIndicators } from 'openalgo-charts'
 import { type ChartGrid, type ChartGridCell, createChartGrid } from 'openalgo-charts/widget'
 import {
@@ -57,6 +65,7 @@ import {
   type GridInit,
   type GridReady,
   type JSONValue,
+  MAX_GRID_PANES,
   MAX_SNAPSHOT_CHARS,
   type PaneDropped,
 } from '~/dom/bridge/protocol'
@@ -180,6 +189,37 @@ function setOtherDrawings(grid: ChartGrid, drawings: GridInit['drawings']) {
   }
 }
 
+/**
+ * The panes the TV's desk kept off screen (task 11b), as this page can bring them back: filtered as
+ * the workspace is (a study this TV cannot run, an interval the server no longer offers, a chart
+ * type it lacks), each in no link group, at most MAX_GRID_PANES; none for anything else.
+ */
+function keptOffScreen(
+  panes: unknown,
+  setup: ChartSetupInit | null,
+  reg: Registration,
+  intervals: readonly string[],
+): Array<{ [k: string]: JSONValue }> {
+  if (!Array.isArray(panes)) return []
+  const valid = panes
+    .filter(
+      (p): p is Record<string, unknown> =>
+        isObj(p) &&
+        typeof p.id === 'string' &&
+        typeof p.symbol === 'string' &&
+        typeof p.exchange === 'string' &&
+        isObj(p.chart),
+    )
+    .slice(0, MAX_GRID_PANES)
+  const filtered = filterWorkspace({ panes: valid, sync: {} }, setup, reg, intervals).workspace
+  const out = Array.isArray(filtered?.panes) ? filtered.panes : []
+  return out.flatMap((p) => {
+    if (!isObj(p)) return []
+    const { linkGroup: _none, ...pane } = p
+    return [pane as { [k: string]: JSONValue }]
+  })
+}
+
 export type GridPage = { setScheme(scheme: Scheme): void; dispose(): void }
 
 export function openGridPage(
@@ -220,6 +260,13 @@ export function openGridPage(
   let gridLines: boolean | null = null
   // The snapshot due after the pane menu's last change.
   let snapshotTimer: ReturnType<typeof setTimeout> | null = null
+  // The panes a smaller layout took off the grid, kept to come back, the next first (task 11b).
+  let hidden: Array<{ [k: string]: JSONValue }> = []
+  // A TV layout is laid out: the `layout` event waits for the panes it made (task 11b).
+  let holding = 0
+  let layoutDue = false
+  // The panes the last TV layout made that wait for native's fill, for its `layout` event.
+  let toFill: string[] | null = null
   // The panes' countdowns, off while their market is closed (task 11a).
   const countdowns = createCountdowns()
   // The remote inside a pane. An older page that failed is said once, as that pane's error: the
@@ -406,11 +453,20 @@ export function openGridPage(
     }
   }
 
-  /** The cells native's overlays sit on: every one, or the maximized one alone. */
+  /**
+   * The cells native's overlays sit on: every one, or the maximized one alone. Held while a TV
+   * layout is laid out, and then sent once, naming the panes it made for native to fill.
+   */
   function sendLayout() {
+    if (holding > 0) {
+      layoutDue = true
+      return
+    }
     const g = grid
     if (g === null || g.isDestroyed || disposed) return
     const maxed = g.maximized()
+    const fill = toFill
+    toFill = null
     send({
       v: 1,
       kind: 'event',
@@ -421,52 +477,97 @@ export function openGridPage(
         .map(rectOf),
       maximized: maxed,
       viewport: { w: px(window.innerWidth), h: px(window.innerHeight) },
+      ...(fill === null ? {} : { fill }),
     })
   }
   const onResize = () => sendLayout()
   window.addEventListener('resize', onResize)
 
   /**
-   * The grid's workspace, SNAPSHOT_MS after the pane menu's last change: sent when its JSON is at
-   * most MAX_SNAPSHOT_CHARS, else not at all. A countdown the page has off while a market is
-   * closed is the web's in it (task 11a).
+   * The grid's workspace now, as the TV keeps it: plain JSON, with the web's countdown where the
+   * page has it off while a market is closed (task 11a). Null when there is none to read.
    */
+  function workspaceNow(): { [k: string]: JSONValue } | null {
+    const g = grid
+    if (g === null || g.isDestroyed || disposed) return null
+    let workspace: { [k: string]: JSONValue }
+    try {
+      workspace = JSON.parse(JSON.stringify(g.getWorkspace())) as { [k: string]: JSONValue }
+    } catch {
+      return null
+    }
+    const off = g
+      .cells()
+      .filter((cell) => !cell.widget.isDestroyed && countdowns.hidden(cell.widget.chart))
+      .map((cell) => cell.id)
+    keepCountdowns(workspace, new Set(off))
+    return workspace
+  }
+
+  /**
+   * The grid's snapshot: its workspace and the panes kept off screen, sent when their JSON is at
+   * most MAX_SNAPSHOT_CHARS, else not at all.
+   */
+  function snapshot() {
+    if (snapshotTimer !== null) clearTimeout(snapshotTimer)
+    snapshotTimer = null
+    const workspace = workspaceNow()
+    if (workspace === null) return
+    const kept = hidden.length > 0 ? { hidden: [...hidden] } : {}
+    if (JSON.stringify({ workspace, ...kept }).length > MAX_SNAPSHOT_CHARS) return
+    send({ v: 1, kind: 'event', name: 'snapshot', workspace, ...kept })
+  }
+
+  /** The snapshot, SNAPSHOT_MS after the pane menu's last change. */
   function snapshotSoon() {
     if (snapshotTimer !== null) clearTimeout(snapshotTimer)
-    snapshotTimer = setTimeout(() => {
-      snapshotTimer = null
-      const g = grid
-      if (g === null || g.isDestroyed || disposed) return
-      let workspace: { [k: string]: JSONValue }
-      try {
-        workspace = JSON.parse(JSON.stringify(g.getWorkspace())) as { [k: string]: JSONValue }
-      } catch {
-        return
-      }
-      const off = g
-        .cells()
-        .filter((cell) => !cell.widget.isDestroyed && countdowns.hidden(cell.widget.chart))
-        .map((cell) => cell.id)
-      keepCountdowns(workspace, new Set(off))
-      if (JSON.stringify(workspace).length > MAX_SNAPSHOT_CHARS) return
-      send({ v: 1, kind: 'event', name: 'snapshot', workspace })
-    }, SNAPSHOT_MS)
+    snapshotTimer = setTimeout(snapshot, SNAPSHOT_MS)
   }
 
   /** Native's side of a command: the panes a layout made or a fill changed, as they load now. */
   const commandPage: CommandPage = {
     grid: () => grid,
     stillActive: (id) => send({ v: 1, kind: 'event', name: 'active', id }),
-    made(cells) {
+    made(cells, fill) {
       if (gridLines !== null) applyGridLines(cells, gridLines)
       for (const cell of cells) {
         statuses.set(cell.id, { status: 'loading' })
         void watch(cell)
         send({ v: 1, kind: 'event', name: 'pane', pane: paneInfo(cell, statusOf(cell)) })
       }
+      toFill = [...fill]
+      // the layout it changed says so, even when nothing else moved it (no event is due)
+      layoutDue = true
       applyLiveSoon()
       snapshotSoon()
     },
+    paneStates() {
+      const panes = workspaceNow()?.panes
+      const out = new Map<string, { [k: string]: JSONValue }>()
+      if (!Array.isArray(panes)) return out
+      for (const p of panes) {
+        if (isObj(p) && typeof p.id === 'string') out.set(p.id, p as { [k: string]: JSONValue })
+      }
+      return out
+    },
+    hide(panes) {
+      const off = panes.map(({ linkGroup: _none, ...pane }) => pane as { [k: string]: JSONValue })
+      hidden = [...off, ...hidden].slice(0, MAX_GRID_PANES)
+    },
+    unhide: () => hidden.shift(),
+    hold(fn) {
+      holding += 1
+      try {
+        return fn()
+      } finally {
+        holding -= 1
+        if (holding === 0 && layoutDue) {
+          layoutDue = false
+          sendLayout()
+        }
+      }
+    },
+    snapshotNow: snapshot,
     filled(cells) {
       for (const cell of cells) {
         statuses.set(cell.id, { status: 'loading' })
@@ -522,6 +623,7 @@ export function openGridPage(
     calendars = options.sessionCalendar
     if (pendingCalendars) calendars.replace(pendingCalendars)
     const filtered = filterWorkspace(init.workspace, setup, reg, options.intervals ?? [])
+    hidden = keptOffScreen(init.hidden, setup, reg, options.intervals ?? [])
     // What was left out of the web's layout, once that layout is the one on screen.
     const dropped: PaneDropped[] = []
     // The panes whose web chart settings the library refused a field of.

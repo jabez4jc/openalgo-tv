@@ -111,6 +111,19 @@ const snapshotWorkspace = z.custom<Record<string, JSONValue>>((x) => {
   }
 }, 'workspace')
 
+/**
+ * The panes a smaller layout hid (task 11b): at most MAX_GRID_PANES workspace panes, whose JSON is
+ * at most MAX_SNAPSHOT_CHARS long.
+ */
+const snapshotHidden = z.custom<Array<Record<string, JSONValue>>>((x) => {
+  if (!Array.isArray(x) || x.length > MAX_GRID_PANES || !x.every(isPlainObject)) return false
+  try {
+    return JSON.stringify(x).length <= MAX_SNAPSHOT_CHARS
+  } catch {
+    return false
+  }
+}, 'hidden')
+
 // A path stays on the API host: absolute, no scheme, no parent step, no empty segment, no backslash.
 const path = z
   .string()
@@ -286,12 +299,14 @@ const eventMsg = z.discriminatedUnion('name', [
     cells: z.array(cellRect).max(MAX_GRID_PANES),
     maximized: id.nullable(),
     viewport: z.strictObject({ w: px, h: px }),
+    fill: z.array(id).max(MAX_GRID_PANES).optional(),
   }),
   z.strictObject({
     v,
     kind: z.literal('event'),
     name: z.literal('snapshot'),
     workspace: snapshotWorkspace,
+    hidden: snapshotHidden.optional(),
   }),
   z.strictObject({
     v,

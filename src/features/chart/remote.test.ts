@@ -182,8 +182,18 @@ describe('keyOf', () => {
   })
 
   test('what is not a remote key the chart uses is nothing', () => {
-    for (const eventType of ['focus', 'blur', 'channelUp', 'info', 'longSelect', '']) {
+    for (const eventType of ['focus', 'blur', 'info', 'longSelect', 'longChannelUp', '']) {
       expect(keyOf({ eventType, eventKeyAction: 0 })).toBeNull()
+    }
+  })
+
+  test('the channel keys are Page Up and Page Down (task 11b, ruling M2-R23), which the chart passes on', () => {
+    expect(keyOf({ eventType: 'channelUp', eventKeyAction: 0 })).toBe('pageUp')
+    expect(keyOf({ eventType: 'channelDown', eventKeyAction: 0 })).toBe('pageDown')
+    expect(keyOf({ eventType: 'channelDown', eventKeyAction: 1 })).toBeNull()
+    // in the grid and inside a pane they are not the chart's: a long list (the pane menu) takes them
+    for (const s of [grid('p1'), inPane('p1')]) {
+      expect(onRemoteKey(s, 'pageDown')).toMatchObject({ state: s, commands: [], handled: false })
     }
   })
 

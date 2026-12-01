@@ -348,3 +348,81 @@ test('Back closes the menu', async () => {
   expect(onClose).toHaveBeenCalledTimes(1)
   expect(posted).toEqual([])
 })
+
+test('the panes the page brought back from the ones a smaller layout hid keep what they show: only the panes it names to fill are filled, and what the others show is not filled again (task 11b)', async () => {
+  // 1 x 1 over a 2 x 2 the TV had: p0 CRUDEOIL on screen, three panes kept off screen by the page
+  seed({
+    panes: { p0: pane('p0', 'CRUDEOIL18DEC26FUT', 'MCX') },
+    order: ['p0'],
+    cells: [rect('p0', 0)],
+    tvLayout: '1x1',
+    web: { panes: [{ exchange: 'NFO', symbol: 'NIFTY29DEC26FUT' }], interval: '15m' },
+  })
+  controls.post.mockImplementation((c: GridCommand) => {
+    posted.push(c)
+    if (c.op !== 'setLayout') return
+    void Promise.resolve().then(() => {
+      const store = useGridStore.getState()
+      // the page brought two back (its pane events come before its layout), and names the third
+      // as the one a fill is for
+      store.fromEvent({
+        v: 1,
+        kind: 'event',
+        name: 'pane',
+        pane: pane('p4', 'NIFTY29DEC26FUT', 'NFO'),
+      })
+      store.fromEvent({ v: 1, kind: 'event', name: 'pane', pane: pane('p5', 'NIFTY', 'NSE_INDEX') })
+      store.fromEvent({
+        v: 1,
+        kind: 'event',
+        name: 'pane',
+        pane: pane('p6', 'CRUDEOIL18DEC26FUT', 'MCX'),
+      })
+      store.fromEvent({
+        v: 1,
+        kind: 'event',
+        name: 'layout',
+        cells: ['p0', 'p4', 'p5', 'p6'].map(rect),
+        maximized: null,
+        viewport: VIEWPORT,
+        fill: ['p6'],
+      })
+    })
+  })
+  await open()
+  await press('layout-2x2')
+  expect(posted).toEqual([
+    { op: 'setLayout', preset: '2x2' },
+    {
+      op: 'fill',
+      // not NIFTY FUT or NIFTY again (the panes brought back show them): BANKNIFTY
+      cells: [
+        { pane: 'p6', inst: { exchange: 'NSE_INDEX', symbol: 'BANKNIFTY' }, interval: '15m' },
+      ],
+    },
+  ])
+  expect(useGridStore.getState().tvLayout).toBe('2x2')
+  expect(chartSync.tvChanges).toBe(1)
+})
+
+test('the page brought every made pane back: nothing is filled (task 11b)', async () => {
+  controls.post.mockImplementation((c: GridCommand) => {
+    posted.push(c)
+    if (c.op !== 'setLayout') return
+    void Promise.resolve().then(() =>
+      useGridStore.getState().fromEvent({
+        v: 1,
+        kind: 'event',
+        name: 'layout',
+        cells: ['p0', 'p4'].map(rect),
+        maximized: null,
+        viewport: VIEWPORT,
+        fill: [],
+      }),
+    )
+  })
+  await open()
+  await press('layout-2h')
+  expect(posted).toEqual([{ op: 'setLayout', preset: '1x2' }])
+  expect(useGridStore.getState().tvLayout).toBe('2h')
+})

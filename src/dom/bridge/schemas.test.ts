@@ -335,6 +335,21 @@ test('a snapshot is a workspace object of at most MAX_SNAPSHOT_CHARS characters 
   expect(parseDomToNative(event({ name: 'snapshot', workspace: cyclic })).success).toBe(false)
 })
 
+test('a snapshot may carry the panes a smaller layout hid, and a layout the panes it made to fill (task 11b)', () => {
+  const hiddenPane = { id: 'p1', symbol: 'GOLD05FEB27FUT', exchange: 'MCX', interval: '15m' }
+  expect(ok(event({ name: 'snapshot', workspace: {}, hidden: [hiddenPane] }))).toBe(true)
+  expect(ok(event({ name: 'snapshot', workspace: {}, hidden: [] }))).toBe(true)
+  for (const hidden of [null, {}, ['x'], [[]], Array.from({ length: 9 }, () => hiddenPane)])
+    expect(ok(event({ name: 'snapshot', workspace: {}, hidden }))).toBe(false)
+  const big = { pad: 'x'.repeat(MAX_SNAPSHOT_CHARS) }
+  expect(ok(event({ name: 'snapshot', workspace: {}, hidden: [big] }))).toBe(false)
+  const layout = { name: 'layout', cells: [], maximized: null, viewport: { w: 1, h: 1 } }
+  expect(ok(event({ ...layout, fill: ['p4', 'p5'] }))).toBe(true)
+  expect(ok(event({ ...layout, fill: [] }))).toBe(true)
+  for (const fill of [null, [''], [1], Array.from({ length: 9 }, (_, i) => `p${i}`)])
+    expect(ok(event({ ...layout, fill }))).toBe(false)
+})
+
 test('size limits hold', () => {
   const send = { v: 1, kind: 'socket', sid: 1, op: 'send' }
   expect(ok({ ...send, data: 'x'.repeat(65_536) })).toBe(true)

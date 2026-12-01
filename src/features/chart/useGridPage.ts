@@ -39,7 +39,7 @@
 //   a layout or a fill) is the TV's change: kept in memory and written as this profile's desk with
 //   the layout picked and the web setup the page was built from (`base`). `markTvChange` writes the
 //   desk again with the layout picked now, once the page has sent a workspace.
-// - Sync now (`syncNow`, also Settings' and the sync line's) and Web layout let the desk go. While
+// - Sync now (`syncNow`, also Settings' and the sync line's) lets the desk go. While
 //   Sync now runs, the page made before it keeps nothing and tells chart sync of nothing (its
 //   changes are only held), so a newer web setup is applied over it. The page is built again over
 //   the web's setup by chart sync's epoch, or, when that does not move, once Sync now has run, if
@@ -47,6 +47,12 @@
 //   desk stays (tvDesk.ts): the page stays as it is, says again that it shows the TV's changes and
 //   keeps the ones it held (fix round 1, finding 2). Either way a page that stays keeps the TV's
 //   changes again from then on (fix round 1, finding 1).
+// - Web layout keeps the TV's chart choices (task 11b, owner's TV 2026-12-01: it used to drop them
+//   as Sync now does). It asks the page for its snapshot now (at most SNAPSHOT_FLUSH_MS), puts the
+//   web's arrangement over it with the TV's panes in it (layouts.ts webArrangement), keeps that as
+//   the desk with its layout `web`, and builds the page again from it. Each snapshot carries the
+//   panes a smaller layout hid (`hidden`), the desk keeps them, and the next page's init brings
+//   them, so a larger layout shows them again after an app open too.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   type DeskBase,
@@ -75,7 +81,7 @@ import type { ChartSources } from '~/market/chart/sources'
 import { GONE_COPY, TIMEOUT_COPY } from './copy'
 import { readGridLines } from './gridLines'
 import { EMPTY_GRID, useGridStore } from './gridStore'
-import { webLayoutOf } from './layouts'
+import { webArrangement, webLayoutOf } from './layouts'
 import {
   asEntry,
   createTvDesk,
@@ -100,6 +106,8 @@ export const FALLBACK_INST: Inst = Object.freeze({ exchange: 'NSE_INDEX', symbol
 export const GONE_RELOAD_MS = 60_000
 /** The base of a page with no web setup from chart sync: nothing saved on the web. */
 const NO_BASE: DeskBase = Object.freeze({ revision: 0, storeId: null, at: null })
+/** How long Web layout waits for the page's snapshot before it goes on with the last one (task 11b). */
+export const SNAPSHOT_FLUSH_MS = 1_000
 /** At most one line per 10 s for the errors a page reports. */
 const ERROR_LOG_EVERY_MS = 10_000
 
@@ -145,6 +153,8 @@ type Page = {
   entry?: DeskEntry | null
   /** It shows the TV's changes: built from the desk, or changed on the TV since. */
   changed?: boolean
+  /** Once its init went: the web's workspace on the TV's grid (projected), null for none. */
+  web?: { [k: string]: JSONValue } | null
 }
 const newPage = (n: number, epoch: number): Page => {
   const r = useDeskResets.getState()
@@ -183,8 +193,11 @@ export type GridPage = {
   markTvChange(): void
   /** Sync now: the TV's desk goes, and the page is built again over the web's setup. */
   syncNow(): Promise<void>
-  /** The Layout menu's Web layout: the TV's desk goes, and the page is built over the web's setup. */
-  webLayout(): void
+  /**
+   * The Layout menu's Web layout: the web's arrangement with the TV's chart choices in it, kept as
+   * the desk, and the page built again from it (task 11b).
+   */
+  webLayout(): Promise<void>
 }
 
 export function useGridPage(): GridPage {
@@ -233,6 +246,8 @@ export function useGridPage(): GridPage {
   const replacing = useRef<Page | null>(null)
   /** When a page was last built again by itself after its renderer was lost. */
   const lastGoneReload = useRef(Number.NEGATIVE_INFINITY)
+  /** Web layout waits for the page's next snapshot (task 11b). */
+  const snapshotWaits = useRef<Array<() => void>>([])
   /** The sign-in this profile's desk belongs to. */
   const signIn = s.profile.get().auth?.signedInAt ?? 0
   const signInRef = useRef(signIn)
@@ -298,7 +313,9 @@ export function useGridPage(): GridPage {
         p.changed = true
         if (keeps(p)) sync?.markTvChange(p.base)
         const layout = useGridStore.getState().tvLayout
-        keepEntry(p, { base: p.base ?? NO_BASE, workspace: e.workspace, layout })
+        const hidden = e.hidden !== undefined && e.hidden.length > 0 ? { hidden: e.hidden } : {}
+        keepEntry(p, { base: p.base ?? NO_BASE, workspace: e.workspace, layout, ...hidden })
+        for (const done of snapshotWaits.current.splice(0)) done()
         return
       }
       default:
@@ -449,8 +466,11 @@ export function useGridPage(): GridPage {
         fallback: { ...FALLBACK_INST },
         setup: prepared?.setup ?? null,
         gridLines: p.gridLines ?? null,
+        // the panes the TV's desk keeps off screen, for a larger layout (task 11b)
+        ...(desk?.hidden !== undefined && desk.hidden.length > 0 ? { hidden: desk.hidden } : {}),
       }
       p.base = desk?.base ?? prepared?.base ?? NO_BASE
+      p.web = grid?.workspace ?? null
       p.entry = desk
       p.changed = desk !== null
       push(GRID_TOPICS.init, init)
@@ -542,13 +562,58 @@ export function useGridPage(): GridPage {
 
   const syncNow = useCallback(() => syncNowFromWeb(sync, s.storage), [sync, s])
 
-  const webLayout = useCallback(() => {
-    const n = startDeskReset()
-    void deleteTvDesk(s.storage)
-    sync?.clearTvChange()
+  /** The page's snapshot now: the next one it sends, or nothing new after SNAPSHOT_FLUSH_MS. */
+  const freshSnapshot = useCallback(
+    () =>
+      new Promise<void>((resolve) => {
+        const t = setTimeout(() => {
+          snapshotWaits.current = snapshotWaits.current.filter((w) => w !== done)
+          resolve()
+        }, SNAPSHOT_FLUSH_MS)
+        const done = () => {
+          clearTimeout(t)
+          resolve()
+        }
+        snapshotWaits.current.push(done)
+        if (sent.current.init) push(GRID_TOPICS.command, { op: 'snapshot' } satisfies GridCommand)
+      }),
+    [push],
+  )
+
+  const webLayout = useCallback(async () => {
+    const p = pageRef.current
+    await freshSnapshot()
+    // a new page (an app open, Sync now) has the grid now: it is built as that one asked
+    if (pageRef.current !== p || replacing.current === p) return
+    const entry = p.entry
+    if (entry === null || entry === undefined || !keeps(p)) {
+      // nothing of the TV's reached native (or Sync now is replacing it): the web's setup
+      log.warn('chart', "Web layout had no snapshot of the TV's chart: the web's setup is shown")
+      const n = startDeskReset()
+      void deleteTvDesk(s.storage)
+      sync?.clearTvChange()
+      reload()
+      settleDeskReset(n)
+      return
+    }
+    // the web's arrangement, the TV's chart choices in it: still the TV's change (task 11b)
+    const next = webArrangement(
+      { workspace: entry.workspace, hidden: entry.hidden ?? [] },
+      p.web ?? null,
+    )
+    const desk: DeskEntry = {
+      base: entry.base,
+      workspace: next.workspace as DeskEntry['workspace'],
+      layout: 'web',
+      ...(next.hidden.length > 0
+        ? { hidden: next.hidden as NonNullable<DeskEntry['hidden']> }
+        : {}),
+    }
+    p.changed = true
+    keepEntryRef.current(p, desk)
+    sync?.markTvChange(p.base)
     reload()
-    settleDeskReset(n)
-  }, [sync, s, reload])
+  }, [freshSnapshot, sync, s, reload])
 
   const post = useCallback(
     (c: GridCommand) => {

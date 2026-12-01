@@ -26,16 +26,26 @@
 // rect could not be reached from Reload with Down (task 7b, fix round 1).
 //
 // Select on a pane's overlay enters it (task 8, `onEnter`): while `entered` names it, that pane
-// alone is focusable here, as one view inside a focus guide that traps all four directions, so the
-// remote's arrows scroll and zoom it instead of moving the focus. Select on it is `onEnteredPress`
-// (the pane menu, task 9a); Back leaves it (the screen's remote). The entered pane's ring is wider
-// and in the theme's accent blue (task 9a), so entering shows; a new `focusKey` makes its view
-// again, so it takes the focus back when the pane menu closes. The cover tells the screen when it
-// takes the focus (`onCoverFocus`, task 9a), so the remote and the hint line know where it is.
+// alone is focusable here, and its arrows scroll and zoom it instead of moving the focus. Select on
+// it is `onEnteredPress` (the pane menu, task 9a); Back leaves it (the screen's remote). The entered
+// pane's ring is wider and in the theme's accent blue (task 9a), so entering shows; a new
+// `focusKey` makes its view again, so it takes the focus back when the pane menu closes. The cover
+// tells the screen when it takes the focus (`onCoverFocus`, task 9a), so the remote and the hint
+// line know where it is.
+//
+// The entered pane is its own overlay, the very view that has the focus (task 11b, the owner's TV
+// 2026-12-01: OK on a pane did nothing). Entering used to put a new view in a focus guide in its
+// place: the focused overlay went, Android gave the focus to the first focusable on screen (the top
+// bar's symbol) before the new view took it, and the remote, told the focus was on the top bar and
+// then on the pane, was back in the grid. Now the overlay stays: the other panes' overlays go (they
+// have no focus to lose), and the entered one names itself as its native next focus in all four
+// directions (`nextFocus*`), so the focus engine keeps the focus on it. Back leaves it the same
+// way: the overlay keeps the focus, and the others come back.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { type HostInstance, StyleSheet, TVFocusGuideView, type ViewStyle } from 'react-native'
+import { type HostInstance, type StyleProp, StyleSheet, type ViewStyle } from 'react-native'
 import { useTheme } from '~/ui/theme'
 import { Focusable } from '~/ui/tv/Focusable'
+import { nativeTag } from '~/ui/tv/nativeTag'
 import { useGridControls } from './controls'
 import { homePane, useGridStore } from './gridStore'
 import { type OverlayRect, overlayRects } from './overlay'
@@ -108,31 +118,21 @@ export function PaneOverlay({
     return { left: r.left, top, width: r.width, height: Math.max(0, r.height - (top - r.top)) }
   }
 
-  if (entered !== null) {
-    const r = rects.find((x) => x.id === entered)
+  // the pane the remote is in, with no cell reported for it: one view over the whole chart
+  if (entered !== null && !rects.some((r) => r.id === entered)) {
     return (
-      <TVFocusGuideView
-        testID={`pane-trap-${entered}`}
-        trapFocusUp
-        trapFocusDown
-        trapFocusLeft
-        trapFocusRight
-        style={r === undefined ? [styles.cover, { top: insetTop }] : [styles.cell, placed(r)]}
-      >
-        <Focusable
-          key={focusKey}
-          testID={`pane-entered-${entered}`}
-          preferred
-          grow={false}
-          ringWidth={ENTERED_RING}
-          ringColor={theme.entered}
-          onPress={onEnteredPress}
-          onFocus={() => onPaneFocus(entered)}
-          style={styles.cover}
-        >
-          {null}
-        </Focusable>
-      </TVFocusGuideView>
+      <PaneCell
+        key={`${entered}:${focusKey}`}
+        pane={entered}
+        home
+        inside
+        ring={theme.entered}
+        onEnter={onEnter}
+        onEnteredPress={onEnteredPress}
+        onFocus={onPaneFocus}
+        onView={onPaneView}
+        style={[styles.cover, { top: insetTop }]}
+      />
     )
   }
 
@@ -168,26 +168,39 @@ export function PaneOverlay({
   }
   return (
     <>
-      {rects.map((r) => (
-        <PaneCell
-          key={`${r.id}:${focusKey}`}
-          pane={r.id}
-          home={!coverLeft && r.id === home}
-          onEnter={onEnter}
-          onFocus={onFocus}
-          onView={onPaneView}
-          style={placed(r)}
-        />
-      ))}
+      {rects
+        .filter((r) => entered === null || r.id === entered)
+        .map((r) => (
+          <PaneCell
+            key={`${r.id}:${focusKey}`}
+            pane={r.id}
+            // the pane the remote is in takes the focus back when its view is made again
+            home={r.id === entered || (!coverLeft && r.id === home)}
+            inside={r.id === entered}
+            ring={theme.entered}
+            onEnter={onEnter}
+            onEnteredPress={onEnteredPress}
+            onFocus={onFocus}
+            onView={onPaneView}
+            style={[styles.cell, placed(r)]}
+          />
+        ))}
     </>
   )
 }
 
-/** One pane's overlay, preferred or not as it is made, never after. */
+/**
+ * One pane's overlay, preferred or not as it is made, never after. While the remote is `inside` it,
+ * it is the same view with a wider ring in `ring`, Select is `onEnteredPress`, and it names its own
+ * native tag as its next focus in all four directions: the focus engine keeps the focus on it.
+ */
 function PaneCell({
   pane,
   home,
+  inside = false,
+  ring,
   onEnter,
+  onEnteredPress,
   onFocus,
   onView,
   style,
@@ -195,32 +208,45 @@ function PaneCell({
   pane: string
   /**
    * This is the home pane as the overlay is made, and the focus is the chart's to give (not left
-   * on the top bar or the chart tools while the cover held it).
+   * on the top bar or the chart tools while the cover held it); or the pane the remote is in.
    */
   home: boolean
+  inside?: boolean
+  ring: string
   onEnter: (pane: string) => void
+  onEnteredPress: () => void
   onFocus: (pane: string) => void
   onView: PaneViewListener
-  style: ViewStyle
+  style: StyleProp<ViewStyle>
 }) {
   const [preferred] = useState(home)
+  /** Its own native tag, once its view is made: its next focus every way while it is entered. */
+  const [self, setSelf] = useState<number | undefined>(undefined)
   const ref = useCallback(
     (view: HostInstance | null) => {
       if (view === null) return
+      setSelf(nativeTag(view))
       onView(pane, view, true)
       return () => onView(pane, view, false)
     },
     [pane, onView],
   )
+  const trap = inside ? self : undefined
   return (
     <Focusable
       ref={ref}
-      testID={`pane-overlay-${pane}`}
+      testID={inside ? `pane-entered-${pane}` : `pane-overlay-${pane}`}
       preferred={preferred}
       grow={false}
-      onPress={() => onEnter(pane)}
+      ringWidth={inside ? ENTERED_RING : undefined}
+      ringColor={inside ? ring : undefined}
+      nextFocusUp={trap}
+      nextFocusDown={trap}
+      nextFocusLeft={trap}
+      nextFocusRight={trap}
+      onPress={inside ? onEnteredPress : () => onEnter(pane)}
       onFocus={() => onFocus(pane)}
-      style={[styles.cell, style]}
+      style={style}
     >
       {null}
     </Focusable>

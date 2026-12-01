@@ -66,7 +66,12 @@ import { useGridStore } from './gridStore'
 import { PANE_NOTICE_HEIGHT } from './PaneNotice'
 import { TV_DESK_NAME } from './tvDesk'
 import { KEEP_AWAKE_TAG } from './useChartKeepAwake'
-import { GONE_RELOAD_MS, GRID_READY_TIMEOUT_MS, SOURCE_WAIT_MS } from './useGridPage'
+import {
+  GONE_RELOAD_MS,
+  GRID_READY_TIMEOUT_MS,
+  SNAPSHOT_FLUSH_MS,
+  SOURCE_WAIT_MS,
+} from './useGridPage'
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() }
 /** Whether the chart is the screen in front; Settings over it takes the focus. */
@@ -1476,27 +1481,88 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     await event({ name: 'active', id })
   }
 
-  test('Select on p1 traps focus in p1 and shows the hint', async () => {
+  /**
+   * Android TV's focus as react-native-tvos 0.88.1 drives it (a fake engine; task 11b). OK is
+   * KEYCODE_DPAD_CENTER: a key down and a key up to the JS listeners (useTVEventHandler, with key
+   * down events on), and a press in and a press out on the focused view (ReactViewGroup.onKeyDown
+   * and onKeyUp: a Pressable's onPress comes with the press out). A focused view that goes leaves
+   * the focus to Android, which gives it to the first focusable on screen (the top bar's symbol);
+   * a view made preferred then takes it. Both focus events reach JS after the native frame, one
+   * after the other, before React draws again.
+   */
+  const engine: { on: ReturnType<typeof screen.getByTestId> | null } = { on: null }
+  const isMounted = (el: unknown) => screen.queryAllByTestId(/./).includes(el as never)
+  const preferredNow = () =>
+    screen.queryAllByTestId(/./).filter((n) => n.props.hasTVPreferredFocus === true)
+  async function focusOn(id: string) {
+    engine.on = screen.getByTestId(id)
+    await fireEvent(engine.on, 'focus')
+    await settle()
+  }
+  async function okKey() {
+    const el = engine.on
+    if (el === null) throw new Error('nothing has the focus')
+    const before = new Set(preferredNow())
+    await tv('select', 0)
+    await act(async () => el.props.onPressIn?.({ nativeEvent: {} }))
+    await tv('select', 1)
+    await act(async () => el.props.onPressOut?.({ nativeEvent: {} }))
+    await settle()
+    const made = preferredNow().filter((n) => !before.has(n))
+    const lost = !isMounted(el)
+    if (!lost && made.length === 0) return
+    const first = screen.getByTestId('topbar-symbol')
+    const next = made.at(-1) ?? null
+    await act(async () => {
+      if (lost) first.props.onFocus?.({ nativeEvent: {} })
+      next?.props.onFocus?.({ nativeEvent: {} })
+    })
+    await settle()
+    engine.on = next ?? (lost ? first : el)
+  }
+
+  test('OK on a focused pane in the grid enters it, and OK inside opens the pane menu: real key events, the focus never leaves the pane (task 11b)', async () => {
+    await readyOnFour('p0')
+    await focusPane('p1')
+    await focusOn('pane-overlay-p1')
+    expect(hint()).toBe(gridHint({ top: true, bottom: false }))
+    const overlay = screen.getByTestId('pane-overlay-p1')
+    await okKey()
+    // inside p1: its own overlay is the view that has the focus, and it keeps it
+    expect(hint()).toBe(PANE_HINT)
+    expect(screen.getByTestId('pane-entered-p1')).toBe(overlay)
+    expect(engine.on).toBe(overlay)
+    // OK again: the pane menu, the focus in it
+    await okKey()
+    expect(screen.getByTestId('pane-menu')).toBeTruthy()
+    expect(engine.on?.props.testID).toBe('pane-menu-symbol')
+    expect(hint()).toBe(HINT_COPY.menu)
+  })
+
+  test('Select on p1 traps focus in p1 and shows the hint: its own overlay, never a new view, names itself as the next focus every way (task 11b)', async () => {
     await readyOnFour('p0')
     // a top-row pane of 2 x 2 (task 9a: the hint is true for the pane's place)
     expect(hint()).toBe(gridHint({ top: true, bottom: false }))
     expect(gridHint({ top: true, bottom: false })).toBe('OK: open chart · Down: move · Up: top bar')
     expect(HINT_COPY.grid).toBe('OK: open chart · Down: chart tools · Up: top bar')
     await focusPane('p1')
+    const overlay = screen.getByTestId('pane-overlay-p1')
     await press('pane-overlay-p1')
-    // the pane's one focusable view, inside a guide that keeps the focus in all four directions
-    const trap = screen.getByTestId('pane-trap-p1')
-    expect(trap.props).toMatchObject({
-      trapFocusUp: true,
-      trapFocusDown: true,
-      trapFocusLeft: true,
-      trapFocusRight: true,
-    })
+    // the pane's one focusable view: the overlay that had the focus, so the focus never leaves it
     const inside = screen.getByTestId('pane-entered-p1')
-    expect(inside.props.hasTVPreferredFocus).toBe(true)
+    expect(inside).toBe(overlay)
     expect(screen.getAllByTestId(/^pane-entered-/)).toHaveLength(1)
+    // the focus engine keeps the focus on it in all four directions: its own view is its next
+    const self = inside.props.nextFocusUp as number
+    expect(mockTags.ids.get(self)).toBe('pane-overlay-p1')
+    expect(inside.props).toMatchObject({
+      nextFocusUp: self,
+      nextFocusDown: self,
+      nextFocusLeft: self,
+      nextFocusRight: self,
+    })
     // over p1's cell, scaled as its overlay was
-    const style = Object.assign({}, ...[trap.props.style].flat(9)) as Record<string, unknown>
+    const style = Object.assign({}, ...[inside.props.style].flat(9)) as Record<string, unknown>
     expect(style).toMatchObject({
       position: 'absolute',
       left: 433,
@@ -1514,19 +1580,29 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     expect(commands()).toEqual([{ op: 'focus', pane: 'p1' }])
   })
 
-  test('Back leaves the pane: the grid again, with the focus on that pane; Back in the grid is the app leaving', async () => {
+  test('Back leaves the pane: the grid again, the focus still on that pane; Back in the grid is the app leaving', async () => {
     await readyOnFour('p0')
     await focusPane('p1')
     await press('pane-overlay-p1')
+    const inside = screen.getByTestId('pane-entered-p1')
     expect(await pressBack()).toBe(true)
-    expect(screen.queryByTestId('pane-trap-p1')).toBeNull()
+    expect(screen.queryByTestId('pane-entered-p1')).toBeNull()
     expect(overlayIds()).toEqual([
       'pane-overlay-p0',
       'pane-overlay-p1',
       'pane-overlay-p2',
       'pane-overlay-p3',
     ])
-    expect(screen.getByTestId('pane-overlay-p1').props.hasTVPreferredFocus).toBe(true)
+    // p1's overlay is the view that had the focus inside the pane: it keeps it, with no trap
+    const p1 = screen.getByTestId('pane-overlay-p1')
+    expect(p1).toBe(inside)
+    expect(p1.props.nextFocusUp).toBeUndefined()
+    // the overlays made again take nothing from it
+    expect(
+      ['p0', 'p2', 'p3'].map(
+        (id) => screen.getByTestId(`pane-overlay-${id}`).props.hasTVPreferredFocus,
+      ),
+    ).toEqual([false, false, false])
     expect(hint()).toBe(gridHint({ top: true, bottom: false }))
     // the grid, nothing maximized: Android's own Back, which leaves the app (never a sign-out)
     expect(await pressBack()).toBe(false)
@@ -2238,7 +2314,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       await tv('left')
       expect(commands().at(-1)).toEqual({ op: 'pan', pane: 'p1', dir: -1 })
       expect(await pressBack()).toBe(true)
-      expect(screen.queryByTestId('pane-trap-p1')).toBeNull()
+      expect(screen.queryByTestId('pane-entered-p1')).toBeNull()
     })
 
     test('under the top bar, only when it applies: an empty web setup says to open the chart there; one that could not be fetched says so with Sync now; the pane notice wins', async () => {
@@ -2495,7 +2571,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       await fireEvent(screen.getByTestId('pane-menu-interval-5m'), 'focus')
       // the remote is still inside p1: its view stays, and no pane overlay is made to take the
       // focus out of the menu
-      expect(screen.getByTestId('pane-trap-p1')).toBeTruthy()
+      expect(screen.getByTestId('pane-entered-p1')).toBeTruthy()
       expect(overlayIds()).toEqual([])
       expect(screen.getByTestId('pane-menu')).toBeTruthy()
       expect(hint()).toBe(HINT_COPY.submenu)
@@ -2528,7 +2604,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       await fireEvent(screen.getByTestId('pane-entered-p1'), 'focus')
       await settle()
       expect(screen.queryByTestId('pane-menu')).toBeNull()
-      expect(screen.getByTestId('pane-trap-p1')).toBeTruthy()
+      expect(screen.getByTestId('pane-entered-p1')).toBeTruthy()
       expect(hint()).toBe(PANE_HINT)
       await tv('left')
       expect(commands().at(-1)).toEqual({ op: 'pan', pane: 'p1', dir: -1 })
@@ -2540,7 +2616,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       expect(screen.getByTestId('pane-entered-p1').props.hasTVPreferredFocus).toBe(true)
       await pass(MENU_CLOSE_WAIT_MS)
       expect(screen.queryByTestId('pane-menu')).toBeNull()
-      expect(screen.getByTestId('pane-trap-p1')).toBeTruthy()
+      expect(screen.getByTestId('pane-entered-p1')).toBeTruthy()
       // A quick Back while a menu closes after a pick in a panel: the closing menu takes no step
       // back (its first panel's row would take the focus back into it), and the app stays.
       await tv('menu')
@@ -2558,7 +2634,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       expect(screen.queryByTestId('pane-menu')).toBeNull()
       // one Back leaves the pane, one step
       expect(await pressBack()).toBe(true)
-      expect(screen.queryByTestId('pane-trap-p1')).toBeNull()
+      expect(screen.queryByTestId('pane-entered-p1')).toBeNull()
       expect(overlayIds()).toEqual([
         'pane-overlay-p0',
         'pane-overlay-p1',
@@ -2676,7 +2752,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       await setFocus(true)
     }
 
-    test('a pick posts symbol for the pane, then maximize; Back then restores the grid', async () => {
+    test('a pick in a grid of four posts symbol for the pane and keeps the grid as it was, the focus back on that pane: no maximize (ruling M2-R22)', async () => {
       chartSync = fakeChartSync({ epoch: 1 })
       await readyOnFour('p0')
       await focusPane('p2')
@@ -2684,27 +2760,25 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       expect(mockRouter.push).toHaveBeenLastCalledWith('/search?pane=p2')
       const n = commands().length
       await searched({ inst: RELIANCE, pane: 'p2' })
-      expect(commands().slice(n)).toEqual([
-        { op: 'symbol', pane: 'p2', inst: RELIANCE },
-        { op: 'maximize', pane: 'p2' },
-      ])
+      expect(commands().slice(n)).toEqual([{ op: 'symbol', pane: 'p2', inst: RELIANCE }])
       expect(useGridStore.getState().pick).toBeNull()
       // the TV's change once the page shows it
       expect(chartSync.tvChanges).toBe(0)
       await event({ name: 'pane', pane: { ...four(2), ...RELIANCE, status: 'loading' } })
       expect(chartSync.tvChanges).toBe(1)
-      await event({
-        name: 'layout',
-        cells: [{ id: 'p2', x: 0, y: 0, w: 1728, h: 884 }],
-        maximized: 'p2',
-        viewport: VIEWPORT,
-      })
-      // the focus goes to that pane, in the grid, never nowhere
+      // the four overlays stay, and the focus goes to that pane, in the grid, never nowhere
+      expect(overlayIds()).toEqual([
+        'pane-overlay-p0',
+        'pane-overlay-p1',
+        'pane-overlay-p2',
+        'pane-overlay-p3',
+      ])
       expect(screen.getByTestId('pane-overlay-p2').props.hasTVPreferredFocus).toBe(true)
       await arrive('pane-overlay-p2')
-      expect(hint()).toBe(gridHint({ top: true, bottom: true }))
-      expect(await pressBack()).toBe(true)
-      expect(commands().at(-1)).toEqual({ op: 'maximize', pane: null })
+      expect(hint()).toBe(gridHint({ top: false, bottom: true }))
+      // Back in the grid with nothing maximized is the app's: no restore to ask for
+      expect(await pressBack()).toBe(false)
+      expect(commands().slice(n)).toEqual([{ op: 'symbol', pane: 'p2', inst: RELIANCE }])
     })
 
     test('a pick for a pane that is gone goes to the active pane; a grid of one is not maximized', async () => {
@@ -2970,7 +3044,9 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       await press('topbar-symbol')
       const n = commands().length
       await searched({ inst: { exchange: 'NSE_INDEX', symbol: 'BANKNIFTY' }, pane: 'p2' })
-      expect(commands().slice(n)).toEqual([{ op: 'maximize', pane: 'p2' }])
+      // the grid stays as it was (ruling M2-R22): nothing to post at all
+      expect(commands().slice(n)).toEqual([])
+      expect(screen.getByTestId('pane-overlay-p2').props.hasTVPreferredFocus).toBe(true)
       await pass(10_000)
       expect(chartSync.tvChanges).toBe(0)
     })
@@ -3504,29 +3580,227 @@ describe('app opens, Sync now and a lost renderer: the TV keeps its changes (tas
     }
   })
 
-  test("Web layout puts the web's layout and setup back and lets the TV's desk go", async () => {
-    chartSync = fakeChartSync({ epoch: 1 })
-    chartSync.answer = fakePrepared(GRID, 1)
-    await setup()
-    await open()
-    await load()
-    await ready({ ...READY, panes: [PANE, { ...INFY, id: 'p1' }], active: 'p0' })
-    await laidOut(TWO)
-    await press('top-layout')
-    await press('layout-1x1')
-    await event({ name: 'layout', cells: ONE, maximized: null, viewport: { w: 1728, h: 884 } })
-    await settle()
-    expect(useGridStore.getState().tvLayout).toBe('1x1')
-    await event({ name: 'snapshot', workspace: SNAP })
-    expect(await deskOf()).toMatchObject({ layout: '1x1', workspace: SNAP })
-    await press('top-layout')
-    expect(screen.getByTestId('layout-current-1x1')).toBeTruthy()
-    await press('layout-web')
-    expect(await deskOf()).toBeNull()
-    expect(mockDom.mounts).toBe(2)
-    await load()
-    expect(inits()).toEqual([expect.objectContaining({ source: 'web', workspace: GRID.workspace })])
-    expect(useGridStore.getState().tvLayout).toBe('web')
+  // Task 11b (the owner's TV, 2026-12-01 22:11 IST): p0 was CRUDEOIL, picked on the TV; 2 x 2 kept
+  // it, and Web layout then built the chart from the web's setup and dropped it, as Sync now does.
+  // Only Sync now replaces the TV's chart choices: a layout pick changes the arrangement alone.
+  describe("a layout pick keeps the TV's chart choices; only Sync now replaces them (task 11b)", () => {
+    const CRUDE = { id: 'p0', symbol: 'CRUDEOIL18DEC26FUT', exchange: 'MCX', interval: '15m' }
+    const slot = (paneId: string, row: number, column: number) => ({
+      paneId,
+      row,
+      column,
+      rowSpan: 1,
+      columnSpan: 1,
+    })
+    /** The page's grid after the TV changed p0 to CRUDEOIL over the web's two panes. */
+    const CRUDE_TWO = {
+      layout: {
+        rows: 1,
+        columns: 2,
+        slots: [slot('p0', 0, 0), slot('p1', 0, 1)],
+        rowWeights: [1],
+        columnWeights: [1, 1],
+      },
+      panes: [CRUDE, { id: 'p1', symbol: 'INFY', exchange: 'NSE', interval: '15m' }],
+      activePaneId: 'p0',
+      sync: { crosshair: true, viewport: true, symbol: false, interval: false },
+    }
+    /** ...and then 2 x 2, filled with BANKNIFTY and the SENSEX. */
+    const CRUDE_FOUR = {
+      ...CRUDE_TWO,
+      layout: {
+        rows: 2,
+        columns: 2,
+        preset: '2x2',
+        slots: [slot('p0', 0, 0), slot('p1', 0, 1), slot('p2', 1, 0), slot('p3', 1, 1)],
+        rowWeights: [1, 1],
+        columnWeights: [1, 1],
+      },
+      panes: [
+        ...CRUDE_TWO.panes,
+        { id: 'p2', symbol: 'BANKNIFTY', exchange: 'NSE_INDEX', interval: '15m' },
+        { id: 'p3', symbol: 'SENSEX', exchange: 'BSE_INDEX', interval: '15m' },
+      ],
+    }
+    const FOUR_CELLS: CellRect[] = [
+      { id: 'p0', x: 0, y: 0, w: 862, h: 440 },
+      { id: 'p1', x: 866, y: 0, w: 862, h: 440 },
+      { id: 'p2', x: 0, y: 444, w: 862, h: 440 },
+      { id: 'p3', x: 866, y: 444, w: 862, h: 440 },
+    ]
+    const symbols = (w: unknown) =>
+      ((w as { panes: Array<{ symbol: string }> }).panes ?? []).map((p) => p.symbol)
+
+    /** The web's two panes on screen, and the TV's CRUDEOIL in p0, kept. */
+    async function crudeOnTheTv() {
+      listenRemote()
+      chartSync = fakeChartSync({ epoch: 1 })
+      chartSync.answer = fakePrepared(GRID, 1)
+      await setup()
+      await open()
+      await load()
+      expect(symbols(GRID.workspace)).toEqual(['NIFTY', 'INFY'])
+      await ready({
+        ...READY,
+        panes: [
+          { ...PANE, ...CRUDE },
+          { ...INFY, id: 'p1' },
+        ],
+        active: 'p0',
+      })
+      await laidOut(TWO)
+      await event({ name: 'snapshot', workspace: CRUDE_TWO })
+      expect(await deskOf()).toMatchObject({ layout: 'web', workspace: CRUDE_TWO })
+    }
+    /** Layout, then Web layout: the page is asked for its grid now, and answers with `ws`. */
+    async function webLayout(ws: Record<string, unknown>, hidden?: unknown[]) {
+      await press('top-layout')
+      await press('layout-web')
+      expect(commands().at(-1)).toEqual({ op: 'snapshot' })
+      await event({
+        name: 'snapshot',
+        workspace: ws as never,
+        ...(hidden ? { hidden } : {}),
+      } as never)
+      await settle()
+    }
+    const commands = () => pushes(GRID_TOPICS.command, everything)
+
+    test('with a TV desk whose p0 differs from the web, picking Web layout keeps p0', async () => {
+      await crudeOnTheTv()
+      await press('top-layout')
+      await press('layout-1x1')
+      await event({ name: 'layout', cells: ONE, maximized: null, viewport: { w: 1728, h: 884 } })
+      await settle()
+      await event({
+        name: 'snapshot',
+        workspace: {
+          ...CRUDE_TWO,
+          panes: [CRUDE],
+          layout: {
+            ...CRUDE_TWO.layout,
+            rows: 1,
+            columns: 1,
+            slots: [slot('p0', 0, 0)],
+            columnWeights: [1],
+          },
+        },
+        hidden: [CRUDE_TWO.panes[1]],
+      } as never)
+      expect(await deskOf()).toMatchObject({ layout: '1x1', hidden: [CRUDE_TWO.panes[1]] })
+      await webLayout(
+        {
+          ...CRUDE_TWO,
+          panes: [CRUDE],
+          layout: {
+            ...CRUDE_TWO.layout,
+            rows: 1,
+            columns: 1,
+            slots: [slot('p0', 0, 0)],
+            columnWeights: [1],
+          },
+        },
+        [CRUDE_TWO.panes[1]],
+      )
+      // the web's arrangement (two side by side), p0 still the TV's CRUDEOIL, INFY back beside it
+      const desk = await deskOf()
+      expect(desk).toMatchObject({ layout: 'web', base: fakeBase(7) })
+      expect(symbols(desk?.workspace)).toEqual(['CRUDEOIL18DEC26FUT', 'INFY'])
+      expect((desk?.workspace as { layout: unknown } | undefined)?.layout).toMatchObject({
+        rows: 1,
+        columns: 2,
+        slots: [
+          expect.objectContaining({ paneId: 'p0' }),
+          expect.objectContaining({ paneId: 'p1' }),
+        ],
+      })
+      expect(desk?.hidden).toBeUndefined()
+      expect(mockDom.mounts).toBe(2)
+      await load()
+      expect(inits()).toEqual([
+        expect.objectContaining({ source: 'tv', workspace: desk?.workspace }),
+      ])
+      expect(symbols(inits()[0]?.workspace)).toEqual(['CRUDEOIL18DEC26FUT', 'INFY'])
+      expect(useGridStore.getState().tvLayout).toBe('web')
+      // still the TV's change, made over the same web setup
+      expect(chartSync?.tvBases.at(-1)).toEqual(fakeBase(7))
+    })
+
+    test('2 x 2 then Web layout keeps p0, and keeps the two panes the web layout has no room for', async () => {
+      await crudeOnTheTv()
+      await press('top-layout')
+      await press('layout-2x2')
+      await event({
+        name: 'layout',
+        cells: FOUR_CELLS,
+        maximized: null,
+        viewport: { w: 1728, h: 884 },
+      })
+      await settle()
+      expect(useGridStore.getState().tvLayout).toBe('2x2')
+      await webLayout(CRUDE_FOUR)
+      const desk = await deskOf()
+      expect(desk).toMatchObject({ layout: 'web' })
+      expect(symbols(desk?.workspace)).toEqual(['CRUDEOIL18DEC26FUT', 'INFY'])
+      expect(((desk?.hidden ?? []) as Array<{ symbol: string }>).map((p) => p.symbol)).toEqual([
+        'BANKNIFTY',
+        'SENSEX',
+      ])
+      await load()
+      expect(inits()).toEqual([
+        expect.objectContaining({ source: 'tv', hidden: desk?.hidden, workspace: desk?.workspace }),
+      ])
+    })
+
+    test("Sync now still replaces p0 with the web's", async () => {
+      await crudeOnTheTv()
+      await press('top-layout')
+      await press('layout-2x2')
+      await event({
+        name: 'layout',
+        cells: FOUR_CELLS,
+        maximized: null,
+        viewport: { w: 1728, h: 884 },
+      })
+      await settle()
+      await webLayout(CRUDE_FOUR)
+      await load()
+      await ready({
+        ...READY,
+        panes: [
+          { ...PANE, ...CRUDE },
+          { ...INFY, id: 'p1' },
+        ],
+        active: 'p0',
+      })
+      await laidOut(TWO)
+      const sync = chartSync as FakeChartSync
+      await act(async () => sync.set({ report: WEB_CHARTS }))
+      await paneMenuSyncNow()
+      expect(await deskOf()).toBeNull()
+      expect(mockDom.mounts).toBe(3)
+      await load()
+      expect(inits()).toEqual([
+        expect.objectContaining({ source: 'web', workspace: GRID.workspace }),
+      ])
+      expect(inits()[0]).not.toHaveProperty('hidden')
+      expect(symbols(inits()[0]?.workspace)).toEqual(['NIFTY', 'INFY'])
+    })
+
+    test('a page that never answers the snapshot ask: Web layout goes on after SNAPSHOT_FLUSH_MS with the last one it sent', async () => {
+      await crudeOnTheTv()
+      await press('top-layout')
+      await press('layout-1x1')
+      await event({ name: 'layout', cells: ONE, maximized: null, viewport: { w: 1728, h: 884 } })
+      await settle()
+      await press('top-layout')
+      await press('layout-web')
+      expect(mockDom.mounts).toBe(1)
+      await pass(SNAPSHOT_FLUSH_MS)
+      await settle()
+      expect(mockDom.mounts).toBe(2)
+      expect(symbols((await deskOf())?.workspace)).toEqual(['CRUDEOIL18DEC26FUT', 'INFY'])
+    })
   })
 
   // Final review (task 10 carry): a chart that cannot be shown kept the screen on indefinitely,

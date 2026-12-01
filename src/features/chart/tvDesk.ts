@@ -1,7 +1,8 @@
 // The TV's desk (task 10; rulings M2-R12, M2-R13, owner 2026-12-01: "Keep on the TV"): what the TV
 // changed on the grid (a symbol, an interval, a chart type, a study or its settings, a layout and
 // the panes it filled), kept so the next app open builds the grid from it rather than from the
-// web's setup. Nothing here is written to OpenAlgo: chart sync stays one way.
+// web's setup. Nothing here is written to OpenAlgo: chart sync stays one way. With it go the panes
+// a smaller layout hid (`hidden`, task 11b), so a larger layout brings them back after an app open.
 //
 // - In memory (`createTvDesk`): the page's last snapshot for its epoch, so a page built again in
 //   the same epoch (a renderer the OS killed, Reload) comes back with it even when the TV's
@@ -24,7 +25,8 @@
 //   that shows the TV's changes is built again. Where it has none (chart sync off, a device
 //   without Charts, an app too old, OpenAlgo not reached with no copy, nothing saved on the web)
 //   the desk and the chart stay as they are, and the page keeps its changes again (useGridPage).
-//   Web layout lets the desk go at once.
+// - Web layout keeps the desk (task 11b): it is the web's arrangement with the TV's panes in it
+//   (layouts.ts webArrangement). Only Sync now lets the TV's chart choices go.
 import { z } from 'zod'
 import { create } from 'zustand'
 import {
@@ -38,7 +40,7 @@ import {
 import { deskEnded, deskInOrder } from '~/core/chartsync/desk'
 import type { ProfileStorage } from '~/core/config/storage'
 import { log } from '~/core/log/logger'
-import { type JSONValue, MAX_SNAPSHOT_CHARS } from '~/dom/bridge/protocol'
+import { type JSONValue, MAX_GRID_PANES, MAX_SNAPSHOT_CHARS } from '~/dom/bridge/protocol'
 import { TV_LAYOUTS, type TvLayout } from './layouts'
 
 /** The desk's name in the profile's storage (`oa.<profile id>.chartTvDesk`); chart sync's. */
@@ -46,12 +48,14 @@ export { TV_DESK_NAME }
 
 /**
  * What the TV changed: the grid's workspace as the page last sent it, the layout picked over the
- * web's (`web` for none), and the web setup the changes were made over.
+ * web's (`web` for none), the web setup the changes were made over, and the panes a smaller layout
+ * hid, kept off screen to come back (task 11b; absent for none).
  */
 export type DeskEntry = {
   base: DeskBase
   workspace: { [k: string]: JSONValue }
   layout: TvLayout
+  hidden?: Array<{ [k: string]: JSONValue }>
 }
 
 const BaseSchema = z.object({
@@ -63,7 +67,12 @@ const EntrySchema = z.object({
   base: BaseSchema,
   workspace: z.record(z.string(), z.unknown()),
   layout: z.enum(TV_LAYOUTS),
+  hidden: z.array(z.record(z.string(), z.unknown())).max(MAX_GRID_PANES).optional(),
 })
+
+/** What a desk keeps beside its base and layout, as its size is counted. */
+const keptOf = (e: Pick<DeskEntry, 'workspace' | 'hidden'>) =>
+  e.hidden === undefined ? { workspace: e.workspace } : { workspace: e.workspace, hidden: e.hidden }
 const DeskSchema = EntrySchema.extend({ v: z.literal(1), signIn: z.number() })
 
 /** A kept entry as the page reads it; null for anything else. */
@@ -120,6 +129,9 @@ export function readTvDesk(
         base: desk.base,
         workspace: desk.workspace as DeskEntry['workspace'],
         layout: desk.layout,
+        ...(desk.hidden === undefined || desk.hidden.length === 0
+          ? {}
+          : { hidden: desk.hidden as NonNullable<DeskEntry['hidden']> }),
       }
     } catch (e) {
       log.warn('chart', "the TV's chart could not be read: the web setup applies", e)
@@ -140,7 +152,11 @@ export function saveTvDesk(
 ): Promise<boolean> {
   return deskInOrder(async () => {
     if (deskEnded(storage)) return false
-    if (JSON.stringify(entry.workspace).length > MAX_SNAPSHOT_CHARS) {
+    // the workspace and the panes kept off screen together, as the page's snapshot is bounded
+    if (
+      JSON.stringify(entry.hidden === undefined ? entry.workspace : keptOf(entry)).length >
+      MAX_SNAPSHOT_CHARS
+    ) {
       log.warn(
         'chart',
         `the TV's chart is larger than ${MAX_SNAPSHOT_CHARS} characters: the one kept before is kept as it was`,
@@ -157,7 +173,7 @@ export function saveTvDesk(
   })
 }
 
-/** This profile's desk goes (Sync now, Web layout, sign-out). */
+/** This profile's desk goes (Sync now, sign-out). */
 export function deleteTvDesk(storage: Pick<ProfileStorage, 'del'>): Promise<void> {
   return deskInOrder(() =>
     storage.del(TV_DESK_NAME).catch((e: unknown) => {

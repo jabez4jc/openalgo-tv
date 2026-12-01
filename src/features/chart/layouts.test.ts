@@ -9,6 +9,7 @@ import {
   PRESET_OF,
   type SearchRow,
   TV_LAYOUTS,
+  webArrangement,
   webLayoutOf,
 } from './layouts'
 
@@ -156,4 +157,135 @@ test("webLayoutOf: the web's panes in reading order and the first one's interval
   expect(webLayoutOf(null, NIFTY)).toEqual({ panes: [NIFTY], interval: null })
   // a workspace it cannot read is none
   expect(webLayoutOf({ layout: 1, panes: 'x' }, NIFTY)).toEqual({ panes: [NIFTY], interval: null })
+})
+
+describe("webArrangement: Web layout keeps the TV's chart choices (task 11b; design 5.3, rulings M2-R12, M2-R13)", () => {
+  type P = { id: string; symbol: string; exchange: string; interval: string; linkGroup?: string }
+  const p = (id: string, symbol: string, exchange = 'NSE', interval = '15m'): P => ({
+    id,
+    symbol,
+    exchange,
+    interval,
+  })
+  const slot = (paneId: string, row: number, column: number) => ({
+    paneId,
+    row,
+    column,
+    rowSpan: 1,
+    columnSpan: 1,
+  })
+  /** A workspace of `panes` on a uniform grid of `rows` x `columns`, in reading order. */
+  const ws = (rows: number, columns: number, panes: P[], o: Record<string, unknown> = {}) => ({
+    layout: {
+      rows,
+      columns,
+      slots: panes.map((x, i) => slot(x.id, Math.floor(i / columns), i % columns)),
+      rowWeights: Array.from({ length: rows }, () => 1),
+      columnWeights: Array.from({ length: columns }, () => 1),
+    },
+    panes,
+    activePaneId: panes[0]?.id,
+    sync: { crosshair: true, viewport: true, symbol: false, interval: false },
+    ...o,
+  })
+  const ids = (w: Record<string, unknown>) => (w.panes as P[]).map((x) => [x.id, x.symbol])
+  const slotsOf = (w: Record<string, unknown>) =>
+    (w.layout as { slots: ReturnType<typeof slot>[] }).slots.map((s) => [s.paneId, s.row, s.column])
+
+  test("the owner's TV: p0 CRUDEOIL picked on the TV over the web's NIFTY FUT in one pane; 2 x 2 then Web layout keeps p0 and keeps the other three off screen", () => {
+    const web = ws(1, 1, [p('p0', 'NIFTY29DEC26FUT', 'NFO')])
+    const tv = ws(2, 2, [
+      p('p0', 'CRUDEOIL18DEC26FUT', 'MCX'),
+      p('p1', 'NIFTY29DEC26FUT', 'NFO'),
+      p('p2', 'NIFTY', 'NSE_INDEX'),
+      p('p3', 'BANKNIFTY', 'NSE_INDEX'),
+    ])
+    const out = webArrangement({ workspace: tv, hidden: [] }, web)
+    // the web's arrangement: one pane, and it is the TV's p0
+    expect(out.workspace.layout).toEqual({ ...web.layout, slots: [slot('p0', 0, 0)] })
+    expect(ids(out.workspace)).toEqual([['p0', 'CRUDEOIL18DEC26FUT']])
+    expect(out.workspace.activePaneId).toBe('p0')
+    // the panes it hides are kept, in reading order, for a larger layout
+    expect(out.hidden.map((x) => [x.id, x.symbol])).toEqual([
+      ['p1', 'NIFTY29DEC26FUT'],
+      ['p2', 'NIFTY'],
+      ['p3', 'BANKNIFTY'],
+    ])
+  })
+
+  test("a TV desk of one pane over the web's two: p0 stays the TV's, the second slot is the web's pane the TV does not show", () => {
+    const web = ws(1, 2, [p('p0', 'NIFTY', 'NSE_INDEX', '5m'), p('p1', 'INFY')])
+    const tv = ws(1, 1, [p('p0', 'CRUDEOIL18DEC26FUT', 'MCX')])
+    const out = webArrangement({ workspace: tv, hidden: [] }, web)
+    expect(slotsOf(out.workspace)).toEqual([
+      ['p0', 0, 0],
+      ['p1', 0, 1],
+    ])
+    expect(ids(out.workspace)).toEqual([
+      ['p0', 'CRUDEOIL18DEC26FUT'],
+      ['p1', 'NIFTY'],
+    ])
+    expect(out.hidden).toEqual([])
+    // the TV's own sync stays (the page agrees its links before it builds)
+    expect(out.workspace.sync).toEqual(tv.sync)
+  })
+
+  test('the panes the TV keeps off screen come back before any web pane', () => {
+    const web = ws(2, 2, [p('w0', 'NIFTY'), p('w1', 'INFY'), p('w2', 'TCS'), p('w3', 'SBIN')])
+    const tv = ws(1, 1, [p('p0', 'CRUDEOIL18DEC26FUT', 'MCX')])
+    const out = webArrangement({ workspace: tv, hidden: [p('p4', 'GOLD05FEB27FUT', 'MCX')] }, web)
+    expect(ids(out.workspace)).toEqual([
+      ['p0', 'CRUDEOIL18DEC26FUT'],
+      ['p4', 'GOLD05FEB27FUT'],
+      ['w0', 'NIFTY'],
+      ['w1', 'INFY'],
+    ])
+    expect(slotsOf(out.workspace)).toEqual([
+      ['p0', 0, 0],
+      ['p4', 0, 1],
+      ['w0', 1, 0],
+      ['w1', 1, 1],
+    ])
+  })
+
+  test("a web pane whose id the TV uses gets an id of its own, and links with none of the TV's panes", () => {
+    const tv = ws(1, 1, [p('p0', 'CRUDEOIL18DEC26FUT', 'MCX')])
+    const web = ws(1, 3, [
+      p('p0', 'NIFTY'),
+      p('p1', 'INFY'),
+      { ...p('p2', 'TCS'), linkGroup: 'g1' },
+    ])
+    const out = webArrangement({ workspace: tv, hidden: [p('p1', 'GOLD05FEB27FUT', 'MCX')] }, web)
+    const panes = out.workspace.panes as P[]
+    // the TV's two first, then the web's first pane the TV does not show
+    expect(panes.map((x) => x.symbol)).toEqual(['CRUDEOIL18DEC26FUT', 'GOLD05FEB27FUT', 'NIFTY'])
+    // the web's NIFTY came as p0, an id the TV uses: it has one of its own
+    expect(new Set(panes.map((x) => x.id)).size).toBe(3)
+    expect(panes.slice(0, 2).map((x) => x.id)).toEqual(['p0', 'p1'])
+    expect(slotsOf(out.workspace).map((s) => s[0])).toEqual(panes.map((x) => x.id))
+    // a web pane links with none of the TV's
+    const linked = webArrangement(
+      { workspace: tv, hidden: [] },
+      ws(1, 2, [p('w0', 'NIFTY'), { ...p('w1', 'TCS'), linkGroup: 'g1' }]),
+    )
+    expect((linked.workspace.panes as P[]).every((x) => x.linkGroup === undefined)).toBe(true)
+  })
+
+  test("no web layout (nothing saved on the web): one pane, the TV's first", () => {
+    const tv = ws(1, 2, [p('p0', 'CRUDEOIL18DEC26FUT', 'MCX'), p('p1', 'INFY')])
+    const out = webArrangement({ workspace: tv, hidden: [] }, null)
+    expect(out.workspace.layout).toMatchObject({ rows: 1, columns: 1, preset: '1x1' })
+    expect(ids(out.workspace)).toEqual([['p0', 'CRUDEOIL18DEC26FUT']])
+    expect(out.hidden.map((x) => x.id)).toEqual(['p1'])
+  })
+
+  test("the TV's active pane stays active when it is shown; otherwise the first is", () => {
+    const web = ws(1, 2, [p('p0', 'NIFTY'), p('p1', 'INFY')])
+    const tv = ws(2, 2, [p('p0', 'A'), p('p1', 'B'), p('p2', 'C'), p('p3', 'D')], {
+      activePaneId: 'p1',
+    })
+    expect(webArrangement({ workspace: tv, hidden: [] }, web).workspace.activePaneId).toBe('p1')
+    const later = webArrangement({ workspace: { ...tv, activePaneId: 'p3' }, hidden: [] }, web)
+    expect(later.workspace.activePaneId).toBe('p0')
+  })
 })

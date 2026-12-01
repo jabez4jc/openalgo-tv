@@ -174,6 +174,11 @@ export type GridInit = {
    * null (or absent) keeps each pane's own, the web's.
    */
   gridLines?: boolean | null
+  /**
+   * The panes the TV's desk keeps off screen (task 11b): workspace panes a smaller layout hid, in
+   * the order a larger one brings them back. Absent for none.
+   */
+  hidden?: Array<{ [k: string]: JSONValue }>
 }
 
 /** The most panes an event or a command names: the largest web grid (eight), whatever the TV's cap. */
@@ -213,10 +218,16 @@ export type GridCommand =
    * at most MAX_STUDY_INPUTS keys, each one of the study's StudyInputs with a value of its kind.
    */
   | { op: 'studySettings'; pane: string; instanceId: string; settings: StudySettings }
-  /** The TV's Layout menu: the grid reflows; its kept panes stay, new ones copy the active one. */
+  /**
+   * The TV's Layout menu: the grid reflows; its kept panes stay, a pane it drops is kept off screen,
+   * and a pane it makes shows the next one kept off screen (the latest to go first), else copies
+   * the active one (task 11b).
+   */
   | { op: 'setLayout'; preset: GridPreset }
   /** The panes a layout made, set to what they show (TV design 5.3). */
   | { op: 'fill'; cells: PaneFill[] }
+  /** The grid's snapshot now, not SNAPSHOT_MS after the last change (Web layout, task 11b). */
+  | { op: 'snapshot' }
 
 /** The most settings of one study the TV shows, and the most keys one `studySettings` patches. */
 export const MAX_STUDY_INPUTS = 64
@@ -349,15 +360,27 @@ export type DomEvent = { v: typeof BRIDGE_VERSION; kind: 'event' } & (
   | { name: 'pane'; pane: PaneInfo }
   /** The active pane changed. */
   | { name: 'active'; id: string }
-  /** The visible cells (a maximized pane alone), and the page's size. */
+  /**
+   * The visible cells (a maximized pane alone), and the page's size. After a TV layout, `fill`
+   * names the panes it made that copy the active one and wait for native's fill: not a pane it
+   * brought back from those kept off screen (task 11b).
+   */
   | {
       name: 'layout'
       cells: CellRect[]
       maximized: string | null
       viewport: { w: number; h: number }
+      fill?: string[]
     }
-  /** The grid's workspace as it is now (debounced, at most MAX_SNAPSHOT_CHARS as JSON). */
-  | { name: 'snapshot'; workspace: { [k: string]: JSONValue } }
+  /**
+   * The grid's workspace as it is now (debounced, at most MAX_SNAPSHOT_CHARS as JSON with
+   * `hidden`), and the panes a smaller layout hid, kept off screen (task 11b; absent for none).
+   */
+  | {
+      name: 'snapshot'
+      workspace: { [k: string]: JSONValue }
+      hidden?: Array<{ [k: string]: JSONValue }>
+    }
   /**
    * `load`: the grid's first load failed, and the page cannot show it. `pane`: one pane's error;
    * the others go on. Without either, the error is the page's own, which it goes on after.

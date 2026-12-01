@@ -14,6 +14,7 @@ import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
 import { fakeChartSync } from '../../../test/helpers/fakeChartSync'
 import { memoryKV } from '../../../test/helpers/memoryKV'
 import {
+  asEntry,
   createTvDesk,
   type DeskEntry,
   deleteTvDesk,
@@ -90,6 +91,32 @@ describe('on the TV (the profile storage)', () => {
     expect(await saveTvDesk(storage, SIGN_IN, { ...ENTRY, workspace: big, layout: '2x2' })).toBe(
       false,
     )
+    expect(refused).toHaveLength(1)
+    expect(await readTvDesk(storage, SIGN_IN)).toEqual(ENTRY)
+  })
+
+  test('the panes a smaller layout hid are kept with the desk, and count toward its cap (task 11b)', async () => {
+    const kv = memoryKV()
+    const storage = profileStorage(kv, PID)
+    const hidden = [{ id: 'p1', symbol: 'GOLD05FEB27FUT', exchange: 'MCX', interval: '15m' }]
+    const entry: DeskEntry = { ...ENTRY, hidden }
+    expect(await saveTvDesk(storage, SIGN_IN, entry)).toBe(true)
+    expect(await readTvDesk(storage, SIGN_IN)).toEqual(entry)
+    // the page's in-memory copy reads them too
+    expect(asEntry(entry)).toEqual(entry)
+    // a desk without any reads as before: no `hidden`
+    await saveTvDesk(storage, SIGN_IN, ENTRY)
+    expect(await readTvDesk(storage, SIGN_IN)).toEqual(ENTRY)
+    // the workspace and the hidden panes together are at most MAX_SNAPSHOT_CHARS
+    const refused = expectLog('warn', /\[chart\] the TV's chart is larger than .* kept as it was/)
+    const half = 'x'.repeat(MAX_SNAPSHOT_CHARS / 2 + 1)
+    expect(
+      await saveTvDesk(storage, SIGN_IN, {
+        ...ENTRY,
+        workspace: { ...WORKSPACE, note: half },
+        hidden: [{ ...hidden[0], note: half }],
+      }),
+    ).toBe(false)
     expect(refused).toHaveLength(1)
     expect(await readTvDesk(storage, SIGN_IN)).toEqual(ENTRY)
   })

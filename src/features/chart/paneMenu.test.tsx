@@ -14,7 +14,7 @@ import { type FakeChartSync, fakeChartSync } from '../../../test/helpers/fakeCha
 import { type GridControls, GridControlsContext } from './controls'
 import { HINT_COPY, intervalName, MENU_COPY, NAMED_COLOURS } from './copy'
 import { EMPTY_GRID, useGridStore } from './gridStore'
-import { PANE_MENU_WIDTH, PaneMenu, type PanePanel, ROW_INSET } from './PaneMenu'
+import { PAGE_ROWS, PANE_MENU_WIDTH, PaneMenu, type PanePanel, ROW_INSET } from './PaneMenu'
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() }
 jest.mock('expo-router', () => ({ useRouter: () => mockRouter }))
@@ -1090,3 +1090,116 @@ test.each(['dark', 'light'] as const)(
     }
   },
 )
+
+// ── long lists (task 11b, ruling M2-R23: Trend has about 41 studies, Momentum about 30) ─────────
+
+/** A catalog like the library's: many studies in Trend and Momentum. */
+function longCatalog() {
+  const trend = Array.from({ length: 41 }, (_, i) => ({
+    id: `t${String(i).padStart(2, '0')}`,
+    name: `Trend study ${String(i).padStart(2, '0')}`,
+    category: 'Trend',
+  }))
+  return {
+    chartTypes: [{ id: 'candlestick', name: 'Candles' }],
+    studies: [
+      ...trend,
+      { id: 'supertrend', name: 'Supertrend', category: 'Trend' },
+      { id: 'rsi', name: 'RSI', category: 'Momentum' },
+      { id: 'stochrsi', name: 'Stochastic RSI', category: 'Momentum' },
+      { id: 'obv', name: 'OBV', category: 'Volume' },
+    ],
+  }
+}
+
+test('Add indicator has a Type to find field at the top, first in focus; the groups stay under it', async () => {
+  await open('indicators')
+  await press('pane-menu-add')
+  const field = screen.getByTestId('pane-menu-find')
+  expect(field.props.hasTVPreferredFocus).toBe(true)
+  expect(field.props.accessibilityLabel).toBe(MENU_COPY.find)
+  expect(MENU_COPY.find).toBe('Type to find')
+  expect(items('pane-menu-category-')).toEqual([
+    'pane-menu-category-Trend',
+    'pane-menu-category-Momentum',
+    'pane-menu-category-Volume',
+    'pane-menu-category-OpenScript',
+  ])
+  expect(screen.getByTestId('pane-menu-category-Trend').props.hasTVPreferredFocus).toBe(false)
+  await focus('pane-menu-find')
+  expect(lastHint()).toBe(HINT_COPY.findGroups)
+  expect(HINT_COPY.findGroups).toBe('Type to find · Down: groups')
+})
+
+test('typing finds studies by name across every group, whatever the case; Down goes into the results, OK adds one', async () => {
+  seed({ catalog: longCatalog() })
+  await open('indicators')
+  await press('pane-menu-add')
+  await focus('pane-menu-find')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'rsi')
+  await flush()
+  // RSI (Momentum) and Stochastic RSI, by name; the groups make way for them
+  expect(items('pane-menu-study-')).toEqual(['pane-menu-study-rsi', 'pane-menu-study-stochrsi'])
+  expect(items('pane-menu-category-')).toEqual([])
+  expect(lastHint()).toBe(HINT_COPY.find)
+  expect(HINT_COPY.find).toBe('Type to find · Down: results')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'SUPER')
+  await flush()
+  expect(items('pane-menu-study-')).toEqual(['pane-menu-study-supertrend'])
+  await focus('pane-menu-study-supertrend')
+  expect(lastHint()).toBe(HINT_COPY.submenu)
+  await press('pane-menu-study-supertrend')
+  expect(posted).toEqual([{ op: 'addStudy', pane: 'p1', indicatorId: 'supertrend' }])
+  expect(onClose).toHaveBeenCalledTimes(1)
+})
+
+test('words that find nothing say so, and the groups come back once the field is empty', async () => {
+  await open('indicators')
+  await press('pane-menu-add')
+  await focus('pane-menu-find')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'zzz')
+  await flush()
+  expect(items('pane-menu-study-')).toEqual([])
+  expect(text('pane-menu-find-none')).toBe('No indicators match zzz')
+  expect(lastHint()).toBe(HINT_COPY.findEmpty)
+  expect(HINT_COPY.findEmpty).toBe('Type to find · Back: go back')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), '')
+  await flush()
+  expect(items('pane-menu-category-')).toHaveLength(4)
+  // Back (once the TV keyboard has closed itself) goes back to Indicators
+  expect(await pressBack()).toBe(true)
+  expect(screen.getByTestId('pane-menu-add').props.hasTVPreferredFocus).toBe(true)
+})
+
+test('Page Down and Page Up (the channel keys) jump a page of rows in a long list', async () => {
+  seed({ catalog: longCatalog() })
+  await open('indicators')
+  await press('pane-menu-add')
+  await press('pane-menu-category-Trend')
+  const rows = items('pane-menu-study-')
+  expect(rows).toHaveLength(42)
+  expect(screen.getByTestId(rows[0] as string).props.hasTVPreferredFocus).toBe(true)
+  await focus(rows[0] as string)
+  await tv('channelDown')
+  // the row a page on takes the focus (made again as the preferred one)
+  expect(screen.getByTestId(rows[PAGE_ROWS] as string).props.hasTVPreferredFocus).toBe(true)
+  await focus(rows[PAGE_ROWS] as string)
+  await tv('channelDown')
+  expect(screen.getByTestId(rows[2 * PAGE_ROWS] as string).props.hasTVPreferredFocus).toBe(true)
+  await focus(rows[2 * PAGE_ROWS] as string)
+  await tv('channelUp')
+  expect(screen.getByTestId(rows[PAGE_ROWS] as string).props.hasTVPreferredFocus).toBe(true)
+  // near the end, Page Down stops at the last row
+  await focus(rows[40] as string)
+  await tv('channelDown')
+  expect(screen.getByTestId(rows[41] as string).props.hasTVPreferredFocus).toBe(true)
+  await focus(rows[41] as string)
+  const n = screen.getByTestId(rows[41] as string)
+  await tv('channelDown')
+  // already the last: nothing is made again
+  expect(screen.getByTestId(rows[41] as string)).toBe(n)
+  expect(posted).toEqual([])
+  // Back still steps out one level, to the groups, with Trend in focus
+  expect(await pressBack()).toBe(true)
+  expect(screen.getByTestId('pane-menu-category-Trend').props.hasTVPreferredFocus).toBe(true)
+})

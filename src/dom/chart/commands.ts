@@ -6,6 +6,13 @@
 // symbol, interval, chart type, studies and a study's settings (task 9a). A change the pane menu
 // makes is said as that pane's `pane` event at once (`changed`), and a snapshot of the grid
 // follows (grid.ts); one the page cannot make is that pane's error, and nothing changes.
+//
+// A layout pick keeps the TV's chart choices (task 11b, owner's TV 2026-12-01): a smaller layout
+// keeps the panes it drops off screen, as they were (their symbol, interval, chart type and
+// studies), and a larger one brings them back, the latest to go first, into the panes it makes,
+// before any of them copies the active pane for native to fill. The page says each pane it made
+// as it is now and then the layout, which names the ones native is to fill (`fill`).
+// `snapshot` sends the grid's snapshot at once (Web layout reads it before it rearranges).
 import { hasIndicator } from 'openalgo-charts'
 import {
   CHART_GRID_LAYOUTS,
@@ -36,8 +43,24 @@ export type CommandPage = {
   grid(): ChartGrid | null
   /** A focus on the pane already active: native hears it is, all the same. */
   stillActive(id: string): void
-  /** The cells a layout change made. */
-  made(cells: readonly ChartGridCell[]): void
+  /**
+   * The cells a layout change made, and of them the ones that copy the active pane and wait for
+   * native's fill (`fill`, by id): the others show a pane brought back.
+   */
+  made(cells: readonly ChartGridCell[], fill: readonly string[]): void
+  /**
+   * The workspace panes the grid has now, by id, as a snapshot keeps them (task 11b): what a pane
+   * a smaller layout drops is kept as.
+   */
+  paneStates(): ReadonlyMap<string, Record<string, unknown>>
+  /** These panes go off screen, kept to come back: in front of the ones kept before. */
+  hide(panes: readonly Record<string, unknown>[]): void
+  /** The pane kept off screen to come back next; undefined for none. */
+  unhide(): Record<string, unknown> | undefined
+  /** `fn`, with the page's `layout` event held until it has run (the panes it made said first). */
+  hold<T>(fn: () => T): T
+  /** The grid's snapshot now (task 11b). */
+  snapshotNow(): void
   /** The cells a fill changed. */
   filled(cells: readonly ChartGridCell[]): void
   /** The remote inside a pane: pan, zoom and fit. */
@@ -129,6 +152,7 @@ export function isGridCommand(x: unknown): x is GridCommand {
   if (!isObj(x) || typeof x.op !== 'string') return false
   if (x.op === 'setLayout') return typeof x.preset === 'string' && PRESETS.has(x.preset)
   if (x.op === 'gridLines') return typeof x.on === 'boolean'
+  if (x.op === 'snapshot') return true
   if ((x.op === 'pan' || x.op === 'zoom') && x.dir !== -1 && x.dir !== 1) return false
   if (x.op === 'fill') {
     return (
@@ -197,6 +221,36 @@ function keepActive(grid: ChartGrid, preset: GridPreset) {
   const last = cells[count - 1]
   if (at >= count && last !== undefined) grid.swap(active.id, last.id)
 }
+/** A workspace pane as the widget restores it (openalgo-charts layouts-target.ts restorePane). */
+function stateOf(pane: Record<string, unknown>) {
+  return {
+    version: 1,
+    symbol: pane.symbol,
+    exchange: pane.exchange,
+    interval: pane.interval,
+    chartType: pane.chartType,
+    chart: pane.chart,
+    ...(pane.variant ? { variant: pane.variant } : {}),
+  }
+}
+
+/**
+ * A pane a larger layout made shows the next pane kept off screen (the latest to go first), if
+ * any. It links with no other pane first, as a filled one does, so what it shows never moves the
+ * pane it copied. False when none was kept, or the widget could not take it (that one is let go):
+ * the pane is native's to fill.
+ */
+function bringBack(page: CommandPage, grid: ChartGrid, cell: ChartGridCell): boolean {
+  const pane = page.unhide()
+  if (pane === undefined) return false
+  try {
+    if (cell.linkGroup !== null) grid.setLinkGroup(cell.id, null)
+    return cell.widget.restoreState(stateOf(pane)).applied
+  } catch {
+    return false
+  }
+}
+
 const noChart = (pane: string): CommandResult => ({
   ok: false,
   reason: `There is no chart ${pane}.`,
@@ -209,14 +263,38 @@ export function runCommand(page: CommandPage, c: GridCommand): CommandResult {
   const cellOf = (id: string) => grid.cells().find((cell) => cell.id === id)
 
   if (c.op === 'setLayout') {
-    const before = new Set(grid.cells().map((cell) => cell.id))
-    try {
-      keepActive(grid, c.preset)
-      grid.setPreset(c.preset)
-    } catch (e) {
-      return { ok: false, reason: failed(e) }
-    }
-    page.made(grid.cells().filter((cell) => !before.has(cell.id)))
+    const preset = c.preset
+    // what the panes a smaller layout drops show, read while they are still on the grid
+    const smaller = CHART_GRID_LAYOUTS[preset].slots.length < grid.cells().length
+    const states = smaller ? page.paneStates() : null
+    return page.hold((): CommandResult => {
+      // the panes in reading order once the active one has its place: the order they go in
+      let before: string[] = []
+      try {
+        keepActive(grid, preset)
+        before = grid.cells().map((cell) => cell.id)
+        grid.setPreset(preset)
+      } catch (e) {
+        return { ok: false, reason: failed(e) }
+      }
+      const now = grid.cells()
+      const ids = new Set(now.map((cell) => cell.id))
+      const dropped = before.filter((id) => !ids.has(id))
+      page.hide(
+        dropped.flatMap((id) => {
+          const pane = states?.get(id)
+          return pane === undefined ? [] : [pane]
+        }),
+      )
+      const made = now.filter((cell) => !before.includes(cell.id))
+      const fill = made.filter((cell) => !bringBack(page, grid, cell)).map((cell) => cell.id)
+      page.made(made, fill)
+      return { ok: true }
+    })
+  }
+
+  if (c.op === 'snapshot') {
+    page.snapshotNow()
     return { ok: true }
   }
 

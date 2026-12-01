@@ -61,6 +61,17 @@
 // inset as the rows are, entered at Apply, so Left and Right on a row only step its value and Down
 // from the last row reaches Apply, never Back; once something changed, the hints say Back cancels
 // the changes.
+//
+// Task 11b (ruling M2-R23, the owner's TV: Trend lists about 41 studies, Momentum about 30, one
+// D-pad step a row):
+// - Add indicator has a Type to find field at its top, the first focus, typed with the TV keyboard:
+//   what is typed finds studies by name in every group, whatever the case, and they take the
+//   groups' place under it (Down goes into them, OK adds one); words that find nothing say so.
+//   Back closes the TV keyboard (the system's), then the panel. With the field empty the groups
+//   are as before.
+// - Page Up and Page Down (the channel keys, where the remote has them) move the focus a page,
+//   PAGE_ROWS rows, along a list: the row there is made again as the preferred one, as a panel
+//   that shows again gives the focus back to its row.
 import { useRouter } from 'expo-router'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -86,11 +97,13 @@ import { useTheme } from '~/ui/theme'
 import { spacing } from '~/ui/tokens'
 import { Focusable } from '~/ui/tv/Focusable'
 import { TvButton } from '~/ui/tv/TvButton'
+import { TvTextField } from '~/ui/tv/TvTextField'
 import { whenShown } from './changes'
 import { activeSettings } from './conditions'
 import { useGridControls } from './controls'
 import {
   colourName,
+  findNone,
   HINT_COPY,
   intervalName,
   MENU_COPY,
@@ -111,6 +124,9 @@ export const PANE_MENU_WIDTH = 380
  * of a row as wide as the panel's (task 9b).
  */
 export const ROW_INSET = 10
+
+/** The rows Page Up and Page Down move the focus by (task 11b): about a panel's height. */
+export const PAGE_ROWS = 7
 
 /** Where the menu opens: its seven items, or one item's panel (the top bar's buttons). */
 export type PanePanel = 'root' | 'interval' | 'chartType' | 'indicators'
@@ -228,6 +244,13 @@ export function PaneMenu({
   const [drafts, setDrafts] = useState<Record<string, StudySettings>>({})
   /** The setting whose row has the focus on the settings panel; null on Apply or Back. */
   const [row, setRow] = useState<string | null>(null)
+  /** Add indicator's field: what is typed, and whether it has the focus (task 11b). */
+  const [find, setFind] = useState('')
+  const [onFind, setOnFind] = useState(false)
+  /** The row of a list that has the focus, by id, for Page Up and Page Down. */
+  const listRow = useRef<string | null>(null)
+  /** Page Up and Page Down made the panel's rows again this many times. */
+  const [jumps, setJumps] = useState(0)
   const top = stack[stack.length - 1] as Step
   const panel = top.panel
 
@@ -249,6 +272,9 @@ export function PaneMenu({
     if (gone?.kind === 'settings') {
       setDrafts(({ [gone.instanceId]: _dropped, ...rest }) => rest)
     }
+    if (gone?.kind === 'add') setFind('')
+    setOnFind(false)
+    listRow.current = null
     stackRef.current = s.slice(0, -1)
     setStack(stackRef.current)
     setRow(null)
@@ -275,6 +301,9 @@ export function PaneMenu({
     ]
     setStack(stackRef.current)
     setRow(null)
+    if (next.kind === 'add') setFind('')
+    setOnFind(false)
+    listRow.current = null
   }
 
   /**
@@ -366,11 +395,15 @@ export function PaneMenu({
       return next === undefined ? d : { ...d, [id]: { ...mine, [input.key]: next } }
     })
   }
+  /** Page Up and Page Down: the focus a page along the list (task 11b). */
+  const pageRef = useRef<(dir: -1 | 1) => void>(() => {})
   const onKey = useCallback((e: TVRemoteEvent) => {
     if (closingRef.current) return
     const key = keyOf(e)
     if (key === 'left') stepRef.current(-1)
     if (key === 'right') stepRef.current(1)
+    if (key === 'pageUp') pageRef.current(-1)
+    if (key === 'pageDown') pageRef.current(1)
   }, [])
   useTVEventHandler(onKey)
 
@@ -392,12 +425,26 @@ export function PaneMenu({
             : focusedInput.kind === 'color'
               ? 'colour'
               : 'stepper'
+  /** What Add indicator's field finds: studies by name in every group (task 11b). */
+  const words = panel.kind === 'add' ? find.trim() : ''
+  const found =
+    words === ''
+      ? []
+      : (catalog?.studies ?? [])
+          .filter((st) => st.name.toLowerCase().includes(words.toLowerCase()))
+          .sort((a, b) => a.name.localeCompare(b.name))
   const hint =
-    panel.kind === 'root'
-      ? HINT_COPY.menu
-      : panel.kind !== 'settings'
-        ? HINT_COPY.submenu
-        : SETTINGS_HINT[where][toApply ? 1 : 0]
+    panel.kind === 'add' && onFind
+      ? words === ''
+        ? HINT_COPY.findGroups
+        : found.length > 0
+          ? HINT_COPY.find
+          : HINT_COPY.findEmpty
+      : panel.kind === 'root'
+        ? HINT_COPY.menu
+        : panel.kind !== 'settings'
+          ? HINT_COPY.submenu
+          : SETTINGS_HINT[where][toApply ? 1 : 0]
   const hinted = useRef(onHint)
   hinted.current = onHint
   useEffect(() => hinted.current?.(hint), [hint])
@@ -406,6 +453,21 @@ export function PaneMenu({
 
   const rows: MenuItem[] = []
   let title = ''
+  /** A study as a row: OK adds it to the pane (a group's list, or what the field found). */
+  const studyRow = (st: { id: string; name: string }): MenuItem => {
+    const count = (p: PaneInfo) => p.studies.filter((x) => x.indicatorId === st.id).length
+    const before = count(info)
+    return {
+      id: `pane-menu-study-${st.id}`,
+      label: st.name,
+      onPress: () =>
+        change(
+          { op: 'addStudy', pane, indicatorId: st.id },
+          (p) => count(p) > before,
+          REFUSED_COPY.indicators,
+        ),
+    }
+  }
   switch (panel.kind) {
     case 'root': {
       title = paneLine(info, catalog)
@@ -527,6 +589,10 @@ export function PaneMenu({
       break
     case 'add':
       title = MENU_COPY.add
+      if (words !== '') {
+        rows.push(...found.map(studyRow))
+        break
+      }
       for (const category of categoriesOf(catalog)) {
         const id = `pane-menu-category-${category}`
         rows.push({
@@ -541,20 +607,7 @@ export function PaneMenu({
       const studies = (catalog?.studies ?? [])
         .filter((s) => (s.category || MENU_COPY.other) === panel.category)
         .sort((a, b) => a.name.localeCompare(b.name))
-      for (const s of studies) {
-        const count = (p: PaneInfo) => p.studies.filter((x) => x.indicatorId === s.id).length
-        const before = count(info)
-        rows.push({
-          id: `pane-menu-study-${s.id}`,
-          label: s.name,
-          onPress: () =>
-            change(
-              { op: 'addStudy', pane, indicatorId: s.id },
-              (p) => count(p) > before,
-              REFUSED_COPY.indicators,
-            ),
-        })
-      }
+      rows.push(...studies.map(studyRow))
       break
     }
     case 'remove':
@@ -606,8 +659,29 @@ export function PaneMenu({
       break
   }
 
-  const preferredId = top.focus ?? rows.find((r) => r.prefer ?? r.current)?.id ?? rows[0]?.id
-  const panelKey = `${stack.length}:${JSON.stringify(panel)}`
+  // Add indicator's field is its first focus; a row the panel gives the focus back to wins
+  const fieldFirst = panel.kind === 'add' && top.focus === undefined
+  const preferredId = fieldFirst
+    ? undefined
+    : (top.focus ?? rows.find((r) => r.prefer ?? r.current)?.id ?? rows[0]?.id)
+  const panelKey = `${stack.length}:${JSON.stringify(panel)}:${jumps}`
+  pageRef.current = (dir) => {
+    if (panel.kind === 'settings') return
+    const at = rows.findIndex((r) => r.id === listRow.current)
+    if (at === -1) return
+    const to = Math.min(rows.length - 1, Math.max(0, at + dir * PAGE_ROWS))
+    const target = rows[to]
+    if (to === at || target === undefined) return
+    // the row a page on, made again as the preferred one: it takes the focus
+    const s = stackRef.current
+    stackRef.current = [...s.slice(0, -1), { ...(s[s.length - 1] as Step), focus: target.id }]
+    setStack(stackRef.current)
+    setJumps((n) => n + 1)
+  }
+  const onListRow = (id: string) => {
+    listRow.current = id
+    setOnFind(false)
+  }
 
   return (
     <View
@@ -656,15 +730,43 @@ export function PaneMenu({
               onBack={back}
             />
           ) : (
-            <ScrollView
-              testID="pane-menu-list"
-              style={styles.list}
-              contentContainerStyle={styles.inset}
-            >
-              {rows.map((r) => (
-                <MenuRow key={r.id} item={r} preferred={r.id === preferredId} />
-              ))}
-            </ScrollView>
+            <>
+              {panel.kind === 'add' ? (
+                <View style={styles.find}>
+                  <TvTextField
+                    testID="pane-menu-find"
+                    label={MENU_COPY.find}
+                    value={find}
+                    preferred={fieldFirst}
+                    onFocus={() => {
+                      listRow.current = null
+                      setOnFind(true)
+                    }}
+                    onChangeText={setFind}
+                    onSubmit={() => {}}
+                  />
+                  {words !== '' && found.length === 0 ? (
+                    <Text testID="pane-menu-find-none" tone="muted" style={styles.none}>
+                      {findNone(words)}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
+              <ScrollView
+                testID="pane-menu-list"
+                style={styles.list}
+                contentContainerStyle={styles.inset}
+              >
+                {rows.map((r) => (
+                  <MenuRow
+                    key={r.id}
+                    item={r}
+                    preferred={r.id === preferredId}
+                    onFocus={onListRow}
+                  />
+                ))}
+              </ScrollView>
+            </>
           )}
         </View>
       </TVFocusGuideView>
@@ -688,7 +790,16 @@ type MenuItem = {
   onPress: () => void
 }
 
-function MenuRow({ item, preferred }: { item: MenuItem; preferred: boolean }) {
+function MenuRow({
+  item,
+  preferred,
+  onFocus,
+}: {
+  item: MenuItem
+  preferred: boolean
+  /** The row took the focus (Page Up and Page Down start from it). */
+  onFocus: (id: string) => void
+}) {
   const { c } = useTheme()
   // decided as the row is made, never after: a panel's rows are made again with each panel
   const [pref] = useState(preferred)
@@ -707,7 +818,13 @@ function MenuRow({ item, preferred }: { item: MenuItem; preferred: boolean }) {
     </Text>
   ) : null
   return (
-    <Focusable testID={item.id} preferred={pref} onPress={item.onPress} style={styles.item}>
+    <Focusable
+      testID={item.id}
+      preferred={pref}
+      onFocus={() => onFocus(item.id)}
+      onPress={item.onPress}
+      style={styles.item}
+    >
       <View style={styles.row}>
         {item.swatch === undefined ? null : (
           <View
@@ -893,6 +1010,9 @@ const styles = StyleSheet.create({
   trap: { flex: 1 },
   title: { marginBottom: spacing.sm },
   body: { flexShrink: 1 },
+  // Add indicator's field, inset as the rows are (its ring is the field's own edge)
+  find: { paddingHorizontal: ROW_INSET, marginBottom: spacing.xs },
+  none: { marginTop: spacing.sm },
   list: { flexGrow: 0, flexShrink: 1 },
   // the rows' focus grow fits inside the list (task 9b)
   inset: { paddingHorizontal: ROW_INSET, paddingVertical: ROW_INSET / 2 },

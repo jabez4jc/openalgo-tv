@@ -4,15 +4,19 @@
 // Until the page has said ready a pick only closes the menu: a layout change then could drop a
 // pane whose first load the page still waits for.
 //
-// - Web layout builds the page again over the web's setup under the same epoch: the TV's changes
-//   and its desk are gone (the page's `webLayout`, task 10).
+// - Web layout puts the web's arrangement back with the TV's panes in it (the page's `webLayout`,
+//   task 11b): the TV's chart choices stay, and so does its desk.
 // - Another layout is posted (`setLayout`); once the page has laid it out it is a TV change
-//   (`markTvChange`) that the TV keeps across app opens until Sync now or Web layout (task 10,
-//   ruling M2-R13). The panes the page keeps stay as they are (the active one among them), and the panes it
-//   made are filled (`fill`): the web layout's other panes first, then NIFTY, BANKNIFTY and the
-//   CRUDEOIL front month (found with a symbol search now; SENSEX when there is none), never what
-//   a kept pane shows, each on the web's first pane's interval. A page that does not lay it out
-//   within LAYOUT_WAIT_MS changes nothing more.
+//   (`markTvChange`) that the TV keeps across app opens until Sync now (task 10, ruling M2-R13).
+//   The panes the page keeps stay as they are (the active one among them); a smaller layout keeps
+//   the panes it drops off screen, and a larger one brings them back first, as they were (task
+//   11b). The panes it made beyond those are filled (`fill`, the ones the page's layout event
+//   names): the web layout's other panes first, then NIFTY, BANKNIFTY and the CRUDEOIL front month
+//   (found with a symbol search now; SENSEX when there is none), never what a pane on screen
+//   shows, each on the web's first pane's interval. A page that does not lay it out within
+//   LAYOUT_WAIT_MS changes nothing more.
+// - A layout pick never replaces the TV's chart choices: only Sync now does (task 11b, owner's TV
+//   2026-12-01).
 import { useEffect } from 'react'
 import { BackHandler, StyleSheet, TVFocusGuideView, View } from 'react-native'
 import { TV_MAX_PANES } from '~/core/chartsync/contract'
@@ -63,15 +67,19 @@ async function findFrontMonth(api: Pick<Api, 'call'>): Promise<Inst | null> {
   }
 }
 
+/** The grid once a layout is laid out: its panes in reading order, and those the page made to fill. */
+type LaidOut = { order: string[]; fill: string[] | null }
+
 /**
  * The grid's panes, in reading order, once the page lays out `n` cells after the layout it had
- * (`cells`, the last one it reported); null after LAYOUT_WAIT_MS.
+ * (`cells`, the last one it reported), with the panes it names to fill; null after LAYOUT_WAIT_MS.
  */
-function laidOut(n: number, cells: readonly CellRect[]): Promise<string[] | null> {
+function laidOut(n: number, cells: readonly CellRect[]): Promise<LaidOut | null> {
   const done = (s: GridState) => s.cells !== cells && s.maximized === null && s.cells.length === n
+  const of = (s: GridState): LaidOut => ({ order: s.order, fill: s.fill })
   return new Promise((resolve) => {
     if (done(useGridStore.getState())) {
-      resolve(useGridStore.getState().order)
+      resolve(of(useGridStore.getState()))
       return
     }
     let timer: ReturnType<typeof setTimeout> | null = null
@@ -79,7 +87,7 @@ function laidOut(n: number, cells: readonly CellRect[]): Promise<string[] | null
       if (!done(s)) return
       if (timer !== null) clearTimeout(timer)
       off()
-      resolve(s.order)
+      resolve(of(s))
     })
     timer = setTimeout(() => {
       off()
@@ -104,21 +112,23 @@ async function applyLayout(
   const n = cellsFor(layout, 0, TV_MAX_PANES)
   post({ op: 'setLayout', preset: PRESET_OF[layout] })
   const crude = n > before.length ? findFrontMonth(api) : null
-  const after = await laidOut(n, start.cells)
+  const laid = await laidOut(n, start.cells)
   // A newer pick, or a new page (an app open, Sync now, Web layout: each sets its own web
   // layout), has the grid now.
   const current = () => pick === picks && useGridStore.getState().web === start.web
-  if (after === null || !current()) return
+  if (laid === null || !current()) return
+  const after = laid.order
   // the layout picked first: the TV's desk keeps it with the change
   useGridStore.getState().setTvLayout(layout)
   changed()
-  const made = after.filter((id) => !before.includes(id))
+  // the panes the page made and names to fill; not one it brought back from those kept off screen
+  const made = laid.fill ?? after.filter((id) => !before.includes(id))
   if (made.length === 0 || crude === null) return
   const defaults = fillDefaults(await crude)
   if (!current()) return
   const s = useGridStore.getState()
   const shown = after.flatMap((id) => {
-    const p = before.includes(id) ? s.panes[id] : undefined
+    const p = made.includes(id) ? undefined : s.panes[id]
     return p ? [{ exchange: p.exchange, symbol: p.symbol }] : []
   })
   const interval = s.web?.interval ?? s.panes[after[0] as string]?.interval
@@ -151,7 +161,7 @@ export function LayoutMenu({ onClose }: { onClose: () => void }) {
     onClose()
     if (controls === null || !controls.ready || layout === current) return
     if (layout === 'web') {
-      controls.webLayout()
+      void controls.webLayout()
       return
     }
     void applyLayout(layout, controls.post, api, controls.markTvChange)

@@ -93,6 +93,12 @@ export const HINT_COPY = {
   /** A setting its study turns off while another one has some value (task 9b). */
   inactive: 'Off with these settings · Back: go back',
   inactiveChanged: 'Off with these settings · Back: cancel changes',
+  /** Add indicator's Type to find field, with studies found under it (task 11b, M2-R23). */
+  find: 'Type to find · Down: results',
+  /** ...with nothing typed: the groups are under it. */
+  findGroups: 'Type to find · Down: groups',
+  /** ...and with words that find nothing: Down goes nowhere. */
+  findEmpty: 'Type to find · Back: go back',
 } as const
 
 /** The top bar's buttons (ruling M2-R18): what each is, until the chart says what it shows. */
@@ -180,7 +186,12 @@ export const MENU_COPY = {
   current: 'Current',
   /** A study without a group of its own. */
   other: 'Other',
+  /** Add indicator's field (task 11b, ruling M2-R23): typed with the TV keyboard. */
+  find: 'Type to find',
 } as const
+
+/** Words in Add indicator's field that name no study (task 11b). */
+export const findNone = (words: string) => `No indicators match ${words}`
 
 /**
  * The colours a study's colour setting is picked from with the remote (ruling M2-R14): plain names,

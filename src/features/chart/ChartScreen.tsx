@@ -44,11 +44,11 @@
 //   encoded). The remote's search and microphone keys are nothing to the chart: in-app voice search
 //   was removed at the owner's request (task 11a, ruling M2-R21).
 // - A symbol picked there (`gridStore.pick`) goes into that pane (the active one if it is gone)
-//   once the chart is in front and ready, and the pane goes full screen in a grid of more than one
-//   (TV design 5.3, "Where a picked symbol opens"); the focus is on that pane, in the grid, so Back
-//   restores the grid. The pick is the TV's change once the page shows it. Back from the search
-//   with no pick gives the focus back where the search was opened from: the top bar's symbol, or
-//   the pane. Never nowhere.
+//   once the chart is in front and ready; the grid stays as it was, and the focus goes to that
+//   pane, in the grid (ruling M2-R22, task 11b: the owner sets up a 2 x 2 with the remote and
+//   stays in the grid; it used to open the pane full screen). The pick is the TV's change once the
+//   page shows it. Back from the search with no pick gives the focus back where the search was
+//   opened from: the top bar's symbol, or the pane. Never nowhere.
 // - A change the page refused is one line over the chart's bottom edge for REFUSED_MS (C5).
 //
 // Task 10 (TV design 5.3.1; rulings M2-R12, M2-R13, M2-R18):
@@ -297,9 +297,8 @@ export function ChartScreen(): JSX.Element {
     // the symbol the pane shows already: it opens, and that is no change (task 10, C9)
     const already = s.panes[pane] !== undefined && shows(s.panes[pane])
     if (!already) post({ op: 'symbol', pane, inst })
-    if (s.order.length > 1 && s.maximized !== pane) post({ op: 'maximize', pane })
     if (!already) whenShown(pane, shows, markTvChange, REFUSED_COPY.symbol)
-    // the focus on that pane, in the grid: Back restores the grid
+    // the grid as it was, the focus on that pane (ruling M2-R22)
     leavePane()
     paneFocusBack()
   }, [pick, active, ready, post, markTvChange, leavePane, paneFocusBack])

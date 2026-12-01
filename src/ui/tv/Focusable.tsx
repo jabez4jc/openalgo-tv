@@ -19,7 +19,9 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
  * pane's overlay, which must stay on its cell). At rest its edge is `restBorderColor` (none by
  * default). `preferred` takes the screen's initial focus. `onFocus` hears the focus arrive,
  * `onBlur` hears it leave. `ref` is its view's, for a focus guide's destination; `nextFocusUp` is
- * the native tag of the view Up goes to (Android's focus engine), when the nearest one is not it.
+ * the native tag of the view Up goes to (Android's focus engine), when the nearest one is not it,
+ * and so are `nextFocusDown`, `nextFocusLeft` and `nextFocusRight` (its own tag keeps the focus on
+ * it that way: a chart pane the remote is inside, task 11b).
  * `ringWidth` and `ringColor` change the ring (a chart pane the remote is inside, task 9a), and
  * `skip` takes it out of the focus engine's moves (a control that cannot act yet, task 9a).
  */
@@ -35,6 +37,9 @@ export function Focusable({
   ringWidth = focus.ringWidth,
   ringColor,
   nextFocusUp,
+  nextFocusDown,
+  nextFocusLeft,
+  nextFocusRight,
   testID,
   children,
   style,
@@ -51,6 +56,9 @@ export function Focusable({
   ringWidth?: number
   ringColor?: string
   nextFocusUp?: number
+  nextFocusDown?: number
+  nextFocusLeft?: number
+  nextFocusRight?: number
   testID: string
   children: ReactNode
   style?: StyleProp<ViewStyle>
@@ -82,6 +90,9 @@ export function Focusable({
       hasTVPreferredFocus={preferred}
       focusable={skip ? false : undefined}
       nextFocusUp={nextFocusUp}
+      nextFocusDown={nextFocusDown}
+      nextFocusLeft={nextFocusLeft}
+      nextFocusRight={nextFocusRight}
       style={[
         styles.base,
         style,

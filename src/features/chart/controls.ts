@@ -20,8 +20,11 @@ export type GridControls = {
   markTvChange(): void
   /** Sync now: the TV's desk goes, and the page is built again over the web's setup. */
   syncNow(): Promise<void>
-  /** The Layout menu's Web layout: the TV's desk goes, and the page is built over the web's setup. */
-  webLayout(): void
+  /**
+   * The Layout menu's Web layout: the web's arrangement with the TV's chart choices in it (task
+   * 11b); only Sync now lets those go.
+   */
+  webLayout(): void | Promise<void>
   /**
    * The page has said ready. Until then a menu changes nothing: a layout change could drop a pane
    * whose first load the page is still waiting for.

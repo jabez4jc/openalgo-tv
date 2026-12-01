@@ -607,3 +607,24 @@ confirm and while it runs, Back waiting for a running sign-out, and the capped l
   every chart, so it counts down on a closed session too; not changed there.
 - TV-only and small: the indicator settings guide's `destinations` array is memoized (`PaneMenu.tsx`), and
   `paneFeeds.ts`'s comment names every frame the first-load reach cap shortens.
+
+## Task 11b: a layout pick keeps the TV's chart choices, OK enters a pane, Type to find
+
+From the owner's TV on 2026-12-01 (rulings M2-R12, M2-R13, M2-R22, M2-R23). Nothing was copied from the phone, and
+the phone needs none of these changes: it shows one chart with the widget's own controls, which a touch reaches.
+
+- Shared files changed: `src/dom/bridge/protocol.ts` and `src/dom/bridge/schemas.ts` (from the phone's files of the
+  same names, already the TV's contract): `GridInit.hidden`, the `snapshot` command, the `layout` event's `fill` and the
+  `snapshot` event's `hidden` (at most `MAX_GRID_PANES` plain objects, bounded by their text). The phone's bridge has
+  no grid and needs none of it.
+- The page (TV-only): `src/dom/chart/commands.ts` keeps the panes a smaller layout drops off screen and brings them
+  back into the panes a larger one makes (the widget's own `restoreState`, each out of its link group), and names the
+  rest for native's fill; `src/dom/chart/grid.ts` holds the `layout` event until the panes a layout made are said,
+  sends the panes kept off screen with each snapshot, reads them from `grid.init` (filtered as the workspace is), and
+  sends a snapshot at once for the `snapshot` command.
+- Native (TV-only): `layouts.ts` (`webArrangement`: the web's arrangement with the TV's panes in it), `useGridPage.ts`
+  (Web layout keeps the desk; the desk's `hidden`; `SNAPSHOT_FLUSH_MS`), `tvDesk.ts` (`DeskEntry.hidden`, counted in
+  the desk's cap), `LayoutMenu.tsx` (fills only the panes the page names), `gridStore.ts` (`fill`), `PaneOverlay.tsx`
+  (the entered pane is its own overlay, trapped with `nextFocus*` on itself, so the focus never leaves it),
+  `Focusable.tsx` (`nextFocusDown`, `nextFocusLeft`, `nextFocusRight`), `ChartScreen.tsx` (a pick keeps the grid),
+  `PaneMenu.tsx` and `copy.ts` (Type to find, Page Up and Page Down), `remote.ts` (the channel keys).

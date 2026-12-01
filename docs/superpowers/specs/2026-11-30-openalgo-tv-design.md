@@ -78,8 +78,9 @@ The owner handed over the how ("help me build it", "create the project commit an
 Owner: "make the UI experience beautiful and even kids should be able to handle it easily". Every screen is held to
 this, and the Milestone 2 TV check and every later milestone's check test it on the owner's TV (ruling M2-R16):
 
-1. The arrows, OK and Back reach everything. No long press or hidden key is ever required; Play/Pause, Search and the
-   channel keys are shortcuts only.
+1. The arrows, OK and Back reach everything. No long press or hidden key is ever required; Play/Pause and the channel
+   keys (Page Up and Page Down in a long list) are shortcuts only. The remote's search and microphone keys are the TV's
+   own (its Assistant), not the app's (ruling M2-R21, section 5.6).
 2. Each screen shows one hint line at the bottom saying what the keys do there, in words (no glyphs or emojis),
    e.g. "OK: open chart · Back: return to chart".
 3. A large, unmistakable focus ring. Focus is never lost, invisible or trapped.
@@ -205,18 +206,26 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
 - **The Layout picker** (owner, 2026-11-30): a Layout item in the top bar offers `web` (the web layout, the default),
   `1x1`, `2 side by side` (1 row, 2 columns), `2 stacked` (2 rows, 1 column), `1 + 2` (one large pane left, two stacked
   right) and `2x2`, never more than the grid cap (section 6.3). A picked layout is a TV change, and the TV keeps it
-  across app opens until Sync now or Web layout (ruling M2-R13, 2026-12-01, which replaces the owner's first "Until the
-  app reopens"; section 5.3.1). Cells beyond the web's
-  panes are filled in order with the web layout's remaining panes, then `NSE_INDEX:NIFTY`, `NSE_INDEX:BANKNIFTY`, then
+  across app opens until Sync now (ruling M2-R13, 2026-12-01, which replaces the owner's first "Until the app reopens";
+  section 5.3.1). **A layout pick changes only the arrangement** (task 11b, from the owner's TV, 2026-12-01: Web layout
+  used to drop the TV's CRUDEOIL as Sync now does): the panes the TV has keep their symbol, interval, chart type and
+  studies; the panes a smaller layout hides are kept, off screen, in the TV's desk, and a larger layout brings them back
+  first, the latest hidden first, as they were (so 2 x 2, 1 x 1, 2 x 2 shows the same four panes, after an app open
+  too). Only Sync now replaces the TV's chart choices with the web's setup. Cells beyond the panes the TV has are filled
+  in order with the web layout's remaining panes, then `NSE_INDEX:NIFTY`, `NSE_INDEX:BANKNIFTY`, then
   the MCX CRUDEOIL front-month future (the nearest expiry on or after today, found with a symbol search when the layout
   is picked; `BSE_INDEX:SENSEX` if the search fails), each on the web's first pane's interval with no studies
   (Claude's call). Also Claude's calls (task 7): a layout is picked once the chart is ready (before that the menu only
   closes) and counts as a TV change once the chart has laid it out; the panes a layout keeps stay as they are, and a
   smaller layout keeps the active pane; a filled cell never repeats what a kept pane shows, and `BSE_INDEX:SENSEX`
   follows the front month when one more instrument is needed; a cell the TV filled links with no other pane, so its
-  symbol and interval never move the web's linked panes; picking Web layout builds the chart again over the web's setup,
-  and the TV's changes and its desk are gone (section 5.3.1); a return to the app never puts a layout back by itself
-  (task 10 removed Task 7's long-return reset).
+  symbol and interval never move the web's linked panes, and nor does a pane brought back (task 11b); a return to the
+  app never puts a layout back by itself (task 10 removed Task 7's long-return reset). **Web layout** is the web's
+  arrangement (its slots, sizes and spans, within the cap) with the TV's chart choices in it (task 11b): its slots take
+  the TV's panes in reading order, then the ones kept off screen; a slot left over takes a web pane the TV does not
+  show; the TV's panes it has no room for are kept off screen. The chart is built again from that, as the TV's desk with
+  the layout `web`, still the TV's change over the same web setup. Before it rearranges, the TV asks the page for its
+  grid as it is now (a snapshot at once, waited for up to 1 s), so a change made a moment before is kept.
 - **Studies** (owner, 2026-11-30): built-in indicators (all 113 of openalgo-charts) and the trader's OpenScript studies
   are added and removed on the TV, from the pane menu. Custom JavaScript indicators stay off on devices.
 - **Symbol search** (task 9b; typed only since task 11a, ruling M2-R21): the top bar's symbol and the pane menu's
@@ -225,14 +234,16 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   Typing searches 400 ms after the last key and lists at most 50 rows as `symbol · exchange · name`; a search that
   fails is its sentence with Retry; one that finds nothing says "No symbols match <words>". A search never picks for
   the trader: one symbol named exactly is a row to select like any other. Select on a row goes back to the chart,
-  which puts the symbol in that pane (the active pane if that one is gone) and opens it full screen in a grid of more
-  than one, with the focus on it, so Back restores the grid; once the page shows it, it is the TV's change (the
-  symbol the pane shows already only opens the pane, and is no change, task 10). Back from the search with no pick
+  which puts the symbol in that pane (the active pane if that one is gone); the grid stays as it was, and the focus
+  goes to that pane, in the grid (ruling M2-R22, task 11b: the owner sets up a 2 x 2 with the remote and stays in the
+  grid; until then a pick opened the pane full screen). Once the page shows it, it is the TV's change (the symbol the
+  pane shows already only gives the pane the focus, and is no change, task 10). Back from the search with no pick
   gives the focus back to the top bar's symbol, or to the pane whose menu opened it. After Retry (or an answer that
   takes away what had the focus) the focus goes to the first row found, or to the field when nothing is found (task
   10). Hints: in the field "Type a symbol · Down: results" while there are rows and "Type a symbol · Back: return to
   chart" while there are none, in the list "OK: open chart · Back: return to chart", on Retry "OK: try again · Back:
-  return to chart". The remote's search and microphone keys do nothing in the app (section 5.6). Web watchlists
+  return to chart". The remote's search and microphone keys open the TV's own Assistant, not the app's search (section
+  5.6). Web watchlists
   arrive in Milestone 3.
 - **What the page refuses** (task 9b): a change the page cannot make (an interval it lacks, a study it refuses, a
   setting out of range, a symbol it cannot load as asked) is one line over the chart's bottom edge for 4 s, "Could not
@@ -248,7 +259,13 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
       with seven items: Symbol (the symbol search; watchlists in Milestone 3); Interval (the web's favourites first,
       then the server's list, in plain words: "15 minutes"); Chart type (every chart type the widget offers, by
       name: 17 in openalgo-charts 2.7.5 with the indicator and transform tiers); Indicators (Add indicator: a group,
-      then a study, the built-ins and the trader's OpenScript studies, never a custom JavaScript indicator; Remove
+      then a study, the built-ins and the trader's OpenScript studies, never a custom JavaScript indicator; at its top
+      a "Type to find" field, its first focus (task 11b, ruling M2-R23: Trend lists about 41 studies, Momentum about
+      30): typed with the TV keyboard, it finds studies by name in every group, whatever the case, in the groups'
+      place, Down goes into them and OK adds one, words that find nothing say "No indicators match <words>", and Back
+      closes the keyboard, then the panel; its hint "Type to find · Down: results" (with nothing typed "Down: groups",
+      with nothing found "Back: go back"); in any of the menu's lists Page Up and Page Down, the channel keys where
+      the remote has them, move the focus seven rows; Remove
       indicator: the pane's studies; Indicator settings: a study, then its settings as native rows built from its
       input descriptor, a number stepped with Left and Right by its step within its bounds, a switch turned with OK,
       a choice cycled with Left and Right, a colour picked from Blue, Red, Green, Orange, Purple, Teal, Grey, Black and
@@ -291,7 +308,7 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   Reload); inside a pane "Left and Right scroll, Up and Down zoom, Select for the menu, Back to leave"; on the tools
   "OK: apply · Up: back to the chart"; in the pane menu what OK, Left/Right and Back do there. A pane the remote is
   inside has a thicker ring in an accent blue, so entering it shows.
-- Changes made on the TV stay on the TV across app opens until Sync now or Web layout (rulings M2-R12, M2-R13; section
+- Changes made on the TV stay on the TV across app opens until Sync now (rulings M2-R12, M2-R13, task 11b; section
   5.3.1). The phone differs: its changes last until the app is opened again.
 - **Where a picked symbol opens** (Claude's call): there is one chart surface, the layout. Select on a watchlist row
   or an option leg puts that symbol into the **active pane** (the pane last focused; the first pane before any focus),
@@ -317,9 +334,11 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
     the same, nothing is said.
   - A page the OS killed (a lost renderer) is built again at once with the TV's changes, at most once a minute; a
     second loss within the minute says "The chart was closed to free memory." with Reload.
-  - **Sync now** (the line under the top bar, the pane menu and Settings) lets the desk and the layout picked go, loads
-    the web's setup and builds the chart over it; the web's revision becomes the new base. **Web layout** in the Layout
-    menu lets the desk go too and builds the chart over the web's setup as the TV has it.
+  - **Sync now** (the line under the top bar, the pane menu and Settings) lets the desk and the layout picked go, the
+    panes kept off screen with them, loads the web's setup and builds the chart over it; the web's revision becomes the
+    new base. It is the only thing that replaces the TV's chart choices. **Web layout** in the Layout menu keeps the
+    desk (task 11b): it puts the web's arrangement back with the TV's panes in it (section 5.3), and its layout is
+    `web` again.
   - Sync now never trades the TV's chart for the fallback one (task 10 fix round 1). The desk goes only for the web's
     charts: when chart sync applies the web's setup (the page built for it never reads the old desk), or, with nothing
     new to apply, when the web setup the TV has shows charts. Where there is none to build from (OpenAlgo still not
@@ -435,7 +454,10 @@ The WebView never takes D-pad focus on its own: it is patched non-focusable. Nat
   leave the focus to Android, which gives it to the top bar's Layout. The home pane's overlay is made preferred as it
   takes over, unless the remote moved the focus off the cover (to the top bar or the chart tools) while the chart
   loaded; then the focus stays there.
-- **The focus trap.** Select enters a pane: a focus guide traps all four directions, and a pure reducer turns keys into
+- **The focus trap.** Select enters a pane: the pane's own overlay stays the focused view (a new view in its place left
+  the focus to Android for a moment, which gave it to the top bar, and OK seemed to do nothing on the owner's TV, task
+  11b), the other overlays go, and it names itself as its native next focus in all four directions, so the focus
+  engine keeps the focus on it; a pure reducer turns keys into
   commands. The page applies pan and zoom as pure range functions, and fetches older history with the data controller's
   `loadMore()`, one page request per pane at a time; an older page that fails is that pane's `error`. Fit (and the
   chart tools' Reset view) is the pane's first view, the web's, never the library's reset alone, which fits every bar
@@ -475,7 +497,8 @@ it. Panes past the cap are never built. Panes share one bar cache and one bridge
   whole dates, so a first load can also bring the rest of its first day. Older history comes 500 bars at a time as
   the trader scrolls back. The panes share one bar cache of at most 8 series and 40,000 bars (four panes' worth); a
   larger series is not kept. A 1s first load can be larger: by whole dates it brings the rest of its first day, about
-  22,500 rows on NSE and up to about 52,000 on MCX, so an MCX 1s pane is not kept in the cache and is read again when
+  22,500 rows on NSE and up to about 52,000 late in the MCX day. A 1s pane is kept in the cache unless that day's rows
+  exceed the cache's 40,000-bar total (an MCX 1s pane late in its day), and then it is read again when
   it opens again (task 11a; the pane itself keeps its last 10,000 bars as any other).
 
 **The measurement rule.** Memory is measured on the owner's TV (1.8 GB, 32-bit) with `scripts/tv-check.mjs mem`, which
@@ -605,7 +628,7 @@ new TV key kept beside the phone's, outside every repository.
 9. 2026-11-30: the multi-chart layout can be changed on the TV, and lasts until the app reopens (owner: "Until the app
    reopens"); the web layout comes back on the next open or Sync now (section 5.3). Superseded on 2026-12-01 (owner:
    "Keep on the TV"; rulings M2-R12, M2-R13): the TV keeps its changes, the layout among them, across app opens until
-   Sync now or Web layout (section 5.3.1).
+   Sync now (section 5.3.1; Web layout keeps them since task 11b: a layout pick changes only the arrangement).
 10. 2026-11-30: built-in indicators (all 113 of openalgo-charts) and OpenScript studies are added and removed on the TV;
     custom JavaScript indicators stay off on devices (section 5.3).
 11. 2026-12-01: the watchlist is tiles with a market depth panel that follows the focused tile (section 5.2).
