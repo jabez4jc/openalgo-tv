@@ -73,6 +73,25 @@ The owner handed over the how ("help me build it", "create the project commit an
 
 ## 5. What the trader sees
 
+### 5.0 The UX bar (owner, 2026-12-01)
+
+Owner: "make the UI experience beautiful and even kids should be able to handle it easily". Every screen is held to
+this, and the Milestone 2 TV check and every later milestone's check test it on the owner's TV (ruling M2-R16):
+
+1. The arrows, OK and Back reach everything. No long press or hidden key is ever required; Play/Pause, Search and the
+   channel keys are shortcuts only.
+2. Each screen shows one hint line at the bottom saying what the keys do there, in words (no glyphs or emojis),
+   e.g. "OK: open chart · Back: return to chart".
+3. A large, unmistakable focus ring. Focus is never lost, invisible or trapped.
+4. Back always goes one step back.
+5. Menus hold about 7 items at most, the most used first.
+6. Plain words, no jargon in labels; text readable from 3 m.
+7. A problem is one plain sentence and one button. Loading shows the screen's layout, never an endless spinner.
+8. One look: one set of colour tokens, one spacing grid, rounded tiles and panels, a gentle focus grow (about 1.05
+   over 150 ms), the OpenAlgo logo.
+9. The TV check includes a first-time-person walk: reach the watchlist, open a symbol, zoom, change the layout,
+   return to the chart, with the presses each takes recorded; anything that confuses or takes too many is fixed.
+
 ### 5.1 First run
 
 1. **Server address.** One field with the TV keyboard, pre-filled `http://192.168.` and a hint
@@ -100,28 +119,52 @@ The owner handed over the how ("help me build it", "create the project commit an
    2026-11-30, from the TV test: "tv opened directly settings instead of charts"). A signed-in TV opens straight to the
    chart on every app open; there is no Home screen.
 
-### 5.2 Watchlist
+### 5.2 Watchlist: tiles with market depth (owner, 2026-12-01)
 
-The Watchlist is reached from the top bar of the chart (section 5.3); there is no Home menu. It is built in Milestone 3;
-until then the top bar does not show it.
+Owner: "in openalgo tv i want a beautiful watchlist tiles with market depth as well"; depth follows the focused tile
+(owner's pick over depth in every tile and depth on Select). Reached from the top bar's **Watchlist** (section 5.3);
+built first in Milestone 3, and until then the top bar does not show it.
 
 ```
-+--------------------------------------------------------------------------------+
-| OpenAlgo TV                                                                    |
-|--------------------------------------------------------------------------------|
-|  [ Nifty 50 ]  [ Banks ]  [ F&O ]                    from OpenAlgo web          |
-|                                                                                |
-|  > NIFTY            NSE_INDEX     24,112.95   +0.42%                            |
-|    BANKNIFTY        NSE_INDEX     52,310.40   -0.18%                            |
-|    RELIANCE         NSE            1,285.60   +1.10%                            |
-|    ...                                                                          |
-+--------------------------------------------------------------------------------+
++----------------------------------------------------------------------------------+
+| [ Nifty 50 ]  [ Banks ]  [ F&O ]                              from OpenAlgo web  |
+|                                                                                  |
+| +------------+ +------------+ +------------+   | RELIANCE   NSE                  |
+| | NIFTY      | | BANKNIFTY  | | RELIANCE   |   | 1,285.60   +14.10  +1.10%       |
+| | 24,112.95  | | 52,310.40  | | 1,285.60   |   |   Qty    Bid  |  Ask    Qty      |
+| | +0.42%     | | -0.18%     | | +1.10%     |   |  ####  1285.50 | 1285.70  ###    |
+| | L --|--- H | | L -|---- H | | L ----|- H |   |   ###  1285.45 | 1285.75  ##     |
+| +------------+ +------------+ +============+   |   (5 levels)                    |
+| +------------+ +------------+ +------------+   | Buy 1.2L  [=======---]  Sell 0.9L|
+| | HDFCBANK   | | INFY       | | TCS        |   | O  H  L  Prev close  Vol  ATP   |
+| | 1,742.10   | | 1,563.25   | | 4,021.80   |   | Circuit 1,157.05 - 1,414.15     |
+|                                                                                  |
+| OK: open chart · Up: lists · Back: return to chart                               |
++----------------------------------------------------------------------------------+
 ```
 
-- Up and Down move through the rows, Left and Right through the lists, Select opens the chart for that symbol.
-- Back returns to the chart.
-- On a server without web watchlists the tab reads "Default list" and the line says
-  "Update OpenAlgo to 2.0.3.9 to see your web watchlists".
+- **Tiles** (left, about two thirds of the width, 3 columns; 4 if the TV check shows 4 read well from 3 m): the symbol
+  in bold with its exchange small beside it, the live price large, the change and its percentage in green or red,
+  the day's low-to-high bar with the price marked on it, and a thin edge in the direction's colour. The focused tile
+  gets the focus ring and grows slightly (5.0).
+- **Depth panel** (right) follows the focused tile: the symbol, price and change; 5 bid and 5 ask levels, each with a
+  quantity bar scaled to the panel's largest quantity; total buy and sell quantity with a ratio bar; open, high, low,
+  previous close, volume, average price (ATP), and circuit limits when the broker sends them; the time of the last
+  update. An index reads "Indices have no market depth" and shows open, high, low and close. A broker that gives no
+  depth for a symbol: one line, "Your broker sends no depth for this symbol", and the quote's values.
+- **Remote:** the arrows move between tiles; Up from the top row reaches the list tabs, where Left and Right switch
+  lists; OK opens that symbol's chart (where it opens: section 5.3); Back returns to the chart. Nothing on this
+  screen places an order (2, anti-goal).
+- **Data and cost:** live quotes only for the tiles on screen and one row either side; market depth for one symbol
+  at a time, switched once focus has rested on a tile for about 300 ms, so scrolling does not churn the broker's
+  subscriptions; at most 4 updates a second per tile and for the panel. Depth comes over the WebSocket's depth mode,
+  with one REST `/api/v1/depth` read when the stream gives none. The device's Market data scope (`read:market`)
+  already covers quotes and depth; no server change.
+- **Market closed:** the last values stay, with "Market closed" in the panel.
+- **Lists:** the web's lists in their order (section 8), up to 250 symbols each, scrolled a row at a time. An empty
+  list says "This list is empty on OpenAlgo web". On a server without web watchlists the tab reads "Default list" and
+  the line says "Update OpenAlgo to 2.0.3.9 to see your web watchlists".
+- **The 32-bit TV:** the grid is virtualised; tiles re-render only when their own values change.
 
 ### 5.3 Chart: the landing screen
 
@@ -403,3 +446,5 @@ new TV key kept beside the phone's, outside every repository.
    reopens"); the web layout comes back on the next open or Sync now (section 5.3).
 10. 2026-11-30: built-in indicators (all 113 of openalgo-charts) and OpenScript studies are added and removed on the TV;
     custom JavaScript indicators stay off on devices (section 5.3).
+11. 2026-12-01: the watchlist is tiles with a market depth panel that follows the focused tile (section 5.2).
+12. 2026-12-01: "make the UI experience beautiful and even kids should be able to handle it easily" (section 5.0).
