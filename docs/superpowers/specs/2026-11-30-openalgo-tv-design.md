@@ -499,6 +499,11 @@ bottom row (ruling M3-R1, section 5.3).
   problem gives it to its one button (task 8). The spot's row next to the focused leg is shown with it, so Up or Down
   at the window's edge always reaches the strike past it (task 8: only the rows shown and one either side are
   mounted, and the spot's row is not focusable).
+- **The ladder and the remote** (task 8, fix round 1). Left on a call and Right on a put stay on the ladder (Android's
+  focus search would otherwise leave for Underlying or the view pill in the header), so the leg hint's "Left/Right:
+  call or put" is true; Up and Down leave it. Down from the expiries lands on the focused leg, or on the nearest
+  strike's same side when a refresh dropped its strike; when that side lists no contract, on the leg Android finds
+  nearest.
 - **Where it opens.** On the active pane's underlying (`chainTargetOf`, which accepts only underlyings matching the
   phone's `/^[A-Z0-9&-]{1,40}$/`), else NIFTY on NFO. The first focus is the ATM call.
 - **The underlying picker.** Not a menu: a side panel with a search field over a windowed list, like the search's rows,
@@ -511,7 +516,8 @@ bottom row (ruling M3-R1, section 5.3).
   `Indices` and `From your watchlist`, each underlying once (a watchlist's NIFTY option is the NIFTY above; a symbol
   with no options, such as `CRYPTO:BTCUSD`, is left out). A search lists the chains its rows open, each once.
   Picking the underlying already shown reads its chain again, as Try again does. Back closes the picker and gives
-  Underlying the focus.
+  Underlying the focus. While it is open nothing behind it takes the focus: a chain that lands then (the first read,
+  or expiries found again for an underlying that had none) gives its ATM call no focus (fix round 1).
 - **No expiries.** "No option expiries for <underlying>." with one button, `Change underlying`, which opens the picker.
 - **Other problems** (task 8). A failed read, or an expiry with no strikes ("No strikes for NIFTY 02 Dec."), is its
   sentence with `Try again`. While the first reads are out the header, empty pills and empty rows show, never a

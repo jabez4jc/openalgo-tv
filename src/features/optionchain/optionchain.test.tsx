@@ -6,6 +6,7 @@
 // fake OpenAlgo and a fake socket; the web's lists come from the screens' fake. Every case pins the
 // clock (Global Constraints): no result depends on the hour CI runs at.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native'
+import type { ComponentProps } from 'react'
 import { AppState, BackHandler, StyleSheet } from 'react-native'
 import OptionChainRoute from '~/app/(app)/optionchain'
 import { ApiError, userMessage } from '~/core/http/errors'
@@ -119,6 +120,8 @@ const oa = {
   /** Each chain read's LTPs are bumped by its count, so two reads tell apart. */
   reads: 0,
   held: [] as (() => void)[],
+  /** Legs the chain lists no contract for, as `<strike>:ce` or `<strike>:pe`. */
+  noLeg: new Set<string>(),
 }
 
 const ROUTES: Record<string, Route> = {
@@ -139,15 +142,18 @@ const ROUTES: Record<string, Route> = {
   'POST /api/v1/optionchain': (req) => {
     const b = req.body as { underlying: string; expiry_date: string }
     if (oa.chain === 'fail') return serverError
-    return ok(
-      chainReply({
-        underlying: b.underlying,
-        expiry: b.expiry_date,
-        spot: oa.spot,
-        bump: oa.reads++,
-        greeks: true,
-      }),
-    )
+    const body = chainReply({
+      underlying: b.underlying,
+      expiry: b.expiry_date,
+      spot: oa.spot,
+      bump: oa.reads++,
+      greeks: true,
+    })
+    for (const row of body.chain as { strike: number; ce: unknown; pe: unknown }[]) {
+      if (oa.noLeg.has(`${row.strike}:ce`)) row.ce = null
+      if (oa.noLeg.has(`${row.strike}:pe`)) row.pe = null
+    }
+    return ok(body)
   },
   'POST /api/v1/search': (req) => {
     const found = oa.search[String((req.body as { query: string }).query)] ?? []
@@ -310,6 +316,45 @@ const rowIn = (id: string, pattern: RegExp): number => {
   throw new Error(`${id} is in no row of ${pattern}`)
 }
 const rowOf = (id: string): number => rowIn(id, /^oc-ladder-row-(\d+)$/)
+/** The legs that ask for the focus as they are made. */
+const legsPreferred = () => preferredIds().filter((id) => /^oc-(ce|pe)-/.test(id))
+/**
+ * What the ladder's focus guide was last handed as its destinations (`undefined` for none, which
+ * leaves Android's as they were). On a TV the guide sends them to Android by a command, never as a
+ * prop, so the guide is spied where the screen reads it: react-native's getter (an import's
+ * namespace is a copy of its getters), as the chart's and the watchlist's tests do.
+ */
+function watchLadderGuide(): () => readonly unknown[] | undefined {
+  const rn = require('react-native') as typeof import('react-native')
+  const Guide = rn.TVFocusGuideView
+  let last: readonly unknown[] | undefined
+  const spy = (p: ComponentProps<typeof Guide>) => {
+    if (p.testID === 'oc-ladder-guide') last = p.destinations ? [...p.destinations] : undefined
+    return <Guide {...p} />
+  }
+  // react-native exports it through a getter; typed as a plain value so the getter can be spied
+  type Getter = { TVFocusGuideView: { component: typeof spy } }
+  jest
+    .spyOn(rn as unknown as Getter, 'TVFocusGuideView', 'get')
+    .mockReturnValue(spy as unknown as Getter['TVFocusGuideView'])
+  return () => last
+}
+/**
+ * A destination as a case reads it (the views are too big to print): its testID, and whether it is
+ * the view mounted under that testID now. Android finds no view for a tag that has left the tree,
+ * and the guide then takes no focus at all. A ref holds the test renderer's View (a component over
+ * the element a query finds), so the element's fiber is walked up to it.
+ */
+type Fiberish = { return: Fiberish | null; stateNode: unknown }
+const destOf = (d: unknown) => {
+  const id = String((d as { props?: { testID?: unknown } }).props?.testID)
+  let mounted = false
+  const el = screen.queryByTestId(id)
+  for (let f = (el?.unstable_fiber ?? null) as Fiberish | null; f !== null; f = f.return) {
+    if (f.stateNode === d) mounted = true
+  }
+  return { id, mounted }
+}
 const chainCalls = () => calls.filter((c) => c.url.endsWith('/api/v1/optionchain'))
 const expiryCalls = () => calls.filter((c) => c.url.endsWith('/api/v1/expiry'))
 /** The reply the fake sends for NIFTY `expiry` around `spot`, as the app parses it. */
@@ -355,6 +400,7 @@ beforeEach(() => {
   oa.search = {}
   oa.reads = 0
   oa.held = []
+  oa.noLeg = new Set()
   held = new Map()
   mostLegs = 0
   registered = []
@@ -697,6 +743,65 @@ describe('the focus when things change under it (Review Focus 5)', () => {
     // nothing asked for the focus: it stays where the remote left it
     expect(askedSince(before)).toEqual([])
   })
+
+  // The ladder is a focus guide whose destination is the focused leg, so Down from the expiries
+  // lands on it. A destination must be a view on the tree: Android finds none for a view that has
+  // left it, and the guide, the only candidate for Down, then takes no focus (fix round 1,
+  // finding 3).
+  test("Down from the expiries reaches the ladder after a refresh drops the focused strike: the destination is the nearest strike's same side, mounted", async () => {
+    const guide = watchLadderGuide()
+    await open()
+    await focusOn('oc-ce-24550')
+    expect(guide()?.map(destOf)).toEqual([{ id: 'oc-ce-24550', mounted: true }])
+    // up the puts to the lowest strike, the only row Up leaves the ladder from
+    for (let strike = 24550; strike >= 24050; strike -= 50) await focusOn(`oc-pe-${strike}`)
+    expect(guide()?.map(destOf)).toEqual([{ id: 'oc-pe-24050', mounted: true }])
+    await focusOn('oc-expiry-02DEC26')
+    expect(hint()).toBe(CHAIN_HINT.expiry)
+    // the spot rises 100: 24050 and 24100 are no longer listed, and nothing takes the focus
+    const before = new Set(preferredNow())
+    oa.spot = SPOT + 100
+    await pass(30_000)
+    expect(legs()).not.toContain('oc-pe-24050')
+    expect(askedSince(before)).toEqual([])
+    // Down: the nearest strike's put, shown and on the tree
+    expect(guide()?.map(destOf)).toEqual([{ id: 'oc-pe-24150', mounted: true }])
+    expect(shownRows()).toContain(rowOf('oc-pe-24150'))
+  })
+
+  test('Down from the expiries reaches the ladder after its focused leg is made again: the ATM call, then Underlying, the picker and Back', async () => {
+    const guide = watchLadderGuide()
+    await open()
+    await focusOn('oc-ce-24550')
+    const first = screen.getByTestId('oc-ce-24550')
+    expect(guide()?.map(destOf)).toEqual([{ id: 'oc-ce-24550', mounted: true }])
+    await focusOn('oc-underlying')
+    await press('oc-underlying')
+    expect(screen.getByTestId('oc-picker')).toBeTruthy()
+    await pressBack()
+    await pass(20)
+    expect(screen.queryByTestId('oc-picker')).toBeNull()
+    // Underlying asked for the focus, so the ATM call (asked for it first) was made again
+    expect(screen.getByTestId('oc-ce-24550')).not.toBe(first)
+    expect(guide()?.map(destOf)).toEqual([{ id: 'oc-ce-24550', mounted: true }])
+  })
+
+  test("a refresh that lists no put at the focused strike leaves the ladder no destination (Android's nearest leg) until the put is listed again", async () => {
+    const guide = watchLadderGuide()
+    await open()
+    await focusOn('oc-pe-24600')
+    await focusOn('oc-expiry-02DEC26')
+    expect(guide()?.map(destOf)).toEqual([{ id: 'oc-pe-24600', mounted: true }])
+    oa.noLeg = new Set(['24600:pe'])
+    await pass(30_000)
+    expect(legs()).not.toContain('oc-pe-24600')
+    expect(legs()).toContain('oc-ce-24600')
+    // an empty list, which clears Android's; never undefined, which would keep the view that left
+    expect(guide()).toEqual([])
+    oa.noLeg = new Set()
+    await pass(30_000)
+    expect(guide()?.map(destOf)).toEqual([{ id: 'oc-pe-24600', mounted: true }])
+  })
 })
 
 describe('problems and loading (design 5.0 item 7)', () => {
@@ -976,6 +1081,51 @@ describe('the underlying picker', () => {
     expect(await pickerRows()).toEqual(['BAD · NFO'])
   })
 
+  // The picker holds the focus while it is open: a chain that lands behind it asks no leg for the
+  // focus. On the TV a leg made preferred takes it at once (a direct request, which the picker's
+  // trap does not stop), so OK would open that leg's chart (fix round 1, finding 1).
+  test('the picker opened while the first reads are out keeps the focus when the chain lands behind it; Back then gives it to Underlying', async () => {
+    oa.expiries.NIFTY = 'hold'
+    await open()
+    expect(preferredIds()).toEqual(['oc-underlying'])
+    await focusOn('oc-underlying')
+    await press('oc-underlying')
+    await focusOn('oc-picker-field')
+    expect(hint()).toBe(CHAIN_HINT.pickerField)
+    // the expiries, then the chain, land behind the picker
+    oa.held[0]?.()
+    await answered()
+    expect(screen.queryAllByTestId(/^oc-frame-\d+$/)).toHaveLength(0)
+    expect(legs()).toContain('oc-ce-24550')
+    expect(screen.getByTestId('oc-picker')).toBeTruthy()
+    expect(legsPreferred()).toEqual([])
+    expect(hint()).toBe(CHAIN_HINT.pickerField)
+    // Back closes the picker: Underlying has the focus, and no leg asks for it
+    await pressBack()
+    await pass(20)
+    expect(screen.queryByTestId('oc-picker')).toBeNull()
+    expect(preferredIds()).toEqual(['oc-underlying'])
+    expect(mockRouter.back).not.toHaveBeenCalled()
+  })
+
+  test('the picker opened from Change underlying keeps the focus when the empty list, read again, now lists expiries and the chain lands', async () => {
+    oa.expiries.RELIANCE = []
+    await open({ params: { exchange: 'NSE', symbol: 'RELIANCE' } })
+    await focusOn('oc-change-underlying')
+    await press('oc-change-underlying')
+    await focusOn('oc-picker-field')
+    expect(hint()).toBe(CHAIN_HINT.pickerField)
+    // the server lists RELIANCE's expiries again: the read 30 s on finds them, and its chain lands
+    oa.expiries.RELIANCE = EXPIRIES
+    await pass(30_000)
+    await answered()
+    expect(chainCalls().at(-1)?.body).toMatchObject({ underlying: 'RELIANCE' })
+    expect(legs()).toContain('oc-ce-24550')
+    expect(screen.getByTestId('oc-picker')).toBeTruthy()
+    expect(legsPreferred()).toEqual([])
+    expect(hint()).toBe(CHAIN_HINT.pickerField)
+  })
+
   test('picking the underlying already shown reads its chain again (Try again), and closes the picker', async () => {
     await open()
     const expiries = expiryCalls().length
@@ -1041,6 +1191,30 @@ describe('the remote', () => {
     ]) {
       expect(words).toMatch(/^[A-Za-z :/·.]+$/)
     }
+  })
+
+  // Android's focus search leaves a view by the whole screen unless a trap keeps it in: Left from a
+  // call (20..384 dp) finds Underlying (10..~240 dp, in the header), Right from a put (480..844 dp)
+  // finds View (to 854 dp), and no other leg lies that way. The ladder traps Left and Right so the
+  // leg hint's 'Left/Right: call or put' is true; Up and Down still leave it for the expiries. Jest
+  // lays nothing out, so the trap is what a case can see (fix round 1, finding 2).
+  test('Left on a call and Right on a put stay on the ladder (the leg hint is true); Up and Down leave it', async () => {
+    await open()
+    const ladder = screen.getByTestId('oc-ladder-guide')
+    expect(ladder.props).toMatchObject({ trapFocusLeft: true, trapFocusRight: true })
+    expect(ladder.props.trapFocusUp).toBeFalsy()
+    expect(ladder.props.trapFocusDown).toBeFalsy()
+    // every leg is inside it
+    const inGuide = (id: string) => {
+      for (let n: El | null = screen.getByTestId(id).parent; n !== null; n = n.parent) {
+        if (n === ladder) return true
+      }
+      return false
+    }
+    expect(legs().filter((id) => !inGuide(id))).toEqual([])
+    expect(legs().length).toBeGreaterThan(0)
+    await focusOn('oc-ce-24550')
+    expect(hint()).toBe(CHAIN_HINT.leg)
   })
 
   test('Back with no picker open: router.back() and no pick', async () => {

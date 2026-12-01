@@ -8,8 +8,10 @@
 //   the feed is not live the half shows the chain poll's values and holds no polling consumer.
 // - `memo`'d on its row, its ask and the view (each a plain value): the screen's handlers are the
 //   same every render, so a tick of the underlying, or a move of the focus, renders no strike row.
+// - Each half tells the screen when its view arrives on the tree and leaves it (`onView`), so the
+//   ladder's focus destination is always a view on the tree.
 // - Nothing here places an order: OK opens the leg's chart.
-import { memo, useRef, useState } from 'react'
+import { memo, useCallback, useState } from 'react'
 import { type HostInstance, StyleSheet, View } from 'react-native'
 import { LIVE_EVERY_MS, useLiveQuote } from '~/core/realtime/useLive'
 import { useConnection } from '~/core/services/connection'
@@ -27,8 +29,14 @@ import { type LadderRow, strikeId } from './model'
 
 export type Side = 'ce' | 'pe'
 
-/** A half took the focus: its strike, its side, and its view (the ladder's focus destination). */
-export type LegFocus = (id: string, side: Side, strike: number, view: HostInstance | null) => void
+/** A half took the focus: its strike and its side. */
+export type LegFocus = (id: string, side: Side, strike: number) => void
+
+/**
+ * A half's view arrived on the tree (`on`) or left it: the screen keeps the views on the tree, so
+ * the ladder's focus destination (the focused leg's view) is never one Android cannot find.
+ */
+export type LegView = (id: string, side: Side, view: HostInstance, on: boolean) => void
 
 /**
  * The half asked to take the focus (`askSide`, null for none): made again for each `askN`, and
@@ -48,12 +56,14 @@ export const StrikeRow = memo(function StrikeRow({
   askN,
   askOpen,
   onFocus,
+  onView,
   onPress,
 }: RowAsk & {
   item: LadderRow
   optionsExchange: string
   view: LadderView
   onFocus: LegFocus
+  onView: LegView
   onPress: (leg: ChainLeg) => void
 }) {
   const { c } = useTheme()
@@ -73,6 +83,7 @@ export const StrikeRow = memo(function StrikeRow({
         itm={itm}
         preferred={asked && askOpen}
         onFocus={onFocus}
+        onView={onView}
         onPress={onPress}
       />
     )
@@ -110,6 +121,7 @@ const Half = memo(function Half({
   itm,
   preferred,
   onFocus,
+  onView,
   onPress,
 }: {
   leg: ChainLeg
@@ -120,6 +132,7 @@ const Half = memo(function Half({
   itm: boolean
   preferred: boolean
   onFocus: LegFocus
+  onView: LegView
   onPress: (leg: ChainLeg) => void
 }) {
   const { c, trade } = useTheme()
@@ -130,16 +143,25 @@ const Half = memo(function Half({
   const cells = legCells(shown, view)
   // decided as it is made, never after (TvButton's rule: a flag turned on later is a requestFocus)
   const [pref] = useState(preferred)
-  const self = useRef<HostInstance | null>(null)
+  // its view, told to the screen as it arrives on the tree and as it leaves (made again, or its row
+  // gone): a stable callback, so it is told once each way
+  const report = useCallback(
+    (el: HostInstance | null) => {
+      if (el === null) return undefined
+      onView(strikeId(strike), side, el, true)
+      return () => onView(strikeId(strike), side, el, false)
+    },
+    [onView, strike, side],
+  )
   const id = `oc-${side}-${strikeId(strike)}`
   const ordered = side === 'ce' ? cells : [...cells].reverse()
   const widths = side === 'ce' ? OUTER_TO_INNER : INNER_TO_OUTER
   return (
     <Focusable
-      ref={self}
+      ref={report}
       testID={id}
       preferred={pref}
-      onFocus={() => onFocus(strikeId(strike), side, strike, self.current)}
+      onFocus={() => onFocus(strikeId(strike), side, strike)}
       onPress={() => onPress(shown)}
       restBorderColor="transparent"
       style={[styles.half, { backgroundColor: itm ? c.muted : c.card }]}

@@ -14,7 +14,12 @@
 //   again) gives it to the ATM call, its row in the middle. A problem's one button takes it. A
 //   focus is moved by making its element again, preferred (the watchlist's pattern); an ask is
 //   spent once the focus has moved after its element was made, so an element made again later
-//   (its row scrolled back) never pulls the focus from where the remote left it.
+//   (its row scrolled back) never pulls the focus from where the remote left it. While the picker
+//   is open nothing behind it asks for the focus: a chain that lands then asks no leg for it.
+// - The ladder is a focus guide: its destination is the focused leg's view while that view is on
+//   the tree (none otherwise, so Android's nearest leg), so Down from the expiries lands on it; it
+//   keeps Left and Right in it, so Left on a call and Right on a put stay on the ladder (the leg
+//   hint's 'Left/Right: call or put'), and Up and Down leave it.
 // - Loading shows the screen's layout (the header, empty pills, empty rows), never a spinner. A
 //   problem is one sentence and one button: no expiries, Change underlying; a failed read or no
 //   strikes, Try again. A refresh that fails keeps the rows and the footer says so.
@@ -73,7 +78,15 @@ import {
   refreshFailed,
   strikeId,
 } from './model'
-import { type LegFocus, type RowAsk, RowFrame, type Side, SpotRow, StrikeRow } from './StrikeRow'
+import {
+  type LegFocus,
+  type LegView,
+  type RowAsk,
+  RowFrame,
+  type Side,
+  SpotRow,
+  StrikeRow,
+} from './StrikeRow'
 import { targetKey, UnderlyingPicker } from './UnderlyingPicker'
 import { useOptionChain } from './useOptionChain'
 
@@ -104,6 +117,8 @@ type Ask =
   | { kind: 'problem'; n: number }
 /** The focused leg: its strike and side, and the first row shown when it took the focus. */
 type Anchor = { id: string; strike: number; side: Side; firstRow: number }
+/** A half's key among the views on the tree. */
+const viewKey = (id: string, side: Side) => `${id}:${side}`
 /** A problem: its sentence and its one button. */
 type Problem = { message: string; button: 'retry' | 'change' }
 
@@ -173,8 +188,31 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   const spotRef = useRef(spot)
   spotRef.current = spot
   const [anchor, setAnchor] = useState<Anchor | null>(null)
-  /** The focused leg's view: the ladder's focus destination, so Down from the expiries lands on it. */
-  const [legView, setLegView] = useState<HostInstance | null>(null)
+  const anchorRef = useRef(anchor)
+  anchorRef.current = anchor
+  /** Each half's view on the tree, by `viewKey`. */
+  const legViews = useRef(new Map<string, HostInstance>())
+  /**
+   * The anchor's view while it is on the tree: the ladder's focus destination, so Down from the
+   * expiries lands on the focused leg. Never a view that has left the tree (a refresh dropped its
+   * strike, or it was made again): Android finds no view for it, and the ladder would take no
+   * focus.
+   */
+  const [anchorView, setAnchorView] = useState<HostInstance | null>(null)
+  /** The anchor moves, and the destination with it: its half's view now, else as it arrives. */
+  const placeAnchor = useCallback((a: Anchor | null) => {
+    setAnchor(a)
+    setAnchorView(a === null ? null : (legViews.current.get(viewKey(a.id, a.side)) ?? null))
+  }, [])
+  const onLegView = useCallback<LegView>((id, side, el, on) => {
+    const key = viewKey(id, side)
+    const views = legViews.current
+    if (on) views.set(key, el)
+    else if (views.get(key) === el) views.delete(key)
+    else return
+    const a = anchorRef.current
+    if (a !== null && viewKey(a.id, a.side) === key) setAnchorView(on ? el : null)
+  }, [])
   /** The next chain gives the ATM call the focus (the first, a new expiry or underlying, a retry). */
   const atmNext = useRef(true)
 
@@ -205,18 +243,19 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   now.current = { index, firstRow, count: items.length, optionsExchange, isSpot }
 
   /** The leg `id`'s `side` takes the focus, its row placed from `first`. */
-  const focusLeg = useCallback((id: string, strike: number, side: Side, first: number) => {
-    setAnchor({ id, strike, side, firstRow: first })
-    setAsk((a) => ({ kind: 'leg', id, side, n: a.n + 1 }))
-  }, [])
+  const focusLeg = useCallback(
+    (id: string, strike: number, side: Side, first: number) => {
+      placeAnchor({ id, strike, side, firstRow: first })
+      setAsk((a) => ({ kind: 'leg', id, side, n: a.n + 1 }))
+    },
+    [placeAnchor],
+  )
   const focusUnderlying = useCallback(() => {
     setAsk((a) => ({ kind: 'underlying', n: a.n + 1 }))
   }, [])
 
   // Each chain read: a new chain's ATM call takes the focus; a refresh keeps the focused leg, or
   // gives its side of the nearest strike the focus when its strike is gone.
-  const anchorRef = useRef(anchor)
-  anchorRef.current = anchor
   useEffect(() => {
     if (ladder === null) return
     const count = ladder.items.length
@@ -235,7 +274,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
     if (at !== undefined) {
       // the same leg: the window placed from its new row, kept for the next read
       const first = firstShownAround(at, a.firstRow, LADDER_ROWS_SHOWN, count, isSpot)
-      if (first !== a.firstRow) setAnchor({ ...a, firstRow: first })
+      if (first !== a.firstRow) placeAnchor({ ...a, firstRow: first })
       return
     }
     const near = nearestStrike(strikes, a.strike)
@@ -243,8 +282,8 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
     const nearAt = index.get(strikeId(near)) ?? 0
     const first = firstShownAround(nearAt, a.firstRow, LADDER_ROWS_SHOWN, count, isSpot)
     if (spotRef.current === 'leg') focusLeg(strikeId(near), near, a.side, first)
-    else setAnchor({ id: strikeId(near), strike: near, side: a.side, firstRow: first })
-  }, [ladder, index, strikes, isSpot, focusLeg])
+    else placeAnchor({ id: strikeId(near), strike: near, side: a.side, firstRow: first })
+  }, [ladder, index, strikes, isSpot, focusLeg, placeAnchor])
 
   // The chain leaves the screen (another expiry or underlying): its legs go with it, so the next
   // chain's ATM call takes the focus if a leg had it.
@@ -297,21 +336,20 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
 
   // ── the handlers ──
   const onLegFocus = useCallback<LegFocus>(
-    (id, side, strike, el) => {
+    (id, side, strike) => {
       spend()
       const s = now.current
       const at = s.index.get(id)
       setSpot('leg')
-      setLegView(el)
       if (at === undefined) return
-      setAnchor({
+      placeAnchor({
         id,
         strike,
         side,
         firstRow: firstShownAround(at, s.firstRow, LADDER_ROWS_SHOWN, s.count, s.isSpot),
       })
     },
-    [spend],
+    [spend, placeAnchor],
   )
   const onLegPress = useCallback(
     (leg: ChainLeg) => {
@@ -339,17 +377,17 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
         return
       }
       atmNext.current = true
-      setAnchor(null)
+      placeAnchor(null)
       setAsked(e)
     },
-    [shownCode, ladder, focusLeg],
+    [shownCode, ladder, focusLeg, placeAnchor],
   )
   const onPick = useCallback(
     (t: ChainTarget) => {
       setPicker(false)
       focusUnderlying()
       atmNext.current = true
-      setAnchor(null)
+      placeAnchor(null)
       if (targetKey(t) === targetKey(target)) {
         // the chain shown: read again (Try again), as a new open would
         v.retry()
@@ -358,13 +396,13 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
       setAsked(null)
       setTarget(t)
     },
-    [target, v, focusUnderlying],
+    [target, v, focusUnderlying, placeAnchor],
   )
   const onRetry = useCallback(() => {
     atmNext.current = true
-    setAnchor(null)
+    placeAnchor(null)
     v.retry()
-  }, [v])
+  }, [v, placeAnchor])
 
   // The picker's rows: the indices, then the shown watchlist's underlyings not among them.
   const list = shownList(watchlists)
@@ -375,6 +413,10 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
 
   // ── the ladder's rows ──
   const legAsk = ask.kind === 'leg' ? ask : null
+  // A leg asks for the focus only while the picker is closed, as Underlying and a problem's button
+  // do: on the TV a view made preferred takes the focus at once, which the picker's trap does not
+  // stop, so a chain landing behind the open picker would take the focus from it.
+  const legAskOpen = legAsk !== null && legAsk.n > spent && !picker
   const renderRow = useCallback(
     (r: number) => {
       const it = items[r]
@@ -383,7 +425,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
       const id = strikeId(it.row.strike)
       const rowAsk: RowAsk =
         legAsk !== null && legAsk.id === id
-          ? { askSide: legAsk.side, askN: legAsk.n, askOpen: legAsk.n > spent }
+          ? { askSide: legAsk.side, askN: legAsk.n, askOpen: legAskOpen }
           : NO_ASK
       return (
         <StrikeRow
@@ -392,12 +434,17 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
           view={view}
           {...rowAsk}
           onFocus={onLegFocus}
+          onView={onLegView}
           onPress={onLegPress}
         />
       )
     },
-    [items, legAsk, spent, optionsExchange, view, onLegFocus, onLegPress],
+    [items, legAsk, legAskOpen, optionsExchange, view, onLegFocus, onLegView, onLegPress],
   )
+  // the same array while the view stays, so Android is sent the destination only when it changes;
+  // an empty one (never undefined, which would leave Android's as it was) while the anchor's half
+  // is off the tree
+  const ladderDestinations = useMemo(() => (anchorView === null ? [] : [anchorView]), [anchorView])
   const rowKey = useCallback(
     (r: number) => {
       const it = items[r]
@@ -498,7 +545,10 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
             </View>
           ) : (
             <TVFocusGuideView
-              destinations={legView === null ? undefined : [legView]}
+              testID="oc-ladder-guide"
+              destinations={ladderDestinations}
+              trapFocusLeft
+              trapFocusRight
               style={styles.guide}
             >
               <WindowedRows
