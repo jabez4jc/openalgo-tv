@@ -11,7 +11,12 @@ import { spacing } from '~/ui/tokens'
 import { TvButton } from '~/ui/tv/TvButton'
 import { WATCHLIST_COPY } from './copy'
 
-export type TabsAsk = { id: string; n: number } | null
+/**
+ * The tab made again to take the focus: `id`'s tab is keyed by `n`, and is preferred only while
+ * the ask is `open` (not yet spent). A spent ask keeps its key, so the tab is not made again; a tab
+ * a refresh brings back after that is made with no preferred focus.
+ */
+export type TabsAsk = { id: string; n: number; open: boolean } | null
 
 /**
  * `memo`'d: the screen's handlers are stable, so moving the focus across the tiles re-renders no
@@ -32,7 +37,7 @@ export const ListTabs = memo(function ListTabs({
   loading: boolean
   lists: readonly WebList[]
   shownId: string | null
-  /** The tab made again, preferred, to take the focus (a new `n` each time). */
+  /** The tab made again, preferred while the ask is open, to take the focus (a new `n` each time). */
   ask: TabsAsk
   /** Try again shows at the row's right end. */
   retry: boolean
@@ -75,7 +80,7 @@ export const ListTabs = memo(function ListTabs({
                 label={l.name}
                 dense
                 selected={l.id === shownId}
-                preferred={asked}
+                preferred={asked && ask.open}
                 onFocus={() => onTabFocus(l)}
                 onPress={() => onTabPress(l)}
               />

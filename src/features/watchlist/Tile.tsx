@@ -2,7 +2,8 @@
 // stands for the phone's components/WatchRow.tsx). Four lines with no gaps between them: the name
 // in bold, its detail (the contract, else the exchange), the live price large, and the change with
 // its percentage in the day's colour, over the day's low-to-high bar with the price marked on it.
-// At rest its edge is the day's colour; focused, the app's large ring and the gentle grow.
+// At rest a thin edge in the day's colour lies just inside the ring's place, which stays clear;
+// focused, the app's large ring fills that place around the edge, with the gentle grow.
 // - It holds its own quote (mode 2, while the screen is in front), so only a tile whose values
 //   change re-renders, at most four times a second under the screen's ticker.
 // - `memo`'d on its props: the screen's `onFocus` and `onPress` are the same for every tile and
@@ -14,13 +15,16 @@ import { LIVE_EVERY_MS, useLiveQuote } from '~/core/realtime/useLive'
 import type { WatchItem } from '~/core/watchlists/contract'
 import { Text } from '~/ui/Text'
 import { useTheme } from '~/ui/theme'
+import { focus } from '~/ui/tokens'
 import { lineOf } from '~/ui/tv/box'
 import { Focusable } from '~/ui/tv/Focusable'
-import { RANGE_BAR_HEIGHT, TILE_PADDING, TILE_TEXT } from './layout'
+import { RANGE_BAR_HEIGHT, TILE_EDGE, TILE_PADDING, TILE_TEXT } from './layout'
 import { tileModel } from './model'
 
 /** The width of the price's mark on the range bar. */
 const MARK_WIDTH = 4
+/** A tile's corners; the edge inside the ring's place follows them. */
+const TILE_RADIUS = 8
 
 type Props = {
   item: WatchItem
@@ -44,9 +48,9 @@ export const Tile = memo(function Tile({ item, preferred, onFocus, onPress }: Pr
       preferred={pref}
       onFocus={() => onFocus(item)}
       onPress={() => onPress(item)}
-      restBorderColor={tone ?? c.border}
       style={[styles.tile, { backgroundColor: c.card }]}
     >
+      <View testID={`wl-edge-${id}`} style={[styles.edge, { borderColor: tone ?? c.border }]} />
       <Text
         testID={`wl-name-${id}`}
         numberOfLines={1}
@@ -106,10 +110,20 @@ const styles = StyleSheet.create({
     flexBasis: 0,
     minWidth: 0,
     padding: TILE_PADDING,
-    borderRadius: 8,
+    borderRadius: TILE_RADIUS,
     justifyContent: 'center',
   },
-  frame: { borderWidth: 3, borderColor: 'transparent' },
+  // over the padding, inside the ring's place: it takes no room from the lines
+  edge: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderWidth: TILE_EDGE,
+    borderRadius: TILE_RADIUS - focus.ringWidth,
+  },
+  frame: { borderWidth: focus.ringWidth, borderColor: 'transparent' },
   name: { fontSize: TILE_TEXT.name, lineHeight: lineOf(TILE_TEXT.name), fontWeight: '700' },
   detail: { fontSize: TILE_TEXT.detail, lineHeight: lineOf(TILE_TEXT.detail) },
   price: {

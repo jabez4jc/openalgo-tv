@@ -7,6 +7,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native'
 import { type ComponentProps, Profiler } from 'react'
 import { AppState, BackHandler, StyleSheet } from 'react-native'
+import { z } from 'zod'
 import WatchlistRoute from '~/app/(app)/watchlist'
 import type { SubRequest } from '~/core/realtime/subscriptions'
 import { useConnection } from '~/core/services/connection'
@@ -25,7 +26,7 @@ import {
   type WebList,
 } from '~/core/watchlists/contract'
 import { pickForChart } from '~/features/chart'
-import { tokens } from '~/ui/tokens'
+import { focus, tokens } from '~/ui/tokens'
 import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
 import type { Route, ScriptedReply, ScriptedRequest } from '../../../test/helpers/fakeFetch'
 import { AUTH_OK, type FakeSocket } from '../../../test/helpers/fakeSocket'
@@ -230,6 +231,16 @@ const shownRows = () => {
   })
 }
 const preferred = (id: string) => screen.getByTestId(id).props.hasTVPreferredFocus === true
+/**
+ * Every tile and tab made with the TV's preferred focus. On the TV each such view asks for the
+ * focus as it is made, so one made after its ask was spent pulls the focus off where the remote
+ * left it.
+ */
+const preferredIds = () =>
+  screen
+    .queryAllByTestId(/^wl-(tile|tab)-/)
+    .filter((n) => n.props.hasTVPreferredFocus === true)
+    .map((n) => String(n.props.testID))
 const focusOn = async (id: string) => {
   await fireEvent(screen.getByTestId(id), 'focus')
   await pass(20)
@@ -482,6 +493,118 @@ describe('a row at a time (Review Focus 3)', () => {
     expect(sorted(seeds().at(-1) as string[])).toEqual(sorted(keysOfRows(BIG.items, 0, 5)))
   })
 
+  test('holding Down over 80 rows reads a few times, not once a row: nothing is left queued at the rest, the last read holds the rows it rests on, and the chart history read after OK goes out at once', async () => {
+    let historyAt: number | null = null
+    await open({
+      view: web([BIG]),
+      routes: {
+        'POST /api/v1/history': () => {
+          historyAt = Date.now()
+          return { status: 200, body: { status: 'success', data: [] } }
+        },
+      },
+    })
+    await answered()
+    expect(seeds()).toHaveLength(1)
+    const first = (row: number) => tileId(BIG.items[row * 3] as WatchItem)
+    // the remote's key repeat: a row every 60 ms
+    for (let row = 1; row <= 80; row++) {
+      await focusOn(first(row))
+      await pass(40)
+    }
+    await pass(300)
+    // every multiquotes read while Down was held: at most two seeds (the first new row at once,
+    // then the rows it rests on) and the feed's own poll, every 2 s, of the symbols its socket
+    // does not carry yet (Milestone 2); on a row a time it was one read a row, 29 sent and the
+    // rest still queued
+    const sent = seeds().slice(1)
+    const queued = (services as Services).scheduler.stats().queued
+    // OK opens the chart: its history read shares the read bucket, and no seed waits ahead of it
+    const asked = Date.now()
+    void (services as Services).api
+      .call(
+        'history',
+        {
+          symbol: 'S240',
+          exchange: 'NSE',
+          interval: '1m',
+          start_date: '2026-12-01',
+          end_date: '2026-12-01',
+        },
+        z.unknown(),
+      )
+      .catch(() => {})
+    await pass(50)
+    const waited = historyAt === null ? 'still queued after 50 ms' : historyAt - asked
+    expect({ readsWhileHeld: sent.length, queuedAtRest: queued.read, history: waited }).toEqual({
+      readsWhileHeld: sent.length >= 1 && sent.length <= 5 ? sent.length : 'one to five',
+      queuedAtRest: 0,
+      history: typeof waited === 'number' && waited <= 50 ? waited : 'sent within 50 ms',
+    })
+    // the last read holds the rows the focus rests on: every tile mounted now
+    expect(sorted(sent.at(-1) as string[])).toEqual(sorted(tiles()))
+  })
+
+  test('Back while the rows still move: once the screen has gone, no seed goes out', async () => {
+    await open({ view: web([BIG]) })
+    await answered()
+    const first = (row: number) => tileId(BIG.items[row * 3] as WatchItem)
+    for (let row = 1; row <= 40; row++) {
+      await focusOn(first(row))
+      await pass(40)
+    }
+    await pressBack()
+    expect(mockRouter.back).toHaveBeenCalledTimes(1)
+    const n = seeds().length
+    // the router takes the screen away
+    await screen.unmount()
+    await pass(10_000)
+    expect(seeds()).toHaveLength(n)
+  })
+
+  test('a seed whose rows all scrolled away while it was out is dropped, and those rows are read again when they mount again', async () => {
+    const row4 = keysOfRows(BIG.items, 4, 5)
+    let stall = true
+    await open({
+      view: web([BIG]),
+      routes: {
+        'POST /api/v1/multiquotes': (req) => {
+          const asked = (req.body as { symbols: Sym[] }).symbols.map(
+            (s) => `${s.exchange}:${s.symbol}`,
+          )
+          // the server never answers the first read of row 4
+          if (stall && asked.includes(row4[0] as string)) {
+            stall = false
+            return new Promise<ScriptedReply>(() => {})
+          }
+          return multiquotes(req)
+        },
+      },
+    })
+    await answered()
+    const first = (row: number) => tileId(BIG.items[row * 3] as WatchItem)
+    for (const row of [1, 2, 3]) {
+      await focusOn(first(row))
+      await pass(300)
+    }
+    // row 4 mounted: its read is out, unanswered
+    expect(seeds().at(-1)).toEqual(row4)
+    // down a row at a time, resting on each: row 4 leaves the window
+    for (const row of [4, 5, 6, 7, 8]) {
+      await focusOn(first(row))
+      await pass(300)
+    }
+    expect(mountedRows()).not.toContain(4)
+    const n = seeds().length
+    // and back up: row 4 is mounted again, and read again
+    for (const row of [7, 6, 5]) {
+      await focusOn(first(row))
+      await pass(300)
+    }
+    expect(mountedRows()).toContain(4)
+    expect(seeds().slice(n)).toContainEqual(row4)
+  })
+
   test('20 RELIANCE ticks in 1,000 ms: tileModel for RELIANCE runs with no two calls closer than 250 ms, the last tick shows within 250 ms of it, and tileModel runs for no other tile', async () => {
     await open({ view: web([NIFTY50]) })
     await answered()
@@ -651,10 +774,38 @@ describe('the snapshot and the ticks (Review Focus 4)', () => {
     await answered()
     await pass(300)
     const { profit, loss } = tokens.trade.dark
-    expect(flat(tileId(RELIANCE)).borderColor).toBe(profit)
+    expect(flat('wl-edge-NSE-RELIANCE').borderColor).toBe(profit)
     expect(flat('wl-change-NSE-RELIANCE').color).toBe(profit)
-    expect(flat(tileId(HDFCBANK)).borderColor).toBe(loss)
+    expect(flat('wl-edge-NSE-HDFCBANK').borderColor).toBe(loss)
     expect(flat('wl-change-NSE-HDFCBANK').color).toBe(loss)
+  })
+
+  test("a tile's resting edge is thin (design 5.2), so the focused tile's 3 dp ring stands out (5.0.3): the ring's place is clear at rest", async () => {
+    await open({ view: web([NIFTY50]) })
+    await answered()
+    await pass(300)
+    const { profit } = tokens.trade.dark
+    // at rest the 3 dp ring's place is clear on every tile
+    for (const item of NIFTY50.items) {
+      const tile = flat(tileId(item))
+      expect({ id: tileId(item), ring: tile.borderColor, width: tile.borderWidth }).toEqual({
+        id: tileId(item),
+        ring: 'transparent',
+        width: focus.ringWidth,
+      })
+    }
+    // the day's colour is a thin edge inside the ring's place, taking no room from the four lines
+    const edge = flat('wl-edge-NSE-RELIANCE')
+    expect(edge.borderColor).toBe(profit)
+    expect(edge.borderWidth).toBe(1)
+    expect(edge.borderWidth as number).toBeLessThan(focus.ringWidth)
+    expect(edge.position).toBe('absolute')
+    // focused: the focus colour fills the 3 dp ring around the thin edge
+    await focusOn(tileId(RELIANCE))
+    expect(flat(tileId(RELIANCE)).borderColor).toBe(tokens.dark.primary)
+    expect(flat(tileId(RELIANCE)).borderWidth).toBe(focus.ringWidth)
+    expect(flat('wl-edge-NSE-RELIANCE').borderColor).toBe(profit)
+    expect(flat(tileId(HDFCBANK)).borderColor).toBe('transparent')
   })
 })
 
@@ -777,8 +928,7 @@ describe('focus is never lost when things change under it (Review Focus 5)', () 
     await open({ view: web([NIFTY50]) })
     await answered()
     await focusOn(tileId(TCS))
-    expect(preferred(tileId(RELIANCE))).toBe(true)
-    // made again as the preferred view: a new element
+    // the first tile as it was made; to take the focus it must be made again, preferred
     const before = screen.getByTestId(tileId(RELIANCE))
     await act(() =>
       fake.set(
@@ -842,6 +992,77 @@ describe('focus is never lost when things change under it (Review Focus 5)', () 
       .getByTestId('wl-grid-row-6')
       .queryAll((n) => n.props.testID === tileId(focused))
     expect(row6).toHaveLength(1)
+  })
+
+  test('scrolling down until row 0 unmounts and back up to row 1 makes row 0 again with no tile preferred: an ask is spent once the focus has moved', async () => {
+    const thirty = list('big', 'All', many(30))
+    await open({ view: web([thirty]) })
+    await answered()
+    const first = (row: number) => tileId(thirty.items[row * 3] as WatchItem)
+    // the first tile is asked for the focus, and takes it, as on the TV
+    expect(preferredIds()).toEqual([first(0)])
+    await focusOn(first(0))
+    for (const row of [1, 2, 3, 4]) await focusOn(first(row))
+    expect(mountedRows()).not.toContain(0)
+    for (const row of [3, 2, 1]) await focusOn(first(row))
+    expect(mountedRows()).toContain(0)
+    expect(shownRows()).toEqual([1, 2, 3])
+    // row 0 is made again: none of its tiles asks for the focus the remote left on row 1
+    expect(preferredIds()).toEqual([])
+    expect(hint()).toBe('OK: open chart · Arrows: move · Back: return to chart')
+  })
+
+  test('resting on a tab whose list holds the last asked symbol makes its tiles with none preferred, and the tab keeps the focus', async () => {
+    const OTHER = list('other', 'Other', [AXISBANK, KOTAKBANK, ITC, RELIANCE])
+    await open({ view: web([NIFTY50, BANKS, OTHER]) })
+    await answered()
+    expect(preferredIds()).toEqual([tileId(RELIANCE)])
+    await focusOn(tileId(RELIANCE))
+    // Up to the tabs, Right to Banks and rest: Banks shows
+    await focusOn('wl-tab-n50')
+    await focusOn('wl-tab-banks')
+    await pass(300)
+    expect(tiles()).toEqual(BANKS.items.map(keyOf))
+    // Left to Nifty 50 and rest: its tiles are made again, RELIANCE first, none asking for the focus
+    const tab = screen.getByTestId('wl-tab-n50')
+    await focusOn('wl-tab-n50')
+    await pass(300)
+    expect(tiles()).toEqual(NIFTY50.items.map(keyOf))
+    expect(preferredIds()).toEqual([])
+    expect(screen.getByTestId('wl-tab-n50')).toBe(tab)
+    expect(hint()).toBe('OK or Down: symbols · Left/Right: lists · Back: return to chart')
+    // a list holding RELIANCE on another row: the same
+    await focusOn('wl-tab-banks')
+    await focusOn('wl-tab-other')
+    await pass(300)
+    expect(tiles()).toEqual(OTHER.items.map(keyOf))
+    expect(preferredIds()).toEqual([])
+    // OK on a tab still asks for its first tile
+    await press('wl-tab-n50')
+    expect(preferredIds()).toEqual([tileId(RELIANCE)])
+  })
+
+  test('a refresh that brings back a tab asked for earlier makes it with no preferred focus', async () => {
+    await open({ view: web([NIFTY50, BANKS]), shown: 'banks' })
+    await answered()
+    await focusOn('wl-tab-banks')
+    // the shown list goes: the first list shows, and its tab is asked for the focus and takes it
+    await act(() => fake.set(web([NIFTY50, FNO])))
+    await pass(20)
+    expect(preferred('wl-tab-n50')).toBe(true)
+    await focusOn('wl-tab-n50')
+    // Right to F&O and rest: F&O shows
+    await focusOn('wl-tab-fno')
+    await pass(300)
+    expect(fake.getState().shown).toBe('fno')
+    // a refresh takes Nifty 50 away, and the next brings it back
+    await act(() => fake.set(web([FNO])))
+    await pass(20)
+    expect(screen.queryByTestId('wl-tab-n50')).toBeNull()
+    await act(() => fake.set(web([NIFTY50, FNO])))
+    await pass(20)
+    expect(screen.getByTestId('wl-tab-n50')).toBeTruthy()
+    expect(preferredIds()).toEqual([])
   })
 
   test('Try again going away (a read that worked) gives the shown tab the focus', async () => {

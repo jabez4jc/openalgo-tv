@@ -12,12 +12,15 @@
 //   lists the window follows that tile to its new row; a tile, tab or button that a refresh took
 //   away gives the focus to the first tile, the shown list's tab, or that tab (design 5.0: focus is
 //   never lost). A focus is moved by making its element again, preferred (TopBar's pattern).
+//   An ask is spent once the focus has moved after its element was made: a tile made again later
+//   (its row scrolled back, its list shown again) or a tab a refresh brings back is not preferred,
+//   so it never pulls the focus off where the remote left it.
 // - The shown list follows the tab the focus rested on for 300 ms, so tabs the focus only passes
 //   show nothing and hold no quote; OK on a tab shows its list at once and focuses its first tile.
 // - OK on a tile opens that symbol in the chart's active pane (pickForChart) and goes back, once;
 //   Back goes back with no pick. Nothing on this screen places an order (design 2).
 import { useRouter } from 'expo-router'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BackHandler, StyleSheet, View } from 'react-native'
 import { createQuoteTicker } from '~/core/realtime/ticker'
 import { LIVE_EVERY_MS } from '~/core/realtime/useLive'
@@ -67,8 +70,14 @@ const SPACES = Array.from({ length: TILE_COLUMNS }, (_, col) => `space-${col}`)
 type Spot = 'loading' | 'tab' | 'retry' | 'tile'
 /** The focused tile: its key, its list, and the first row shown when it took the focus. */
 type Anchor = { list: string; key: string; firstRow: number }
-/** The element made again, preferred, to take the focus (a new `n` each time). */
-type Ask = { kind: 'tile'; key: string; n: number } | { kind: 'tab'; id: string; n: number } | null
+/**
+ * The element made again, preferred, to take the focus: a tile of one list, or a tab. Each ask has
+ * a new `n`, larger than every earlier one's.
+ */
+type Ask =
+  | { kind: 'tile'; list: string; key: string; n: number }
+  | { kind: 'tab'; id: string; n: number }
+  | null
 
 const listId = (l: WebList) => l.id
 const shownOf = (view: WatchlistsView, shown: string | null): WebList | null => {
@@ -92,7 +101,7 @@ function start(view: WatchlistsView, shown: string | null) {
   }
   const key = itemKey(first)
   return {
-    ask: { kind: 'tile', key, n: 1 } as Ask,
+    ask: { kind: 'tile', list: list.id, key, n: 1 } as Ask,
     spot: 'tile' as Spot,
     anchor: { list: list.id, key, firstRow: 0 } as Anchor,
     tab: null,
@@ -124,6 +133,20 @@ export function WatchlistScreen() {
   const [anchor, setAnchor] = useState<Anchor | null>(init.anchor)
   /** The tab the focus is on (null off the tabs): its list shows once the focus rests there. */
   const [tab, setTab] = useState<WebList | null>(init.tab)
+  // An ask is spent once the focus moves after its element was made (onto it, as asked, or
+  // anywhere the remote took it since). A focus that lands before the asked element is made spends
+  // only the asks before it, so the element is still made preferred.
+  /** The `n` of the last ask whose element has been made. */
+  const made = useRef(0)
+  useLayoutEffect(() => {
+    made.current = ask?.n ?? 0
+  }, [ask])
+  /** Every ask up to this `n` is spent: an element of it made from now on is not preferred. */
+  const [spent, setSpent] = useState(0)
+  const spend = useCallback(() => {
+    const n = made.current
+    setSpent((s) => Math.max(s, n))
+  }, [])
 
   // The window follows the focused tile's row: after a refresh, from its new row, the least move;
   // a tile the list no longer has, or another list, starts at the top.
@@ -152,7 +175,7 @@ export function WatchlistScreen() {
   const leaving = useRef(false)
 
   const focusTile = useCallback((list: string, key: string) => {
-    setAsk((a) => ({ kind: 'tile', key, n: (a?.n ?? 0) + 1 }))
+    setAsk((a) => ({ kind: 'tile', list, key, n: (a?.n ?? 0) + 1 }))
     setAnchor({ list, key, firstRow: 0 })
     setSpot('tile')
     setTab(null)
@@ -172,20 +195,24 @@ export function WatchlistScreen() {
     [focusTab, focusTile],
   )
 
-  const onTileFocus = useCallback((item: WatchItem) => {
-    const s = now.current
-    const key = itemKey(item)
-    const at = s.index.get(key)
-    if (at === undefined || s.shownId === null) return
-    const row = Math.floor(at / TILE_COLUMNS)
-    setAnchor({
-      list: s.shownId,
-      key,
-      firstRow: firstShownRow(row, s.firstRow, TILE_ROWS_SHOWN, s.rowCount),
-    })
-    setSpot('tile')
-    setTab(null)
-  }, [])
+  const onTileFocus = useCallback(
+    (item: WatchItem) => {
+      spend()
+      const s = now.current
+      const key = itemKey(item)
+      const at = s.index.get(key)
+      if (at === undefined || s.shownId === null) return
+      const row = Math.floor(at / TILE_COLUMNS)
+      setAnchor({
+        list: s.shownId,
+        key,
+        firstRow: firstShownRow(row, s.firstRow, TILE_ROWS_SHOWN, s.rowCount),
+      })
+      setSpot('tile')
+      setTab(null)
+    },
+    [spend],
+  )
   const onTilePress = useCallback((item: WatchItem) => {
     if (leaving.current) return
     leaving.current = true
@@ -242,7 +269,7 @@ export function WatchlistScreen() {
         focusList(shown)
       } else if (was.items.findIndex((i) => itemKey(i) === a.key) !== at) {
         // the same tile at another place is made again there, with the focus
-        setAsk((x) => ({ kind: 'tile', key: a.key, n: (x?.n ?? 0) + 1 }))
+        setAsk((x) => ({ kind: 'tile', list: shown.id, key: a.key, n: (x?.n ?? 0) + 1 }))
       }
     } else if (where === 'tab' && on !== null && !has(on.id)) {
       focusTab(shown)
@@ -252,19 +279,27 @@ export function WatchlistScreen() {
     }
   }, [view, shown, items, index, focusList, focusTab])
 
-  const onTabFocus = useCallback((list: WebList) => {
-    setSpot('tab')
-    setTab(list)
-  }, [])
-  const onLoadingFocus = useCallback(() => setSpot('loading'), [])
+  const onTabFocus = useCallback(
+    (list: WebList) => {
+      spend()
+      setSpot('tab')
+      setTab(list)
+    },
+    [spend],
+  )
+  const onLoadingFocus = useCallback(() => {
+    spend()
+    setSpot('loading')
+  }, [spend])
   const onRetryFocus = useCallback(() => {
+    spend()
     setSpot('retry')
     setTab(null)
-  }, [])
+  }, [spend])
   const onRetry = useCallback(() => watchlists.current.retry(), [])
   const tabAsk = useMemo<TabsAsk>(
-    () => (ask?.kind === 'tab' ? { id: ask.id, n: ask.n } : null),
-    [ask],
+    () => (ask?.kind === 'tab' ? { id: ask.id, n: ask.n, open: ask.n > spent } : null),
+    [ask, spent],
   )
   const onTabPress = useCallback(
     (list: WebList) => {
@@ -274,7 +309,10 @@ export function WatchlistScreen() {
     [focusList],
   )
 
-  const tileAsk = ask?.kind === 'tile' ? ask : null
+  // The asked tile keeps its `#n` key after the ask is spent, so spending it never makes the tile
+  // again; only a tile made while the ask is open is preferred.
+  const tileAsk = ask?.kind === 'tile' && ask.list === shownId ? ask : null
+  const tileOpen = tileAsk !== null && tileAsk.n > spent
   const renderRow = useCallback(
     (r: number) => {
       const row = rows[r] ?? []
@@ -287,7 +325,7 @@ export function WatchlistScreen() {
               <Tile
                 key={asked ? `${key}#${tileAsk.n}` : key}
                 item={item}
-                preferred={asked}
+                preferred={asked && tileOpen}
                 onFocus={onTileFocus}
                 onPress={onTilePress}
               />
@@ -300,7 +338,7 @@ export function WatchlistScreen() {
         </View>
       )
     },
-    [rows, tileAsk, onTileFocus, onTilePress],
+    [rows, tileAsk, tileOpen, onTileFocus, onTilePress],
   )
 
   const line = listLine(view)

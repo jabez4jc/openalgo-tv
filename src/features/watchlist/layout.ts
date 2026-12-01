@@ -25,6 +25,12 @@ export const PANEL_GAP = spacing.md
 export const TILE_GAP = spacing.sm
 /** Inside a tile's ring. */
 export const TILE_PADDING = spacing.xs
+/**
+ * The tile's resting edge in the day's colour (design 5.2's "thin edge"), drawn just inside the
+ * ring's place, which stays clear at rest: the 3 dp focus ring is three times as heavy (5.0.3).
+ * It lies over the padding, so the inside is the same with or without it.
+ */
+export const TILE_EDGE = 1
 /** The day's range bar under a tile's lines. */
 export const RANGE_BAR_HEIGHT = 4
 /** Inside the panel's frame. */
