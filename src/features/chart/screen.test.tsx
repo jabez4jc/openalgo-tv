@@ -1758,6 +1758,115 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     expect(hint()).toBe(HINT_COPY.topBar)
   })
 
+  /** The whole chart's overlay, which holds the first focus until the panes' overlays are made. */
+  const coverPreferred = () =>
+    screen.getByTestId('pane-overlay').props.hasTVPreferredFocus as boolean | undefined
+
+  test("the page's own order (layout, then active, then ready): the chart's cover keeps the first focus until the active pane's overlay is made preferred, on an app open and on a Sync (fix round 2)", async () => {
+    chartSync = fakeChartSync({ epoch: 1 })
+    chartSync.answer = fakePrepared(GRID, 1)
+    await setup()
+    await open()
+    await load()
+    await hostLaidOut()
+    expect(coverPreferred()).toBe(true)
+    // The web's workspace lands during the init, long before ready: the page reports its cells,
+    // then its active pane, as two bridge messages. Between them no pane is known to take the
+    // focus, so the cover keeps it (gone now, on the TV the focus would fall to the first
+    // focusable on screen, the top bar's Layout, and nothing would bring it back).
+    await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
+    expect(coverPreferred()).toBe(true)
+    expect(overlayIds()).toEqual([])
+    await event({ name: 'active', id: 'p1' })
+    expect(screen.queryByTestId('pane-overlay')).toBeNull()
+    expect(preferredFlags()).toEqual({ p0: false, p1: true, p2: false, p3: false })
+    // ready, then the cells as the painted page has them: the flags stay as they were made
+    await ready({ ...READY, panes: FOUR, active: 'p1' })
+    await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
+    expect(preferredFlags()).toEqual({ p0: false, p1: true, p2: false, p3: false })
+    expect(TOOLS.map(upOf)).toEqual(TOOLS.map(() => 'pane-overlay-p1'))
+    expect(hint()).toBe(HINT_COPY.grid)
+    // Up to the top bar and Back: the overlays made again, the active pane's preferred
+    await fireEvent(screen.getByTestId('top-settings'), 'focus')
+    expect(await pressBack()).toBe(true)
+    expect(preferredFlags()).toEqual({ p0: false, p1: true, p2: false, p3: false })
+
+    // Sync now (an epoch change): a new page, the same order, and the web's active pane p3
+    await fireEvent(screen.getByTestId('pane-overlay-p1'), 'focus')
+    chartSync.answer = fakePrepared(GRID, 2)
+    await act(async () => chartSync?.set({ epoch: 2 }))
+    await settle()
+    expect(mockDom.mounts).toBe(2)
+    await load()
+    expect(coverPreferred()).toBe(true)
+    await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
+    expect(coverPreferred()).toBe(true)
+    await event({ name: 'active', id: 'p3' })
+    expect(preferredFlags()).toEqual({ p0: false, p1: false, p2: false, p3: true })
+    await ready({ ...READY, panes: FOUR, active: 'p3' })
+    expect(preferredFlags()).toEqual({ p0: false, p1: false, p2: false, p3: true })
+  })
+
+  test('cells reported before ready with no active pane yet (a resize): the cover keeps the focus until ready names the pane (fix round 2)', async () => {
+    await setup()
+    await open()
+    await load()
+    await hostLaidOut()
+    await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
+    await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
+    expect(coverPreferred()).toBe(true)
+    expect(overlayIds()).toEqual([])
+    await ready({ ...READY, panes: FOUR, active: 'p2' })
+    expect(screen.queryByTestId('pane-overlay')).toBeNull()
+    expect(preferredFlags()).toEqual({ p0: false, p1: false, p2: true, p3: false })
+  })
+
+  test('a focus moved off the cover while the chart loads stays where it went: the overlays made then take none, and Back still returns to the pane (fix round 2)', async () => {
+    await setup()
+    await open()
+    await load()
+    await hostLaidOut()
+    // Up from the cover to Settings while the chart loads
+    await fireEvent(screen.getByTestId('pane-overlay'), 'blur')
+    await fireEvent(screen.getByTestId('top-settings'), 'focus')
+    await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
+    await event({ name: 'active', id: 'p1' })
+    expect(preferredFlags()).toEqual({ p0: false, p1: false, p2: false, p3: false })
+    await ready({ ...READY, panes: FOUR, active: 'p1' })
+    expect(preferredFlags()).toEqual({ p0: false, p1: false, p2: false, p3: false })
+    expect(hint()).toBe(HINT_COPY.topBar)
+    // Back from the top bar: the overlays made again, the active pane's takes the focus
+    expect(await pressBack()).toBe(true)
+    expect(preferredFlags()).toEqual({ p0: false, p1: true, p2: false, p3: false })
+  })
+
+  test('a focus that went off the cover and came back to it is handed to the active pane (fix round 2)', async () => {
+    await setup()
+    await open()
+    await load()
+    await hostLaidOut()
+    // Up to Settings and Down again, all while the chart loads
+    await fireEvent(screen.getByTestId('pane-overlay'), 'blur')
+    await fireEvent(screen.getByTestId('top-settings'), 'focus')
+    await fireEvent(screen.getByTestId('top-settings'), 'blur')
+    await fireEvent(screen.getByTestId('pane-overlay'), 'focus')
+    await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
+    await event({ name: 'active', id: 'p1' })
+    expect(preferredFlags()).toEqual({ p0: false, p1: true, p2: false, p3: false })
+
+    // The page loads again on its host (a new grid): Up to the top bar and Back while it loads.
+    // Back makes the cover again, which takes the focus, so the overlays made after it take it.
+    await load()
+    expect(coverPreferred()).toBe(true)
+    await fireEvent(screen.getByTestId('pane-overlay'), 'blur')
+    await fireEvent(screen.getByTestId('top-layout'), 'focus')
+    expect(await pressBack()).toBe(true)
+    expect(coverPreferred()).toBe(true)
+    await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
+    await event({ name: 'active', id: 'p2' })
+    expect(preferredFlags()).toEqual({ p0: false, p1: false, p2: true, p3: false })
+  })
+
   test('Reload in the pane notice takes the focus only when the screen is active, no menu is open and the focus is on a pane or nowhere', async () => {
     const FAILED = { ...PANE, status: 'error' as const, message: 'history request failed (502)' }
     const reloadPreferred = () =>

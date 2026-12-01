@@ -316,7 +316,12 @@ The WebView never takes D-pad focus on its own: it is patched non-focusable. Nat
   down, then the library's `long*` events, which the chart does not use.
 - **Preferred focus.** A pane overlay's preferred flag is decided once, as the overlay is made (the pane the focus was
   last on, else the active one): on the TV a flag that turns true later takes the focus, and the page's `active`
-  arrives a bridge round trip after the focus has moved on.
+  arrives a bridge round trip after the focus has moved on. Before the page reports its cells, one overlay covers the
+  chart and holds the first focus. It stays until one of the cells is the home pane's, or the page is ready: the page
+  reports the web workspace's cells and then its active pane as two messages, and a cover gone between them would
+  leave the focus to Android, which gives it to the top bar's Layout. The home pane's overlay is made preferred as it
+  takes over, unless the remote moved the focus off the cover (to the top bar or the chart tools) while the chart
+  loaded; then the focus stays there.
 - **The focus trap.** Select enters a pane: a focus guide traps all four directions, and a pure reducer turns keys into
   commands. The page applies pan and zoom as pure range functions, and fetches older history with the data controller's
   `loadMore()`, one page request per pane at a time; an older page that fails is that pane's `error`. Fit (and the

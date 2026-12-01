@@ -14,6 +14,13 @@
 // it (task 7b), or Back from the top bar or the chart tools asked for the pane again (task 8).
 // Maximize and restore keep a pane's overlay as it was made. `onPaneView` hears each overlay's
 // view come and go, so the chart tools can name it as their Up.
+// The cover hands the first focus over (task 8 fix round 2): it stays until one of the cells is
+// the home pane's, or the page is ready. The page reports the web workspace's cells and then its
+// active pane as two bridge messages, long before ready; a cover gone with the cells, before any
+// of them was preferred, left the focus to Android, which gives it to the first focusable on
+// screen (the top bar's Layout), and no late flag may take it back. The home pane's overlay is
+// made preferred as it takes over from the cover, unless the focus left the cover for the top bar
+// or the chart tools while the chart loaded: it stays where the remote put it.
 // While the notice shows, `insetTop` (its height) starts the overlays under it: Android's focus
 // search takes a view as below another only if it lies lower, so an overlay that held Reload's
 // rect could not be reached from Reload with Down (task 7b, fix round 1).
@@ -22,7 +29,7 @@
 // alone is focusable here, as one view inside a focus guide that traps all four directions, so the
 // remote's arrows scroll and zoom it instead of moving the focus. Select on it is `onEnteredPress`
 // (the pane menu, task 9); Back leaves it (the screen's remote).
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { type HostInstance, StyleSheet, TVFocusGuideView, type ViewStyle } from 'react-native'
 import { Focusable } from '~/ui/tv/Focusable'
 import { useGridControls } from './controls'
@@ -63,8 +70,27 @@ export function PaneOverlay({
   const viewport = useGridStore((s) => s.viewport)
   const home = useGridStore(homePane)
   const controls = useGridControls()
+  /**
+   * The remote moved the focus off the cover (to the top bar or the chart tools) while it was on
+   * screen; false again once the cells have taken over.
+   */
+  const [coverLeft, setCoverLeft] = useState(false)
+  /** The cover's view is on screen: a blur that comes after it went is not the remote's. */
+  const coverOn = useRef(false)
+  const coverMade = useCallback((view: HostInstance | null) => {
+    coverOn.current = view !== null
+    // a new cover is preferred: it takes the focus as it is made
+    if (view !== null) setCoverLeft(false)
+  }, [])
 
   const rects = host !== null && viewport !== null ? overlayRects(cells, viewport, host) : []
+  // Until the page is ready, the cover holds the focus until a cell is the home pane's.
+  const cover =
+    rects.length === 0 || (controls?.ready !== true && !rects.some((r) => r.id === home))
+  // The cells have taken over: overlays made after this (a focusKey) prefer the home pane again.
+  useEffect(() => {
+    if (!cover) setCoverLeft(false)
+  }, [cover])
   /** A cell's place, under the notice when it shows. */
   const placed = (r: OverlayRect) => {
     const top = Math.max(r.top, insetTop)
@@ -96,14 +122,19 @@ export function PaneOverlay({
     )
   }
 
-  if (rects.length === 0) {
+  if (cover) {
     return (
       <Focusable
         key={focusKey}
+        ref={coverMade}
         testID="pane-overlay"
         preferred
         grow={false}
         onPress={nothing}
+        onFocus={() => setCoverLeft(false)}
+        onBlur={() => {
+          if (coverOn.current) setCoverLeft(true)
+        }}
         style={[styles.cover, { top: insetTop }]}
       >
         {null}
@@ -124,7 +155,7 @@ export function PaneOverlay({
         <PaneCell
           key={`${r.id}:${focusKey}`}
           pane={r.id}
-          home={r.id === home}
+          home={!coverLeft && r.id === home}
           onEnter={onEnter}
           onFocus={onFocus}
           onView={onPaneView}
@@ -145,7 +176,10 @@ function PaneCell({
   style,
 }: {
   pane: string
-  /** This is the home pane as the overlay is made. */
+  /**
+   * This is the home pane as the overlay is made, and the focus is the chart's to give (not left
+   * on the top bar or the chart tools while the cover held it).
+   */
   home: boolean
   onEnter: (pane: string) => void
   onFocus: (pane: string) => void
