@@ -26,8 +26,10 @@ import {
 } from '~/dom/bridge/protocol'
 import { tokens } from '~/ui/tokens'
 import GridDom from './GridDom'
+import * as gridOptionsModule from './gridOptions'
 import { gridOptions, LOADING } from './gridOptions'
 import { DOM_BUNDLE } from './marker'
+import * as sessionsModule from './sessions'
 import { stubCanvas } from './testCanvas'
 import {
   filesAnswer,
@@ -45,6 +47,21 @@ const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 const utc = (iso: string) => Date.parse(iso) / 1000
 /** Friday 27 November 2026, 10:30 IST. */
 const FRIDAY_1030 = utc('2026-11-27T05:00:00Z')
+
+/**
+ * The page's clock, at any hour the suite runs: the real one, moved to an instant the test names
+ * (the panes poll only while their market is in session). Every test starts on Tuesday 1 December
+ * 2026 at 10:30 IST, with NSE open; time still passes as it does.
+ */
+const realNow = Date.now
+let clockOffset = 0
+function setClock(iso: string) {
+  clockOffset = Date.parse(iso) - realNow()
+}
+/** Tuesday 1 December 2026, 10:30 IST: NSE is in session. */
+const IN_SESSION = '2026-12-01T05:00:00Z'
+/** Tuesday 1 December 2026, 08:25 IST: the owner's TV, before the open. */
+const PRE_OPEN = '2026-12-01T02:55:00Z'
 
 const ACCEPTED: DomReply = { status: 202, body: null }
 const ok = (data: JSONValue): DomReply => ({ status: 200, body: { status: 'success', data } })
@@ -152,6 +169,17 @@ async function mountGrid(o: { answer?: Answer; scheme?: 'dark' | 'light' } = {})
     paneEvents: () => events().flatMap((e) => (e.name === 'pane' ? [e.pane] : [])),
     push: (topic: string, payload: JSONValue) =>
       inject(`window._domRefProxy.deliver(${JSON.stringify([{ kind: 'push', topic, payload }])})`),
+    /** Native's side of the page's socket: its open, then each frame, as the emulation sends them. */
+    socket: (sid: number, ...frames: object[]) =>
+      inject(
+        `window._domRefProxy.deliver(${JSON.stringify(
+          frames.map((f) =>
+            'event' in f && f.event === 'open'
+              ? { kind: 'socket', sid, event: 'open' }
+              : { kind: 'socket', sid, event: 'message', data: JSON.stringify(f) },
+          ),
+        )})`,
+      ),
     /** The grid this page built. */
     grid: builtGrid,
     cell: (id: string) =>
@@ -190,6 +218,8 @@ beforeEach(() => {
   })
   serveRuntime()
   grids = jest.spyOn(widgetModule, 'createChartGrid')
+  setClock(IN_SESSION)
+  jest.spyOn(Date, 'now').mockImplementation(() => realNow() + clockOffset)
 })
 afterEach(async () => {
   for (const unmount of mounted.splice(0)) await unmount()
@@ -1354,4 +1384,219 @@ test('the page saves nothing: no storage or intent message, and no persist', asy
   const options = grids.mock.calls[0]?.[1] as Obj
   expect(options.persist).toBeUndefined()
   expect(options.storage).toBeUndefined()
+})
+
+// ── a quiet chart (task 7b, rulings M2-R8 and M2-R11) ──────────────────────────────────────────
+// On the owner's TV before the 09:15 open, a pre-open tick made a candle at 08:25 IST, every 30 s
+// tail poll then asked history for a day with no candles yet, and the widget stacked a toast per
+// poll with a Retry the remote cannot reach. A closed market polls nothing and is no problem; a
+// real failure reaches native once per pane, and the widget's own toasts and rows are never shown.
+
+/** NIFTY's 5-minute candles on Monday 30 November 2026, 09:15 to 15:25 IST. */
+const NOV30 = Array.from({ length: 75 }, (_, i) => ({
+  timestamp: utc('2026-11-30T03:45:00Z') + 300 * i,
+  open: 25960,
+  high: 25970,
+  low: 25950,
+  close: 25965,
+  volume: 0,
+}))
+const NOV30_1525 = utc('2026-11-30T09:55:00Z')
+const istDate = (t: number) => new Date((t + 19_800) * 1000).toISOString().slice(0, 10)
+const bodyOf = (m: DomToNative) =>
+  (m.kind === 'request' ? m.body : {}) as { start_date: string; end_date: string }
+/** OpenAlgo's history by IST dates: 30 November's candles, and none on 1 December before the open. */
+function sessionHistory(m: DomToNative): DomReply | undefined {
+  if (!isHistory(m)) return undefined
+  const { start_date, end_date } = bodyOf(m)
+  return ok(
+    NOV30.filter((r) => istDate(r.timestamp) >= start_date && istDate(r.timestamp) <= end_date),
+  )
+}
+const BAD_GATEWAY: DomReply = { status: 502, body: { status: 'error', message: 'Bad gateway' } }
+const FAILED_502 = 'openalgo-charts: history request failed (502)'
+
+/** The test's pace: a tail poll every 100 ms, and the page looks at its sessions every 50 ms. */
+function fastPolls() {
+  const real = gridOptionsModule.gridOptions
+  jest.spyOn(gridOptionsModule, 'gridOptions').mockImplementation((init, o) => {
+    const options = real(init, o)
+    return { ...options, loading: { ...options.loading, pollIntervalMs: 100 } }
+  })
+  jest.spyOn(sessionsModule, 'nextLookMs').mockReturnValue(50)
+}
+
+/** No web setup: one NSE_INDEX:NIFTY pane at 5m. */
+const NIFTY_ONLY = fixtureGridInit({
+  source: 'none',
+  workspace: null,
+  settings: {},
+  drawings: {},
+  setup: null,
+}) as unknown as JSONValue
+
+type Page = Awaited<ReturnType<typeof mountGrid>>
+const sends = (page: Page) =>
+  page.sent.flatMap((m) => (m.kind === 'socket' && m.op === 'send' ? [m.data] : []))
+/** The page's one socket, opened and authenticated as native's emulation answers it. */
+async function openSocket(page: Page): Promise<number> {
+  await waitFor(() => page.sent.some((m) => m.kind === 'socket' && m.op === 'open'))
+  const opened = page.sent.find((m) => m.kind === 'socket' && m.op === 'open')
+  const sid = opened?.kind === 'socket' ? opened.sid : -1
+  page.socket(sid, { event: 'open' })
+  await waitFor(() => sends(page).some((d) => d.includes('authenticate')))
+  page.socket(sid, { type: 'auth', status: 'success' })
+  await waitFor(() => sends(page).some((d) => d.includes('"action":"subscribe"')))
+  return sid
+}
+/** NIFTY's last price with no trade time: the broker's snapshot the TV's page got before the open. */
+const tick = (ltp: number) => ({
+  type: 'market_data',
+  symbol: 'NIFTY',
+  exchange: 'NSE_INDEX',
+  mode: 1,
+  data: { ltp },
+})
+const histories = (page: Page) => page.sent.filter(isHistory)
+
+test('before the open a pane polls nothing and nothing is wrong; a pre-open tick makes no candle; at the open it polls again', async () => {
+  setClock(PRE_OPEN)
+  fastPolls()
+  const page = await mountGrid({ answer: sessionHistory })
+  page.push(GRID_TOPICS.init, NIFTY_ONLY)
+  await waitFor(page.ready)
+  expect(page.info().panes[0]?.status).toBe('ready')
+  const controller = page.grid().cells()[0]?.widget.dataController
+  const last = () => controller?.bars().at(-1)?.time
+  expect(last()).toBe(NOV30_1525)
+  const sid = await openSocket(page)
+
+  // 08:25 IST: the broker's snapshot of the last price, then half a second of polls that never come
+  page.socket(sid, tick(26150.55))
+  const asked = histories(page).length
+  await settle(500)
+  expect(last()).toBe(NOV30_1525)
+  expect(controller?.bars().at(-1)?.close).toBe(25965)
+  expect(histories(page)).toHaveLength(asked)
+  expect(page.paneEvents()).toEqual([])
+  expect(page.errors()).toEqual([])
+
+  // 09:15:01 IST: the session is open; the pane refreshes once, from its last session candle, and
+  // polls again
+  setClock('2026-12-01T03:45:01Z')
+  await waitFor(() => histories(page).length >= asked + 3)
+  expect(bodyOf(histories(page)[asked] as DomToNative)).toMatchObject({
+    start_date: '2026-11-30',
+    end_date: '2026-12-01',
+  })
+  // a tick in the session is a candle
+  page.socket(sid, tick(26160))
+  await waitFor(() => last() === utc('2026-12-01T03:45:00Z'))
+  expect(page.paneEvents()).toEqual([])
+  expect(page.errors()).toEqual([])
+})
+
+test('an empty refresh before the open is not a problem: native hears nothing', async () => {
+  setClock(PRE_OPEN)
+  let empty = false
+  const page = await mountGrid({
+    answer: (m) => (isHistory(m) && empty ? ok([]) : sessionHistory(m)),
+  })
+  page.push(GRID_TOPICS.init, NIFTY_ONLY)
+  await waitFor(page.ready)
+  const controller = page.grid().cells()[0]?.widget.dataController as DataLoadingController
+  empty = true
+  const asked = histories(page).length
+  await act(() => controller.refresh())
+  expect(histories(page)).toHaveLength(asked + 1)
+  // the library calls it stale (data-controller.ts:317); with the market closed it is nothing new
+  expect(controller.getState().status).toBe('stale')
+  await settle()
+  expect(page.paneEvents()).toEqual([])
+  expect(page.errors()).toEqual([])
+})
+
+test('in the session, history failing is one stale event for the pane with its reason, not one per poll; recovering is one ready', async () => {
+  fastPolls()
+  let down = false
+  const page = await mountGrid({
+    answer: (m) => (isHistory(m) && down ? BAD_GATEWAY : undefined),
+  })
+  page.push(GRID_TOPICS.init, NIFTY_ONLY)
+  await waitFor(page.ready)
+  const id = page.info().panes[0]?.id
+  down = true
+  const asked = histories(page).length
+  await waitFor(() => histories(page).length >= asked + 4)
+  expect(page.paneEvents().map((p) => [p.id, p.status, p.message])).toEqual([
+    [id, 'stale', FAILED_502],
+  ])
+  down = false
+  await waitFor(() => page.paneEvents().length === 2)
+  expect(page.paneEvents()[1]).toMatchObject({ id, status: 'ready' })
+  expect(page.paneEvents()[1]).not.toHaveProperty('message')
+  await settle(300)
+  expect(page.paneEvents()).toHaveLength(2)
+  expect(page.errors()).toEqual([])
+})
+
+test("a 502 on a pane's first load is that pane's error at ready and is not repeated; a redraw for one pane loads that pane alone again", async () => {
+  fastPolls()
+  let down = true
+  const page = await mountGrid({ answer: (m) => (isHistory(m) && down ? BAD_GATEWAY : undefined) })
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  expect(page.info().panes.map((p) => [p.id, p.status, p.message])).toEqual([
+    ['p0', 'error', FAILED_502],
+    ['p1', 'error', FAILED_502],
+  ])
+  const p0 = jest.spyOn(page.cell('p0').widget, 'reload')
+  const p1 = jest.spyOn(page.cell('p1').widget, 'reload')
+  await settle(400)
+  expect(page.paneEvents()).toEqual([])
+
+  // still down: p1 alone loads again, and its error is not said twice
+  page.push(GRID_TOPICS.redraw, { pane: 'p1' })
+  expect(p1).toHaveBeenCalledTimes(1)
+  expect(p0).not.toHaveBeenCalled()
+  await settle(200)
+  expect(page.paneEvents()).toEqual([])
+
+  down = false
+  page.push(GRID_TOPICS.redraw, { pane: 'p1' })
+  await waitFor(() => page.paneEvents().length > 0)
+  await settle(200)
+  expect(page.paneEvents().map((p) => [p.id, p.status])).toEqual([['p1', 'ready']])
+  expect(p0).not.toHaveBeenCalled()
+  // a redraw for every pane (the screen back in front) loads the one still in error
+  page.push(GRID_TOPICS.redraw, null)
+  expect(p0).toHaveBeenCalledTimes(1)
+  expect(p1).toHaveBeenCalledTimes(2)
+})
+
+test("the widget's own toasts and status rows are never shown: their buttons are out of the remote's reach", async () => {
+  let down = false
+  const page = await mountGrid({
+    answer: (m) => (isHistory(m) && down ? BAD_GATEWAY : undefined),
+  })
+  page.push(GRID_TOPICS.init, NIFTY_ONLY)
+  await waitFor(page.ready)
+  const widget = page.grid().cells()[0]?.widget
+  down = true
+  await act(async () => {
+    await widget?.dataController?.refresh()
+  })
+  await waitFor(() => page.paneEvents().some((p) => p.status === 'stale'))
+  // openalgo-charts 2.7.5 has no option or state for them (toast.ts, data-status.ts): the page
+  // hides the widget's toast stack and its status row, and they are there to hide
+  const root = widget?.root as HTMLElement
+  const toasts = [...root.querySelectorAll('.oac-toast')]
+  const rows = [...root.querySelectorAll('.oac-data-status')]
+  expect(toasts.length).toBeGreaterThan(0)
+  expect(rows.length).toBeGreaterThan(0)
+  for (const el of [...toasts, ...rows]) {
+    const hidden = (e: Element | null): boolean =>
+      e !== null && (getComputedStyle(e).display === 'none' || hidden(e.parentElement))
+    expect([el.className, hidden(el)]).toEqual([el.className, true])
+  }
 })

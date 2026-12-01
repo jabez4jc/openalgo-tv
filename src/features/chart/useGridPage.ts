@@ -14,6 +14,10 @@
 //   Then this page gets nothing, and the page made for that epoch gets the init.
 // - `grid.visible` follows the screen being in front and the app in the foreground; back in front,
 //   `grid.redraw` loads a pane in error again and refreshes a stale one.
+// - OpenAlgo reachable again (task 7b: the feed back to live or polling, the broker's session not
+//   logged out, no ban, the sign-in fine, after any of those was not): when a pane is in error or
+//   stale, `grid.redraw` once, so a load that failed while OpenAlgo restarted loads by itself.
+//   A pane's notice asks the same for its pane alone (`redraw`).
 // - A page not ready GRID_READY_TIMEOUT_MS after it was made (counted while in front), one whose
 //   first load failed, or one whose renderer the OS killed, gives its message and Reload. A first
 //   load that failed while the chart was hidden (its requests wait for the chart) loads again once
@@ -33,7 +37,7 @@ import {
 } from '~/core/chartsync/contract'
 import { log } from '~/core/log/logger'
 import { useScreenActive } from '~/core/realtime/useScreenActive'
-import { useConnection } from '~/core/services/connection'
+import { type ConnectionState, useConnection } from '~/core/services/connection'
 import { useServices } from '~/core/services/services'
 import type { DomHandlers } from '~/dom/bridge/DomHost'
 import { createOutbox, type Outbox } from '~/dom/bridge/outbox'
@@ -42,6 +46,7 @@ import {
   GRID_TOPICS,
   type GridCommand,
   type GridInit,
+  type GridRedraw,
   type Inst,
   type JSONValue,
 } from '~/dom/bridge/protocol'
@@ -68,6 +73,19 @@ export const LONG_RETURN_WAIT_MS = OPEN_WAIT_MS + 2_000
 const ERROR_LOG_EVERY_MS = 10_000
 
 export type GridPhase = 'loading' | 'ready' | 'failed' | 'gone'
+
+/**
+ * OpenAlgo answers the app: its feed is live or polling, the broker's session is not logged out,
+ * no ban stops traffic and the device's sign-in works.
+ */
+export function openAlgoReachable(c: ConnectionState): boolean {
+  return (
+    (c.feed === 'live' || c.feed === 'polling') &&
+    c.brokerSession !== 'logged_out' &&
+    c.banned === null &&
+    c.signIn === 'ok'
+  )
+}
 
 /**
  * One page: its number, the epoch it was made under, its outbox and when it was made; and its
@@ -98,6 +116,8 @@ export type GridPage = {
   handlers: DomHandlers
   /** A command for the page; dropped until the page has its init. */
   post(c: GridCommand): void
+  /** Load one pane again (its notice's Reload); dropped until the page has its init. */
+  redraw(pane: string): void
   phase: GridPhase
   /** Why the page is not shown (`failed`, `gone`); null otherwise. */
   message: string | null
@@ -121,6 +141,7 @@ export function useGridPage(): GridPage {
   const polling = useConnection((c) => c.feed === 'polling')
   const pollingRef = useRef(polling)
   pollingRef.current = polling
+  const reachable = useConnection(openAlgoReachable)
 
   const [page, setPage] = useState(() => newPage(0, epoch))
   const pageRef = useRef(page)
@@ -322,6 +343,19 @@ export function useGridPage(): GridPage {
     if (active) push(GRID_TOPICS.redraw, null)
   }, [active, inits, push])
 
+  // OpenAlgo reachable again: the panes it failed reload once, by themselves. A page that has not
+  // had its init builds them fresh anyway; a hidden screen redraws on its way back to the front.
+  const wasReachable = useRef(reachable)
+  useEffect(() => {
+    const was = wasReachable.current
+    wasReachable.current = reachable
+    if (was || !reachable || !sent.current.init || !activeRef.current) return
+    const panes = Object.values(useGridStore.getState().panes)
+    if (!panes.some((p) => p.status === 'error' || p.status === 'stale')) return
+    log.info('chart', 'OpenAlgo is reachable again: reloading the panes in error')
+    push(GRID_TOPICS.redraw, null satisfies GridRedraw)
+  }, [reachable, push])
+
   // An app open with a layout the TV picked: back to the web's, when chart sync's open has not
   // built the page again by then. Either clock, as chart sync counts a long background.
   const reloadRef = useRef(reload)
@@ -361,12 +395,19 @@ export function useGridPage(): GridPage {
     },
     [push],
   )
+  const redraw = useCallback(
+    (pane: string) => {
+      if (sent.current.init) push(GRID_TOPICS.redraw, { pane } satisfies GridRedraw)
+    },
+    [push],
+  )
 
   return {
     key: `${page.epoch}:${page.n}`,
     outbox: page.outbox,
     handlers: gateway.handlers,
     post,
+    redraw,
     phase,
     message,
     reload,

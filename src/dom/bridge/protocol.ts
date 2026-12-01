@@ -138,9 +138,15 @@ export const GRID_TOPICS = {
   calendars: 'grid.calendars',
   /** boolean: false while the chart screen is hidden (every pane's feed off). */
   visible: 'grid.visible',
-  /** null: draw again, and reload a pane in error. */
+  /** GridRedraw: draw again; load a pane in error again and refresh a stale one. */
   redraw: 'grid.redraw',
 } as const
+
+/**
+ * `grid.redraw`'s payload: null for every pane (the screen back in front, OpenAlgo reachable
+ * again), or one pane (its notice's Reload), which also loads that pane again when it is empty.
+ */
+export type GridRedraw = null | { pane: string }
 
 /** The rare prop; everything else reaches the page as pushes. */
 export type GridDomProps = { scheme: 'dark' | 'light' }
@@ -200,7 +206,11 @@ export type GridCommand =
 /** A study on a pane, as its menu lists it. */
 export type PaneStudy = { instanceId: string; indicatorId: string; name: string }
 
-/** One pane, as native shows it (its top bar, its menu). `message` with `error`, at most 200 chars. */
+/**
+ * One pane, as native shows it (its top bar, its menu, its notice). `error`: the pane has no
+ * candles because its load failed; `stale`: it keeps its candles, but its last refresh failed while
+ * its market is in session. Both carry the reason as `message`, at most 200 characters.
+ */
 export type PaneInfo = {
   id: string
   symbol: string
@@ -208,7 +218,7 @@ export type PaneInfo = {
   interval: string
   chartType: string
   studies: PaneStudy[]
-  status: 'loading' | 'ready' | 'empty' | 'error'
+  status: 'loading' | 'ready' | 'empty' | 'error' | 'stale'
   message?: string
 }
 

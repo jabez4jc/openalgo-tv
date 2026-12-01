@@ -16,6 +16,16 @@
 // cell's rectangle, for native's focus overlays) after the grid's own layout events, a resize
 // and ready; and `pane` for each pane a layout change made or a fill changed. A pane not shown
 // (another one maximized, or the chart screen off) gives up its live subscription and its polls.
+//
+// A quiet chart (task 7b): a pane polls history only while its market is in session by the
+// calendars native pushes (sessions.ts). The page looks again a little after each open and close:
+// at the open a shown pane refreshes once and polls again; at the close it refreshes once more for
+// the session's last candle, then stops. A live bar outside the session never reaches a chart
+// (paneFeeds.ts). A pane's problem reaches native as its `pane` event, once per change and never
+// once per poll: `error` (no candles, its load failed) or `stale` (its candles kept, a refresh
+// failed in session), with the reason. A refresh that came back empty while the market is closed
+// is nothing new. The widget's own toasts and status rows are hidden (GridDom.tsx): their buttons
+// sit in the WebView, where the remote never goes.
 import { type DataFeed, type OpenAlgoLiveDataFeed, registeredIndicators } from 'openalgo-charts'
 import { type ChartGrid, type ChartGridCell, createChartGrid } from 'openalgo-charts/widget'
 import {
@@ -37,6 +47,7 @@ import { createChartFeeds } from './feeds'
 import { gridOptions } from './gridOptions'
 import { createFacts, registerScripts } from './openscript'
 import { createPaneFeeds, type PaneFeeds } from './paneFeeds'
+import { barInSession, nextLookMs, type SessionNow, sessionNow } from './sessions'
 import {
   applyPaneSettings,
   applyWithRetry,
@@ -96,6 +107,9 @@ function rectOf(cell: ChartGridCell): CellRect {
   return { id: cell.id, x: px(r.left), y: px(r.top), w: px(r.width), h: px(r.height) }
 }
 
+/** The library's words for a pane that failed without saying why. */
+const NO_REASON = 'The chart could not load this instrument.'
+
 /** Two frames: the first paints the candles, the second runs after that paint. */
 const twoFrames = () =>
   new Promise<void>((resolve) =>
@@ -138,8 +152,11 @@ export function openGridPage(
   let pendingCalendars: Record<string, CalendarSpecJson> | null = null
   // The chart screen is showing: while it is not, every pane is off.
   let visible = true
-  // Whether the page last had each pane on (its controller shown, its live feed on).
-  const paneOn = new Map<string, boolean>()
+  // What the page last had for each pane: shown (its live feed on), and its market in session
+  // (its polls on only when both are).
+  const runs = new Map<string, { shown: boolean; open: boolean }>()
+  // The page looks at its panes' sessions again (sessions.ts nextLookMs).
+  let lookTimer: ReturnType<typeof setTimeout> | null = null
   let ready = false
   // Each pane's load, by pane id, and the listener on each pane's chart.
   const statuses = new Map<string, PaneStatus>()
@@ -157,27 +174,71 @@ export function openGridPage(
   const statusOf = (cell: ChartGridCell): PaneStatus =>
     statuses.get(cell.id) ?? { status: 'loading' }
 
+  /** The pane's market at `nowMs`, by the calendars in force. */
+  const sessionOf = (cell: ChartGridCell, nowMs: number): SessionNow =>
+    sessionNow(
+      calendars,
+      { symbol: cell.widget.symbol(), exchange: cell.widget.exchange() },
+      nowMs / 1000,
+    )
+
   /**
-   * Each pane live while the screen shows and the pane is shown; its polls stop when not. A pane
-   * the page turns on refreshes once, even when something else showed its controller meanwhile
-   * (DataLoadingController.setVisible refreshes only on a change).
+   * Each pane live while the screen shows and the pane is shown, and polling while it is also in
+   * session; its polls stop when not (DataLoadingController.setVisible(false): its timer, its
+   * repairs). A pane whose polls the page turns on refreshes once, even when something else
+   * showed its controller meanwhile (setVisible refreshes only on a change): back on screen, and at
+   * the open. A shown pane whose session just closed refreshes once more, for the last candle.
    */
   function applyLive() {
     if (feeds === null) return
     if (grid === null || grid.isDestroyed) return feeds.setAllLive(visible)
     const maxed = grid.maximized()
+    const nowMs = Date.now()
+    const changes: Array<number | null> = []
     for (const cell of grid.cells()) {
-      const on = visible && (maxed === null || maxed === cell.id)
-      const was = paneOn.get(cell.id) ?? true
-      paneOn.set(cell.id, on)
-      feeds.setLive(cell.id, on)
+      const shown = visible && (maxed === null || maxed === cell.id)
+      const session = sessionOf(cell, nowMs)
+      changes.push(session.changesAt)
+      const was = runs.get(cell.id)
+      runs.set(cell.id, { shown, open: session.open })
+      feeds.setLive(cell.id, shown)
       const controller = cell.widget.dataController
-      if (!on) controller?.setVisible(false)
-      else if (!was) {
+      const polls = shown && session.open
+      const polled = was === undefined || (was.shown && was.open)
+      if (!polls) {
+        controller?.setVisible(false)
+        if (shown && was?.shown === true && was.open && !session.open) {
+          controller?.refresh().catch(ignore)
+        }
+      } else if (!polled) {
         controller?.setVisible(false)
         controller?.setVisible(true)
       }
     }
+    lookAgain(changes, nowMs)
+  }
+
+  /** The sessions' next change, a little after it: the panes are put right again then. */
+  function lookAgain(changes: ReadonlyArray<number | null>, nowMs: number) {
+    if (lookTimer !== null) clearTimeout(lookTimer)
+    lookTimer = null
+    if (disposed) return
+    lookTimer = setTimeout(
+      () => {
+        lookTimer = null
+        applyLive()
+      },
+      nextLookMs(changes, nowMs),
+    )
+  }
+
+  /** applyLive in a task of its own: after the listeners still to run on what happened now. */
+  function applyLiveSoon() {
+    if (liveTimer !== null) return
+    liveTimer = setTimeout(() => {
+      liveTimer = null
+      applyLive()
+    }, 0)
   }
 
   /**
@@ -192,28 +253,38 @@ export function openGridPage(
    */
   const onVisibility = (e: Event) => {
     if (!visible && grid !== null) e.stopImmediatePropagation()
-    if (liveTimer !== null) return
-    liveTimer = setTimeout(() => {
-      liveTimer = null
-      applyLive()
-    }, 0)
+    applyLiveSoon()
   }
   // On the window in the capture phase: before any listener on the document, the widgets' included.
   window.addEventListener('visibilitychange', onVisibility, true)
 
   /**
+   * A pane's status from its chart's data event. A failure that left the pane its candles is
+   * stale; one that came back empty while its market is closed is nothing new (the library
+   * reports any empty refresh while it holds bars, data-controller.ts:317), so the pane is ready.
+   */
+  function statusFrom(cell: ChartGridCell, e: { bars: number; error?: string }): PaneStatus {
+    if (e.error === undefined && !('error' in e)) return { status: e.bars > 0 ? 'ready' : 'empty' }
+    const message = e.error ?? NO_REASON
+    if (cell.widget.dataController?.getState().status !== 'stale') {
+      return { status: 'error', message }
+    }
+    if (feeds?.emptyReply(cell.id) && !sessionOf(cell, Date.now()).open) return { status: 'ready' }
+    return { status: 'stale', message }
+  }
+
+  /**
    * A pane's loads, from its chart's data events: settled once its first load has (ready, empty
-   * or in error with its message). After ready, a pane whose load changed says so.
+   * or in error with its message). After ready, a pane whose status changed says so: once per
+   * change, so a failure every poll is said once. Each load puts the pane's polls right for the
+   * instrument it shows now.
    */
   function watch(cell: ChartGridCell): Promise<void> {
     cellOffs.get(cell.id)?.()
     return new Promise<void>((resolve) => {
       firstSettled.set(cell.id, resolve)
       const off = cell.widget.on('data', (e) => {
-        const next: PaneStatus =
-          e.error !== undefined || 'error' in e
-            ? { status: 'error', message: e.error ?? 'The chart could not load this instrument.' }
-            : { status: e.bars > 0 ? 'ready' : 'empty' }
+        const next = statusFrom(cell, e)
         const was = statuses.get(cell.id)
         statuses.set(cell.id, next)
         resolve()
@@ -221,6 +292,7 @@ export function openGridPage(
         if (ready && (was?.status !== next.status || was.message !== next.message)) {
           send({ v: 1, kind: 'event', name: 'pane', pane: paneInfo(cell, next) })
         }
+        applyLiveSoon()
       })
       cellOffs.set(cell.id, off)
     })
@@ -244,7 +316,7 @@ export function openGridPage(
       firstSettled.get(id)?.()
       firstSettled.delete(id)
       statuses.delete(id)
-      paneOn.delete(id)
+      runs.delete(id)
       feeds?.forget(id)
     }
   }
@@ -279,12 +351,14 @@ export function openGridPage(
         void watch(cell)
         send({ v: 1, kind: 'event', name: 'pane', pane: paneInfo(cell, statusOf(cell)) })
       }
+      applyLiveSoon()
     },
     filled(cells) {
       for (const cell of cells) {
         statuses.set(cell.id, { status: 'loading' })
         send({ v: 1, kind: 'event', name: 'pane', pane: paneInfo(cell, statusOf(cell)) })
       }
+      applyLiveSoon()
     },
   }
 
@@ -302,7 +376,10 @@ export function openGridPage(
     if (disposed) return
     const shared = createChartFeeds(client)
     live = shared.live
-    const paneFeeds = createPaneFeeds(shared.cached)
+    // A live bar is checked against the calendars in force when it comes.
+    const paneFeeds = createPaneFeeds(shared.cached, {
+      inSession: (req, time) => barInSession(calendars, req, time),
+    })
     feeds = paneFeeds
     paneFeeds.setAllLive(visible)
     const feed = (c: { id: string }): DataFeed => paneFeeds.forPane(c.id)
@@ -393,17 +470,24 @@ export function openGridPage(
         w.chart.setSessionCalendar(calendars({ symbol: w.symbol(), exchange: w.exchange() }))
       }
     }
+    // the sessions may have moved: each pane's polls follow
+    applyLive()
   }
 
-  // Back in front after a load failed (a request held while the screen was hidden times out in
-  // the library): load each pane in error again, and refresh each stale one.
-  function redraw() {
+  /**
+   * Back in front after a load failed (a request held while the screen was hidden times out in
+   * the library), or OpenAlgo reachable again: load each pane in error again, and refresh each
+   * stale one. For one pane (its notice's Reload): that pane alone, loaded again when empty too.
+   */
+  function redraw(payload: unknown) {
     const g = grid
     if (g === null || g.isDestroyed) return
+    const only = isObj(payload) && typeof payload.pane === 'string' ? payload.pane : null
     for (const cell of g.cells()) {
+      if (only !== null && cell.id !== only) continue
       const w = cell.widget
       const status = w.dataController?.getState().status
-      if (status === 'error') w.reload().catch(ignore)
+      if (status === 'error' || (only !== null && status === 'empty')) w.reload().catch(ignore)
       else if (status === 'stale') w.dataController?.refresh().catch(ignore)
     }
   }
@@ -449,6 +533,7 @@ export function openGridPage(
       window.removeEventListener('visibilitychange', onVisibility, true)
       window.removeEventListener('resize', onResize)
       if (liveTimer !== null) clearTimeout(liveTimer)
+      if (lookTimer !== null) clearTimeout(lookTimer)
       for (const off of offs) off()
       for (const off of gridOffs.splice(0)) off()
       for (const off of cellOffs.values()) off()

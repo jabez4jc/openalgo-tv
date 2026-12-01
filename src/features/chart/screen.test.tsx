@@ -51,6 +51,7 @@ import { DEVICE_NAME, ORIGIN, seedSignedIn } from '../../../test/helpers/signedI
 import { ChartScreen } from './ChartScreen'
 import { GONE_COPY, TIMEOUT_COPY } from './copy'
 import { useGridStore } from './gridStore'
+import { PANE_NOTICE_HEIGHT } from './PaneNotice'
 import { GRID_READY_TIMEOUT_MS, LONG_RETURN_WAIT_MS, SOURCE_WAIT_MS } from './useGridPage'
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() }
@@ -1027,6 +1028,120 @@ describe('the grid of four (task 7)', () => {
     await pass(LONG_RETURN_WAIT_MS)
     expect(mockDom.mounts).toBe(2)
     expect(useGridStore.getState().tvLayout).toBe('web')
+  })
+})
+
+describe('a pane in trouble (task 7b)', () => {
+  const FAILED = 'openalgo-charts: history request failed (502)'
+  const ERROR = { ...PANE, status: 'error' as const, message: FAILED }
+  const setConnection = async (
+    patch: Parameters<ReturnType<typeof useConnection.getState>['set']>[0],
+  ) => {
+    await act(async () => useConnection.getState().set(patch))
+    await pass(20)
+  }
+  const notices = () => screen.queryAllByTestId('pane-notice')
+
+  test("the active pane's error is one line under the top bar with its reason and Reload, which has the focus; Reload redraws that pane; recovery clears it", async () => {
+    await setup()
+    await open()
+    await load()
+    await ready({ ...READY, panes: [ERROR] })
+    expect(notices()).toHaveLength(1)
+    expect(text('pane-notice-text')).toBe('Could not load NIFTY 5m: history request failed (502)')
+    expect(screen.getByTestId('pane-notice-text').props.numberOfLines).toBe(1)
+    expect(screen.getByTestId('pane-notice-reload').props.hasTVPreferredFocus).toBe(true)
+    // over the chart's top edge, no taller than one line of it
+    const style = Object.assign({}, ...[screen.getByTestId('pane-notice').props.style].flat(9))
+    expect(style).toMatchObject({ position: 'absolute', top: 0, left: 0, right: 0 })
+    expect(style.height).toBe(PANE_NOTICE_HEIGHT)
+    expect(PANE_NOTICE_HEIGHT).toBeLessThanOrEqual(36)
+
+    await fireEvent(screen.getByTestId('pane-notice-reload'), 'focus')
+    await press('pane-notice-reload')
+    expect(pushes(GRID_TOPICS.redraw)).toEqual([{ pane: 'p0' }])
+    const overlay = screen.getByTestId('pane-overlay')
+    await event({ name: 'pane', pane: PANE })
+    expect(notices()).toHaveLength(0)
+    // Reload had the focus and is gone: the active pane's overlay is made again, and as the
+    // preferred one it takes the focus, so the remote is never left without one
+    expect(screen.getByTestId('pane-overlay')).not.toBe(overlay)
+    expect(screen.getByTestId('pane-overlay').props.hasTVPreferredFocus).toBe(true)
+  })
+
+  test('a notice that goes while the focus is elsewhere leaves the focus where it is', async () => {
+    await setup()
+    await open()
+    await load()
+    await ready({ ...READY, panes: [ERROR] })
+    await fireEvent(screen.getByTestId('pane-notice-reload'), 'focus')
+    await fireEvent(screen.getByTestId('pane-notice-reload'), 'blur')
+    await fireEvent(screen.getByTestId('top-settings'), 'focus')
+    const overlay = screen.getByTestId('pane-overlay')
+    await event({ name: 'pane', pane: PANE })
+    expect(notices()).toHaveLength(0)
+    expect(screen.getByTestId('pane-overlay')).toBe(overlay)
+  })
+
+  test("problems on one pane are one notice with the latest reason; a stale or empty pane says so; another pane's problem waits until it is active", async () => {
+    await setup()
+    await open()
+    await load()
+    await ready({
+      ...READY,
+      panes: [PANE, { ...ERROR, id: 'p1', symbol: 'INFY', exchange: 'NSE' }],
+    })
+    expect(notices()).toHaveLength(0)
+    await event({
+      name: 'pane',
+      pane: { ...ERROR, message: 'openalgo-charts: history request failed (504)' },
+    })
+    await event({ name: 'pane', pane: ERROR })
+    expect(notices()).toHaveLength(1)
+    expect(text('pane-notice-text')).toBe('Could not load NIFTY 5m: history request failed (502)')
+    await event({ name: 'pane', pane: { ...PANE, status: 'stale', message: FAILED } })
+    expect(notices()).toHaveLength(1)
+    expect(text('pane-notice-text')).toBe(
+      'NIFTY 5m may be out of date: history request failed (502)',
+    )
+    await event({ name: 'pane', pane: { ...PANE, status: 'empty' } })
+    expect(text('pane-notice-text')).toBe('No candles for NIFTY 5m yet')
+    await event({ name: 'pane', pane: PANE })
+    expect(notices()).toHaveLength(0)
+    // p1 is in error: its notice shows once it is the active pane
+    await event({ name: 'active', id: 'p1' })
+    expect(notices()).toHaveLength(1)
+    expect(text('pane-notice-text')).toBe('Could not load INFY 5m: history request failed (502)')
+    await press('pane-notice-reload')
+    expect(pushes(GRID_TOPICS.redraw)).toEqual([{ pane: 'p1' }])
+  })
+
+  test('OpenAlgo reachable again reloads the panes in trouble once; with none in trouble it redraws nothing', async () => {
+    await setup()
+    await open()
+    await load()
+    await setConnection({ feed: 'live', brokerSession: 'active' })
+    await ready({ ...READY, panes: [ERROR] })
+    const reloaded = expectLog('info', /\[chart\] OpenAlgo is reachable again/)
+    expect(pushes(GRID_TOPICS.redraw)).toEqual([])
+    // OpenAlgo restarts: the feed drops, then comes back
+    await setConnection({ feed: 'reconnecting' })
+    expect(pushes(GRID_TOPICS.redraw)).toEqual([])
+    await setConnection({ feed: 'live' })
+    expect(pushes(GRID_TOPICS.redraw)).toEqual([null])
+    // still reachable: nothing more
+    await setConnection({ feed: 'live', broker: 'zerodha' })
+    expect(pushes(GRID_TOPICS.redraw)).toEqual([null])
+    // the broker logged in again after 03:00 IST is OpenAlgo reachable again too
+    await setConnection({ brokerSession: 'logged_out' })
+    await setConnection({ brokerSession: 'active' })
+    expect(pushes(GRID_TOPICS.redraw)).toEqual([null, null])
+    // the pane recovered: a later return redraws nothing
+    await event({ name: 'pane', pane: PANE })
+    await setConnection({ feed: 'reconnecting' })
+    await setConnection({ feed: 'live' })
+    expect(pushes(GRID_TOPICS.redraw)).toEqual([null, null])
+    expect(reloaded).toHaveLength(2)
   })
 })
 

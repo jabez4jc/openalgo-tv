@@ -77,3 +77,25 @@ export function paneLine(pane: PaneInfo, catalog: Catalog | null): string {
   const type = catalog?.chartTypes.find((t) => t.id === pane.chartType)?.name ?? pane.chartType
   return [pane.symbol, pane.interval, type].filter((part) => part !== '').join(' · ')
 }
+
+/** The library's prefix on its own errors, which the trader has no use for. */
+const LIBRARY_PREFIX = /^openalgo-charts:\s*/
+
+/**
+ * A pane's problem as its notice says it on one line (task 7b), or null when it has none: a load
+ * that failed, candles that may be behind because a refresh failed in session, or no candles.
+ */
+export function paneProblem(pane: PaneInfo): string | null {
+  const name = [pane.symbol, pane.interval].filter((part) => part !== '').join(' ')
+  const why = (pane.message ?? '').replace(LIBRARY_PREFIX, '')
+  switch (pane.status) {
+    case 'error':
+      return why === '' ? `Could not load ${name}` : `Could not load ${name}: ${why}`
+    case 'stale':
+      return why === '' ? `${name} may be out of date` : `${name} may be out of date: ${why}`
+    case 'empty':
+      return `No candles for ${name} yet`
+    default:
+      return null
+  }
+}

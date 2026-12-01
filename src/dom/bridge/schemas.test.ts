@@ -168,6 +168,22 @@ test('ready names the panes whose web chart settings the TV refused in part, bou
   expect(ok(ready(info({ settingsRefused: ids(9) })))).toBe(false)
 })
 
+test("a pane whose chart is behind is 'stale' with its reason, in ready and in a pane event; another status is refused", () => {
+  const stale = pane({ status: 'stale', message: 'openalgo-charts: history request failed (502)' })
+  expect(ok(event({ name: 'pane', pane: stale }))).toBe(true)
+  expect(ok(ready(info({ panes: [stale] })))).toBe(true)
+  expect(
+    ok(event({ name: 'pane', pane: pane({ status: 'stale', message: 'x'.repeat(201) }) })),
+  ).toBe(false)
+  for (const status of ['loading', 'ready', 'empty', 'error', 'stale'] as const) {
+    expect([status, ok(event({ name: 'pane', pane: pane({ status }) }))]).toEqual([status, true])
+  }
+  for (const status of ['refreshing', 'unsupported', 'closed', '']) {
+    const bad = pane({ status: status as PaneInfo['status'] })
+    expect([status, ok(event({ name: 'pane', pane: bad }))]).toEqual([status, false])
+  }
+})
+
 test('pane, active, layout and error events are strict', () => {
   expect(ok(event({ name: 'pane', pane: { ...pane(), extra: 1 } }))).toBe(false)
   expect(ok(event({ name: 'pane' }))).toBe(false)

@@ -105,6 +105,7 @@ beforeEach(() => {
   controls = {
     post: jest.fn(page((n) => ['p0', 'p1', 'p2', 'p3'].slice(0, n))),
     reload: jest.fn(),
+    redraw: jest.fn(),
     ready: true,
   }
   search = jest.fn(async () => CRUDE_ROWS)

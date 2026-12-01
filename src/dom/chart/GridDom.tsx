@@ -27,6 +27,15 @@ const ROOT_STYLE: CSSProperties = {
   userSelect: 'none',
 }
 
+/**
+ * The widget's own notices are never shown (task 7b, ruling M2-R8): its toast stack and its status
+ * row ("History is stale ... Retry", "Could not load ...") with their x and Retry buttons sit in the
+ * WebView, which never takes the remote's focus, so the trader could neither dismiss nor retry
+ * them. openalgo-charts 2.7.5 has no option to turn them off (toast.ts, data-status.ts), so the page
+ * hides those two containers and nothing else. A pane's problem goes to native (grid.ts), which
+ * shows it with a Reload the remote reaches.
+ */
+const QUIET_WIDGET = '.oac-toasts,.oac-data-status{display:none!important}'
 /** At most one page error a second reaches native: a throw on every frame would flood it. */
 const ERROR_EVERY_MS = 1_000
 /** Chromium's harmless "ResizeObserver loop completed with undelivered notifications". */
@@ -94,5 +103,10 @@ export default function GridDom({
     pageRef.current?.setScheme(scheme)
   }, [scheme])
 
-  return <div ref={rootRef} style={ROOT_STYLE} />
+  return (
+    <>
+      <style>{QUIET_WIDGET}</style>
+      <div ref={rootRef} style={ROOT_STYLE} />
+    </>
+  )
 }

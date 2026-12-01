@@ -94,3 +94,16 @@ test('onFocus hears each focus that arrives, and the ring still shows', async ()
   expect(onFocus).toHaveBeenCalledTimes(2)
   expect(flat(screen.getByTestId('f')).borderColor).toBe(tokens.dark.primary)
 })
+
+test('onBlur hears each focus that leaves, and the ring goes', async () => {
+  const onBlur = jest.fn()
+  await render(
+    <Focusable testID="f" onPress={() => {}} onBlur={onBlur}>
+      <Text>Go</Text>
+    </Focusable>,
+  )
+  await fireEvent(screen.getByTestId('f'), 'focus')
+  await fireEvent(screen.getByTestId('f'), 'blur')
+  expect(onBlur).toHaveBeenCalledTimes(1)
+  expect(flat(screen.getByTestId('f')).borderColor).toBe('transparent')
+})

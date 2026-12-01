@@ -438,3 +438,32 @@ Written for the TV (not a copy):
 
 Not done here, on purpose: the memory measurement on the TV and its captured meminfo fixture (the TV was not available;
 design 6.3 "Measured" says pending).
+
+## A quiet chart (milestone 2, task 7b)
+
+Nothing was copied from the phone. The phone has the same defect (openalgo-charts 2.7.5, the same `LOADING` with
+`refreshWindowBars: 5`, and the same emulation, which frames ws quotes outside the session): before the open a
+broker's snapshot tick becomes a candle at the clock, and every 30 s tail poll after it asks history for a day with no
+candles yet and toasts "History refresh returned no bars". The phone needs its own guard in its `ChartDom.tsx`
+(the same session filter on its feed and the same poll pause); its toasts can be dismissed by touch, so it keeps them.
+The root behaviour sits in openalgo-charts (a live bar outside the session; an empty tail refresh read as a failure)
+and is reported to the owner for a library release.
+
+Written for the TV (not a copy):
+
+- The page: `src/dom/chart/sessions.ts` (`sessionNow`, `barInSession`, `nextLookMs`) and its test;
+  `src/dom/chart/paneFeeds.ts` drops a live bar outside the pane's session and notes an empty tail read
+  (`emptyReply`); `src/dom/chart/grid.ts` polls a pane only while its market is in session (refreshing once at the
+  open, and once after the close for the last candle), says `stale` for a pane that keeps its candles after a refresh
+  failed in session, treats an empty refresh while the market is closed as nothing new, sends each change once, and
+  reloads one pane for `grid.redraw { pane }`; `src/dom/chart/GridDom.tsx` hides the widget's toast stack and status
+  row (no option in 2.7.5); `catalog.ts` carries the message with `stale`.
+- The bridge: `PaneInfo.status` gains `stale` and `GridRedraw` is new (`src/dom/bridge/protocol.ts`); the `pane`
+  schema accepts `stale` (`src/dom/bridge/schemas.ts`).
+- Native: `src/features/chart/PaneNotice.tsx` (one line over the chart's top edge for the active pane's problem, with
+  Reload, which takes the focus; when the notice goes while Reload has it, the screen remakes the pane overlays
+  (`PaneOverlay`'s `focusKey`) so the active pane takes it back), `paneProblem` in `copy.ts`, `redraw` in
+  `controls.ts` and `useGridPage.ts`, which also reloads the panes in trouble once when OpenAlgo is reachable again
+  (`openAlgoReachable`), and `Focusable`'s `onBlur`.
+- Tests: `sessions.test.ts`, and the new cases in `paneFeeds.test.ts`, `grid.test.ts` (on a clock moved to 10:30 IST
+  for every case, so the suite holds at any hour), `schemas.test.ts`, `screen.test.tsx` and `Focusable.test.tsx`.

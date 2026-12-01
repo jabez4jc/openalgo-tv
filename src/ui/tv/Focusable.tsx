@@ -7,11 +7,12 @@ import { focus } from '../tokens'
  * A TV-focusable control: Select presses it, and while it has focus it shows a 3 dp ring in the
  * theme's focus colour and grows to 1.05 (`grow={false}` keeps it at its size: a chart pane's
  * overlay, which must stay on its cell). `preferred` takes the screen's initial focus. `onFocus`
- * hears the focus arrive.
+ * hears the focus arrive, `onBlur` hears it leave.
  */
 export function Focusable({
   onPress,
   onFocus,
+  onBlur,
   preferred = false,
   disabled = false,
   grow = true,
@@ -21,6 +22,7 @@ export function Focusable({
 }: {
   onPress: () => void
   onFocus?: () => void
+  onBlur?: () => void
   preferred?: boolean
   disabled?: boolean
   grow?: boolean
@@ -39,7 +41,10 @@ export function Focusable({
         setFocused(true)
         onFocus?.()
       }}
-      onBlur={() => setFocused(false)}
+      onBlur={() => {
+        setFocused(false)
+        onBlur?.()
+      }}
       hasTVPreferredFocus={preferred}
       style={[
         styles.base,

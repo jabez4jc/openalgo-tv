@@ -153,7 +153,7 @@ const paneInfo = z.strictObject({
       }),
     )
     .max(MAX_PANE_STUDIES),
-  status: z.enum(['loading', 'ready', 'empty', 'error']),
+  status: z.enum(['loading', 'ready', 'empty', 'error', 'stale']),
   message: z.string().max(MAX_PANE_MESSAGE).optional(),
 })
 

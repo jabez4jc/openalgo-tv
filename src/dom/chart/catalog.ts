@@ -18,7 +18,10 @@ export function catalog(): Catalog {
   }
 }
 
-/** A pane's load: loading until its first answer, then ready, empty or error with its message. */
+/**
+ * A pane's load: loading until its first answer, then ready, empty, or error with its message; a
+ * pane that keeps its candles after a refresh failed in its session is stale, with the message.
+ */
 export type PaneStatus = { status: PaneInfo['status']; message?: string }
 
 export function paneInfo(cell: ChartGridCell, s: PaneStatus): PaneInfo {
@@ -33,6 +36,8 @@ export function paneInfo(cell: ChartGridCell, s: PaneStatus): PaneInfo {
       .indicators()
       .map((i) => ({ instanceId: i.id, indicatorId: i.indicatorId, name: i.name })),
     status: s.status,
-    ...(s.status === 'error' && s.message ? { message: s.message.slice(0, MESSAGE_MAX) } : {}),
+    ...((s.status === 'error' || s.status === 'stale') && s.message
+      ? { message: s.message.slice(0, MESSAGE_MAX) }
+      : {}),
   }
 }

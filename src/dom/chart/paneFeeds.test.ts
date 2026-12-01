@@ -120,3 +120,53 @@ test('forget lets a pane go for good: its subscriptions are released, nothing tu
   expect(live[0]?.off).toHaveBeenCalledTimes(1)
   expect(feeds.forPane('p2')).not.toBe(p2)
 })
+
+test("a live bar outside its pane's session never reaches the chart: a pre-open tick is not a candle", () => {
+  const { live, shared } = source()
+  const asked: Array<[BarsRequest, number]> = []
+  const feeds = createPaneFeeds(shared, {
+    inSession: (req, time) => {
+      asked.push([req, time])
+      return time !== 900
+    },
+  })
+  const bars: Bar[] = []
+  feeds.forPane('p0').subscribeBars?.(REQ, (b) => bars.push(b))
+  live[0]?.on({ time: 900, open: 2, high: 2, low: 2, close: 2 })
+  live[0]?.on({ time: 1200, open: 3, high: 3, low: 3, close: 3 })
+  expect(bars.map((b) => b.time)).toEqual([1200])
+  // asked with the pane's own request, for each bar's time
+  expect(asked).toEqual([
+    [REQ, 900],
+    [REQ, 1200],
+  ])
+})
+
+test('a pane knows whether its last refresh or load came back empty; an older page does not count', async () => {
+  let reply: Bar[] = []
+  const history: DataFeed = { getBars: async () => reply }
+  const feeds = createPaneFeeds(new BarCache(history))
+  const p0 = feeds.forPane('p0')
+  expect(feeds.emptyReply('p0')).toBe(false)
+  await p0.getBars({ ...REQ, noCache: true })
+  expect(feeds.emptyReply('p0')).toBe(true)
+  // another pane's reply is its own
+  expect(feeds.emptyReply('p1')).toBe(false)
+  reply = [{ time: 300, open: 1, high: 2, low: 1, close: 2 }]
+  await p0.getBars({ ...REQ, noCache: true })
+  expect(feeds.emptyReply('p0')).toBe(false)
+  // an older page (no noCache) says nothing of the tail
+  reply = []
+  await p0.getBars({ ...REQ, from: 0, to: 299 })
+  expect(feeds.emptyReply('p0')).toBe(false)
+  // a failed request is not an empty one
+  const failing = createPaneFeeds(
+    new BarCache({
+      getBars: async () => {
+        throw new Error('history request failed (502)')
+      },
+    }),
+  )
+  await expect(failing.forPane('p0').getBars({ ...REQ, noCache: true })).rejects.toThrow('502')
+  expect(failing.emptyReply('p0')).toBe(false)
+})

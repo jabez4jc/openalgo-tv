@@ -242,6 +242,13 @@ The WebView never takes D-pad focus on its own: it is patched non-focusable. Nat
 - **Events.** The page answers with `loaded`; `ready` (per-pane status, what was left out, and the catalog of chart
   types and studies); `pane`; `active`; `layout` (the cell rectangles); `error` (with an optional pane); `snapshot`; and
   `link`, which is always refused.
+- **A pane's problem** (task 7b, rulings M2-R8 and M2-R11). The widget's own toasts and status rows are hidden: their
+  x and Retry sit in the WebView, which the remote never reaches. The page sends each pane's status once per change:
+  `error` (no candles, its load failed) or `stale` (its candles kept, a refresh failed while its market is in
+  session), with the reason. Native shows the active pane's problem as one line over the chart's top edge, under the
+  top bar, with Reload (`grid.redraw` for that pane), which takes the focus; it goes when the pane is ready again.
+  When OpenAlgo is reachable again (the feed live or polling, the broker logged in), the panes in trouble reload once
+  by themselves.
 - **Overlays.** In the grid, a transparent focusable overlay sits on each cell rectangle the page reports, scaled by the
   host width over the page width. The Android focus engine moves between them, and Up from the top row reaches the top
   bar. The overlays do not grow when focused; the focus ring is 3 dp.
@@ -262,6 +269,10 @@ it. Panes past the cap are never built. Panes share one bar cache and one bridge
   polls and draw nothing.
 - **The chart screen hidden** (Settings or Search on top, or the app in the background): every pane is switched off and
   native holds back requests.
+- **Its market closed** (before the open, after the close, weekends and holidays, by the calendars native pushes): a
+  pane makes no history polls. A little after the open it refreshes once and polls again; a little after the close it
+  refreshes once more for the session's last candle. A live tick outside the session (a broker's pre-open snapshot)
+  never becomes a candle, and a refresh that comes back empty while the market is closed is not a problem (task 7b).
 - Each pane holds at most 10,000 bars and loads 500 at a time.
 
 **The measurement rule.** Memory is measured on the owner's TV (1.8 GB, 32-bit) with `scripts/tv-check.mjs mem`, which
