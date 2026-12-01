@@ -1673,3 +1673,158 @@ test('the first tick of the session, before the page looks, turns the pane on fi
   expect(page.errors()).toEqual([])
   expect(last()).toBe(utc('2026-12-01T03:45:00Z'))
 })
+
+// ── the first load reaches back as OpenAlgo web does (task 7c, ruling M2-R15) ──────────────────
+// openalgo-charts asks for `lookbackBars` times the interval in clock time, which at 09:50 IST on a
+// Tuesday leaves a 15m chart 78 bars: HalfTrend's ATR 100 never fills and only its level lines draw.
+// The web loads `lookbackDays(interval)` calendar days, and so does the first load of each pane.
+
+/** Tuesday 1 December 2026, 09:50 IST: the owner's TV when this was found. */
+const OWNER_0950 = '2026-12-01T04:20:00Z'
+const FUT = { exchange: 'NFO', symbol: 'NIFTY29DEC26FUT' }
+
+/** A server with 15m session bars (09:15 to 15:15 opens, Monday to Friday) for the IST dates asked,
+ *  none after the clock. A swinging price, so a study has trends to flip between. */
+function futuresHistory(m: DomToNative): DomReply | undefined {
+  if (!isHistory(m)) return undefined
+  const { start_date, end_date } = bodyOf(m)
+  const rows: Array<Record<string, number>> = []
+  const first = Date.parse(`${start_date}T00:00:00Z`) / 1000
+  const last = Date.parse(`${end_date}T00:00:00Z`) / 1000
+  for (let day = first; day <= last; day += 86_400) {
+    const weekday = new Date(day * 1000).getUTCDay()
+    if (weekday === 0 || weekday === 6) continue
+    for (let k = 0; k < 25; k++) {
+      const t = day + 9 * 3600 + 15 * 60 + 900 * k - 19_800
+      if (t > Date.now() / 1000) continue
+      const phase = (day / 86_400) * 25 + k
+      const close = 26000 + 350 * Math.sin(phase / 9) + 40 * Math.sin(phase / 2.3)
+      rows.push({
+        timestamp: t,
+        open: close - 5,
+        high: close + 25,
+        low: close - 25,
+        close,
+        volume: 100,
+      })
+    }
+  }
+  return ok(rows as unknown as JSONValue)
+}
+
+/** One NFO NIFTY29DEC26FUT pane at 15m, on the fallback desk, with the server offering 15m. */
+const FUT_ONLY = fixtureGridInit({
+  source: 'none',
+  workspace: null,
+  settings: {},
+  drawings: {},
+  setup: null,
+  intervals: ['15m'],
+  fallback: FUT,
+  calendars: { NSE, NFO: NSE },
+}) as unknown as JSONValue
+
+/** The web's HalfTrend: amplitude 2, channel deviation 2, ATR period 100. */
+const HALFTREND_WEB = { amplitude: 2, channelDeviation: 2, atrPeriod: 100 }
+const count = (xs: readonly (number | null | undefined)[] | undefined) =>
+  (xs ?? []).filter((x) => x !== null && x !== undefined).length
+
+test("the first load of a 15m pane asks the web's 60 days, and HalfTrend at the web's settings draws its channel, fills and labels", async () => {
+  setClock(OWNER_0950)
+  const page = await mountGrid({ answer: futuresHistory })
+  page.push(GRID_TOPICS.init, FUT_ONLY)
+  await waitFor(page.ready)
+  const first = histories(page)[0] as DomToNative
+  expect(historyOf(first)).toMatchObject({ ...FUT, interval: '15m' })
+  expect(bodyOf(first)).toMatchObject({ start_date: '2026-10-02', end_date: '2026-12-01' })
+
+  const cell = page.grid().cells()[0] as ChartGridCell
+  const bars = cell.widget.dataController?.bars() ?? []
+  expect(bars.length).toBeGreaterThan(900)
+  const study = cell.widget.chart.addIndicator('halftrend', HALFTREND_WEB)
+  const v = study.values()
+  expect(count(v.atrHigh)).toBeGreaterThan(0)
+  expect(count(v.atrLow)).toBeGreaterThan(0)
+  const fillPoints = (v.up ?? []).filter(
+    (x, i) => x !== null && v.atrLow?.[i] !== null && v.atrLow?.[i] !== undefined,
+  ).length
+  expect(fillPoints).toBeGreaterThan(0)
+  // each Buy or Sell label hangs off one of these signals
+  expect(count(v.buySignal) + count(v.sellSignal)).toBeGreaterThan(0)
+  expect(page.errors()).toEqual([])
+})
+
+const dayNumber = (d: string) => Date.parse(`${d}T00:00:00Z`) / 86_400_000
+
+test("a refresh and a scroll-back after ready keep the library's own windows, not the web's", async () => {
+  setClock(OWNER_0950)
+  const page = await mountGrid({ answer: futuresHistory })
+  page.push(GRID_TOPICS.init, FUT_ONLY)
+  await waitFor(page.ready)
+  const controller = page.grid().cells()[0]?.widget.dataController
+  const loaded = controller?.bars().length ?? 0
+  const oldest = controller?.bars()[0]?.time ?? 0
+  const asked = histories(page).length
+
+  await act(async () => {
+    await controller?.refresh()
+  })
+  const refresh = histories(page).slice(asked)
+  expect(refresh.length).toBeGreaterThan(0)
+  // the tail: yesterday at the earliest
+  for (const m of refresh) expect(bodyOf(m).start_date >= '2026-11-30').toBe(true)
+
+  const beforeMore = histories(page).length
+  await act(async () => {
+    await controller?.loadMore()
+  })
+  const more = histories(page).slice(beforeMore)
+  expect(more.length).toBeGreaterThan(0)
+  expect(controller?.bars().length).toBeGreaterThan(loaded)
+  expect(controller?.bars()[0]?.time).toBeLessThan(oldest)
+  // one library page back from the oldest bar: days, not another 60
+  for (const m of more) {
+    const { start_date, end_date } = bodyOf(m)
+    expect(dayNumber(end_date) - dayNumber(start_date)).toBeLessThanOrEqual(8)
+  }
+})
+
+test('a symbol change in the pane widens its first load again, and so does an interval change', async () => {
+  setClock(OWNER_0950)
+  const page = await mountGrid({ answer: futuresHistory })
+  page.push(
+    GRID_TOPICS.init,
+    fixtureGridInit({
+      source: 'none',
+      workspace: null,
+      settings: {},
+      drawings: {},
+      setup: null,
+      intervals: ['5m', '15m'],
+      fallback: FUT,
+      calendars: { NSE, NFO: NSE },
+    }) as unknown as JSONValue,
+  )
+  await waitFor(page.ready)
+  const widget = (page.grid().cells()[0] as ChartGridCell).widget
+  // opened on 5m: the web's 30 days
+  expect(bodyOf(histories(page)[0] as DomToNative).start_date).toBe('2026-11-01')
+
+  const asked = histories(page).length
+  await act(async () => {
+    widget.setSymbol('BANKNIFTY29DEC26FUT', 'NFO')
+  })
+  await waitFor(() => histories(page).length > asked)
+  const changed = histories(page)[asked] as DomToNative
+  expect(historyOf(changed)).toMatchObject({ symbol: 'BANKNIFTY29DEC26FUT', interval: '5m' })
+  expect(bodyOf(changed).start_date).toBe('2026-11-01')
+
+  const next = histories(page).length
+  await act(async () => {
+    widget.setInterval('15m')
+  })
+  await waitFor(() => histories(page).length > next)
+  const wider = histories(page)[next] as DomToNative
+  expect(historyOf(wider)).toMatchObject({ symbol: 'BANKNIFTY29DEC26FUT', interval: '15m' })
+  expect(bodyOf(wider).start_date).toBe('2026-10-02')
+})

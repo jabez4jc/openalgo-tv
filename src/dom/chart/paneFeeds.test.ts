@@ -176,3 +176,35 @@ test('a pane keeps the request of its last refresh or load that came back empty;
   await expect(failing.forPane('p0').getBars({ ...REQ, noCache: true })).rejects.toThrow('502')
   expect(failing.emptyReply('p0')).toBeNull()
 })
+
+// Task 7c: the first load reaches back as the web does; the cache is used only when it reaches too.
+describe('the first load of a pane', () => {
+  const DAY = 86_400
+  const TO = 100 * DAY
+  const LOAD: BarsRequest = { ...REQ, from: TO - 1_000, to: TO }
+  const bar = (time: number): Bar => ({ time, open: 1, high: 2, low: 1, close: 2, volume: 1 })
+
+  test('asks the web window once; a later request of the same window is the library own', async () => {
+    const getBars = jest.fn(async (_req: BarsRequest) => [bar(TO - 60 * DAY)])
+    const feeds = createPaneFeeds(new BarCache({ getBars }))
+    const pane = feeds.forPane('p0')
+    await pane.getCachedBars?.(LOAD)
+    await pane.getBars({ ...LOAD, noCache: true })
+    expect(getBars.mock.calls[0]?.[0]).toMatchObject({ from: TO - 30 * DAY, to: TO })
+    // the next ask (a refresh with the same dates, say) is not widened again
+    await pane.getBars({ ...LOAD, noCache: true, to: TO + 1 })
+    expect(getBars.mock.calls[1]?.[0]).toMatchObject({ from: LOAD.from })
+  })
+
+  test('is not served from a cache that holds only a narrower window', async () => {
+    const getBars = jest.fn(async (_req: BarsRequest) => [bar(TO - 900), bar(TO - 600)])
+    const shared = new BarCache({ getBars })
+    const feeds = createPaneFeeds(shared)
+    const pane = feeds.forPane('p0')
+    // an earlier narrow read left only the last 1000 s in the cache
+    await shared.getBars({ ...LOAD, noCache: true })
+    // the cache does hold those bars for the library's own window
+    expect(await shared.getCachedBars(LOAD)).toHaveLength(2)
+    expect(await pane.getCachedBars?.(LOAD)).toBeUndefined()
+  })
+})

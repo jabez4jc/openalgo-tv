@@ -9,6 +9,12 @@
 // which the page does not count as a problem while the market is closed or before the session's
 // first bar has closed. The page hears of a bar in session just before the chart does, so it can
 // turn on a pane whose market it still had closed (the first tick of the day).
+//
+// Task 7c (ruling M2-R15): a pane's first history load, and only that, reaches back as OpenAlgo web
+// does (`lookbackDays`), where the library's own window is `lookbackBars` times the interval in
+// clock time: 78 bars of 15m at 09:50, too few for HalfTrend's ATR 100 or an EMA 200. The library
+// reads the cache for a load (`getCachedBars`, never for a refresh or an older page) and then asks
+// `getBars` for the same window: the cache read marks the load, and its `getBars` is widened.
 import type {
   Bar,
   BarCache,
@@ -17,6 +23,7 @@ import type {
   LiveBarMeta,
   UnsubscribeFn,
 } from 'openalgo-charts'
+import { lookbackDays } from './lookback'
 
 export type PaneFeeds = {
   /** The pane's feed: the same one each time it is asked for. */
@@ -47,7 +54,28 @@ type OnBar = (bar: Bar, meta?: LiveBarMeta) => void
 
 /** A subscription a pane's chart holds: what it asked, and the live one while the pane is live. */
 type Held = { start: () => UnsubscribeFn; off: UnsubscribeFn | null }
-type Pane = { live: boolean; held: Set<Held>; feed: DataFeed | null; empty: BarsRequest | null }
+/** A load the library has begun and the window the web would have asked for it. */
+type Load = { req: BarsRequest; from: number }
+type Pane = {
+  live: boolean
+  held: Set<Held>
+  feed: DataFeed | null
+  empty: BarsRequest | null
+  load: Load | null
+}
+
+/**
+ * A cached read counts as the web's window when it begins within this long of it: a weekend and
+ * a holiday or two. A cache that holds less (a narrower window an earlier load left) would have
+ * the library fetch only the tail, so it is not used and the widened `getBars` runs instead.
+ */
+const CACHE_REACH_SLACK_S = 5 * 86_400
+
+const sameSeries = (a: BarsRequest, b: BarsRequest) =>
+  a.symbol === b.symbol &&
+  a.exchange === b.exchange &&
+  a.interval === b.interval &&
+  JSON.stringify(a.variant ?? null) === JSON.stringify(b.variant ?? null)
 
 const release = (h: Held) => {
   const off = h.off
@@ -67,7 +95,7 @@ export function createPaneFeeds(shared: BarCache, o: PaneFeedOptions = {}): Pane
   const paneOf = (id: string): Pane => {
     let pane = panes.get(id)
     if (pane === undefined) {
-      pane = { live: all, held: new Set(), feed: null, empty: null }
+      pane = { live: all, held: new Set(), feed: null, empty: null, load: null }
       panes.set(id, pane)
     }
     return pane
@@ -102,14 +130,30 @@ export function createPaneFeeds(shared: BarCache, o: PaneFeedOptions = {}): Pane
       // Only what the shared cache offers: the library tells a history-only feed from a live one
       // by `subscribeBars`.
       const feed: DataFeed = {
-        getBars: async (req) => {
+        getBars: async (asked) => {
+          let req = asked
+          const load = pane.load
+          if (load !== null && sameSeries(load.req, req)) {
+            pane.load = null
+            if (req.from === load.req.from && req.to === load.req.to) {
+              req = { ...req, from: load.from }
+            }
+          }
           if (req.noCache !== true) return shared.getBars(req)
           pane.empty = null
           const bars = await shared.getBars(req)
           pane.empty = bars.length === 0 ? req : null
           return bars
         },
-        getCachedBars: (req) => shared.getCachedBars(req),
+        getCachedBars: async (req) => {
+          const { from: start, to } = req
+          if (start === undefined || to === undefined) return shared.getCachedBars(req)
+          const from = Math.min(start, to - lookbackDays(req.interval) * 86_400)
+          pane.load = { req, from }
+          const bars = await shared.getCachedBars({ ...req, from })
+          const first = bars?.[0]
+          return first !== undefined && first.time <= from + CACHE_REACH_SLACK_S ? bars : undefined
+        },
       }
       if (shared.getBarsPage) feed.getBarsPage = shared.getBarsPage.bind(shared)
       if (shared.dataVariants) feed.dataVariants = shared.dataVariants.bind(shared)
