@@ -5,7 +5,7 @@
 // other symbol is shown whole up to 16 characters. And the words Settings says of chart sync (task
 // 10): the phone's sentences, with "phone" changed to "TV".
 import type { ChartSyncStatus } from '~/core/chartsync/contract'
-import { droppedLine, SYMBOL_CHARS, statusLine, symbolLabel } from './copy'
+import { droppedLine, SYMBOL_CHARS, statusLine, symbolLabel, syncNowOffered } from './copy'
 
 /** Tuesday 1 December 2026, 09:30 IST. */
 const NOW = Date.UTC(2026, 11, 1, 4, 0)
@@ -86,6 +86,27 @@ test("each status in words, as the phone says it with 'TV' for 'phone'; none whe
     [{ kind: 'update_app' }, 'Update the app to use your chart setup from OpenAlgo web'],
   ]
   for (const [status, line] of cases) expect([status, statusLine(status)]).toEqual([status, line])
+})
+
+test('Sync now is offered only where chart sync can bring the web setup, or look for it again (task 10 fix round 1, finding 2)', () => {
+  const cases: Array<[ChartSyncStatus | null, boolean]> = [
+    [null, false],
+    // an older server with no chart sync: nothing to sync from
+    [{ kind: 'off' }, false],
+    // a device without Charts, and an app too old for the web's setup: only the trader can help
+    [{ kind: 'no_scope', message: null }, false],
+    [{ kind: 'update_app' }, false],
+    [{ kind: 'synced', asOf: null }, true],
+    [{ kind: 'synced', asOf: Date.UTC(2026, 10, 28, 11, 12) }, true],
+    [{ kind: 'changed' }, true],
+    // nothing saved on the web yet, or OpenAlgo not reached: Sync now looks again
+    [{ kind: 'empty' }, true],
+    [{ kind: 'waiting', failed: true }, true],
+    [{ kind: 'waiting', failed: false }, true],
+  ]
+  for (const [status, offered] of cases) {
+    expect([status, syncNowOffered(status)]).toEqual([status, offered])
+  }
 })
 
 test("a study the TV left out, as the phone's sheet says it, with 'on this TV' for 'on this phone'", () => {

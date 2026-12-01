@@ -554,3 +554,9 @@ Written for the TV (not a copy): `src/features/chart/tvDesk.ts` (the desk, in me
 `useChartKeepAwake.ts` (expo-keep-awake while the chart is in front), the desk in `useGridPage.ts`, Settings' chart
 setup rows (`src/app/(app)/settings.tsx`), and on the page a snapshot after a TV layout and a fill
 (`src/dom/chart/grid.ts`).
+
+Fix round 1 (TV only; the phone needs none, as it keeps no desk): Sync now lets the desk go only for the web's charts
+(an apply, or with no apply a web setup on the TV that shows charts), and keeps it and the chart otherwise
+(`tvDesk.ts`, `useGridPage.ts`); a chart Sync now leaves as it is keeps the TV's later changes; the pane menu and
+Settings offer Sync now only where chart sync can bring the web's setup (`PaneMenu.tsx`, `settings.tsx`, and
+`syncNowOffered` in `copy.ts`, a TV addition beside the phone's sentences, which are unchanged).

@@ -12,7 +12,9 @@
 //      picked from named colours; Apply posts them, OK on a number or a choice too).
 //   5. Full screen, or Exit full screen (not offered in a grid of one).
 //   6. Reset view: the pane's first view, the web's (Task 7c's viewport.ts).
-//   7. Sync now: chart sync's Sync now.
+//   7. Sync now: chart sync's Sync now, where it can bring the web's setup or look for it again;
+//      not where chart sync is off, for a device without Charts, or for an app too old for the
+//      web's setup (task 10 fix round 1, finding 2: nothing there to bring).
 //
 // Back closes a panel, then the menu (`onClose`, which gives the focus back where it came from).
 // While the screen closes it (`closing`: the focus is on its way back), Back and the arrows do
@@ -65,6 +67,7 @@ import {
   useTVEventHandler,
   View,
 } from 'react-native'
+import { useChartSync } from '~/core/chartsync/contract'
 import type {
   Catalog,
   GridCommand,
@@ -89,6 +92,7 @@ import {
   paneLine,
   REFUSED_COPY,
   symbolLabel,
+  syncNowOffered,
 } from './copy'
 import { useGridStore } from './gridStore'
 import { keyOf } from './remote'
@@ -186,6 +190,10 @@ export function PaneMenu({
   const { c } = useTheme()
   const router = useRouter()
   const controls = useGridControls()
+  const sync = useChartSync()
+  // Decided as the menu opens: a row that went while it had the focus would leave the focus
+  // nowhere, and a Sync now pressed once chart sync has nothing to bring leaves the chart as it is.
+  const [offerSync] = useState(() => syncNowOffered(sync?.getState().status ?? null))
   const info = useGridStore((s) => s.panes[pane] ?? null)
   const catalog = useGridStore((s) => s.catalog)
   const order = useGridStore((s) => s.order)
@@ -419,21 +427,21 @@ export function PaneMenu({
           onPress: () => run({ op: 'maximize', pane: full ? null : pane }),
         })
       }
-      rows.push(
-        {
-          id: 'pane-menu-reset',
-          label: MENU_COPY.reset,
-          onPress: () => run({ op: 'fit', pane }),
-        },
-        {
+      rows.push({
+        id: 'pane-menu-reset',
+        label: MENU_COPY.reset,
+        onPress: () => run({ op: 'fit', pane }),
+      })
+      if (offerSync) {
+        rows.push({
           id: 'pane-menu-sync',
           label: MENU_COPY.syncNow,
           onPress: () => {
             onClose()
             void controls?.syncNow()
           },
-        },
-      )
+        })
+      }
       break
     }
     case 'interval':

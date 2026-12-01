@@ -39,10 +39,14 @@
 //   a layout or a fill) is the TV's change: kept in memory and written as this profile's desk with
 //   the layout picked and the web setup the page was built from (`base`). `markTvChange` writes the
 //   desk again with the layout picked now, once the page has sent a workspace.
-// - Sync now (`syncNow`, also Settings' and the sync line's) and Web layout let the desk go: the
-//   page on screen keeps no more of it, the desk is deleted, chart sync loads the web's setup (Sync
-//   now) and the page is built again over it, by chart sync's epoch or, when that does not move,
-//   once Sync now has run.
+// - Sync now (`syncNow`, also Settings' and the sync line's) and Web layout let the desk go. While
+//   Sync now runs, the page made before it keeps nothing and tells chart sync of nothing (its
+//   changes are only held), so a newer web setup is applied over it. The page is built again over
+//   the web's setup by chart sync's epoch, or, when that does not move, once Sync now has run, if
+//   chart sync has the web's charts for it. Where Sync now found no web setup to build from, the
+//   desk stays (tvDesk.ts): the page stays as it is, says again that it shows the TV's changes and
+//   keeps the ones it held (fix round 1, finding 2). Either way a page that stays keeps the TV's
+//   changes again from then on (fix round 1, finding 1).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   type DeskBase,
@@ -123,7 +127,11 @@ type Page = {
   epoch: number
   outbox: Outbox
   at: number
-  /** The desk resets started when it was made: it keeps the desk while no other has started. */
+  /**
+   * The last desk reset it reflects: it keeps the desk while no other has started. One made while
+   * Sync now runs, before chart sync applied anything, waits for that reset as the page it
+   * replaced does; one made after an apply already shows the web's setup.
+   */
   gen: number
   sources?: ChartSources
   prepared?: GridPrepared | null
@@ -138,13 +146,19 @@ type Page = {
   /** It shows the TV's changes: built from the desk, or changed on the TV since. */
   changed?: boolean
 }
-const newPage = (n: number, epoch: number): Page => ({
-  n,
-  epoch,
-  outbox: createOutbox(),
-  at: Date.now(),
-  gen: useDeskResets.getState().started,
-})
+const newPage = (n: number, epoch: number): Page => {
+  const r = useDeskResets.getState()
+  return {
+    n,
+    epoch,
+    outbox: createOutbox(),
+    at: Date.now(),
+    gen: r.started > r.settled && r.from === epoch ? r.settled : r.started,
+  }
+}
+
+/** The page keeps the TV's desk, and tells chart sync of its changes: no reset began since. */
+const keeps = (p: Page) => p.gen === useDeskResets.getState().started
 
 /** What the current page was sent since it last loaded: the init, the calendars, its visibility. */
 type Sent = { init?: true; calendars?: string; visible?: boolean }
@@ -230,14 +244,17 @@ export function useGridPage(): GridPage {
 
   /**
    * The page's workspace with what the TV changed on it, kept: in memory for its epoch, and as
-   * this profile's desk. Not by a page made before a reset of the desk began (Sync now, Web layout).
+   * this profile's desk. A page a reset of the desk (Sync now, Web layout) has begun over only
+   * holds it, for the desk it may keep after all.
    */
   const keepEntry = (p: Page, entry: DeskEntry) => {
-    if (p.gen !== useDeskResets.getState().started) return
     p.entry = entry
+    if (!keeps(p)) return
     memDesk.current.keep(p.epoch, entry)
     void saveTvDesk(s.storage, signInRef.current, entry)
   }
+  const keepEntryRef = useRef(keepEntry)
+  keepEntryRef.current = keepEntry
 
   /** The page cannot be shown: its message instead, and what it held is let go of. */
   const fail = useRef<(next: 'failed' | 'gone', copy: string) => void>(() => {})
@@ -279,7 +296,7 @@ export function useGridPage(): GridPage {
         const p = pageRef.current
         if (!sent.current.init) return
         p.changed = true
-        sync?.markTvChange(p.base)
+        if (keeps(p)) sync?.markTvChange(p.base)
         const layout = useGridStore.getState().tvLayout
         keepEntry(p, { base: p.base ?? NO_BASE, workspace: e.workspace, layout })
         return
@@ -349,7 +366,7 @@ export function useGridPage(): GridPage {
     void (kept !== null ? Promise.resolve(kept) : readTvDesk(s.storage, signInRef.current))
       .then((desk) => {
         p.desk = desk
-        if (desk !== null) sync?.markTvChange(desk.base)
+        if (desk !== null && keeps(p)) sync?.markTvChange(desk.base)
         arrived()
         return sync ? sync.prepareGrid() : null
       })
@@ -445,7 +462,7 @@ export function useGridPage(): GridPage {
       // chart sync hears what the grid shows: the TV's changes over the desk's base, or the web's
       if (desk !== null) {
         store.setTvLayout(desk.layout)
-        sync?.markTvChange(desk.base)
+        if (keeps(p)) sync?.markTvChange(desk.base)
       } else sync?.clearTvChange()
       sent.current = { init: true, calendars: JSON.stringify(init.calendars), visible: true }
       setInits((n) => n + 1)
@@ -482,8 +499,12 @@ export function useGridPage(): GridPage {
   }, [reachable, push])
 
   // Sync now or Web layout (tvDesk.ts): as one starts, the page on screen keeps no more of the
-  // desk; once it has run, a page made before it that still shows the TV's changes (or has not had
-  // its init) is built again, unless chart sync moved the epoch (its page is on its way).
+  // desk. Once it has run, for a page made before it (unless chart sync moved the epoch: its page
+  // is on its way, or a failed one waits for Reload):
+  // - the desk went: one that still shows the TV's changes (or has not had its init) is built
+  //   again over the web's setup;
+  // - otherwise the page stays and keeps the TV's changes again from now on (finding 1); where the
+  //   desk was kept, it says again that it shows them, and keeps what it held meanwhile.
   useEffect(
     () =>
       useDeskResets.subscribe((now, before) => {
@@ -492,18 +513,28 @@ export function useGridPage(): GridPage {
         const p = pageRef.current
         if (p.gen >= now.settled || replacing.current === p) return
         if (p.epoch !== (sync?.getState().epoch ?? epochRef.current)) return
-        if (p.changed === true || !sent.current.init) reloadRef.current()
+        if (!now.kept && (p.changed === true || !sent.current.init)) {
+          reloadRef.current()
+          return
+        }
+        // another reset is on its way: the page waits for that one
+        if (now.started !== now.settled) return
+        p.gen = now.settled
+        if (!now.kept || p.changed !== true) return
+        sync?.markTvChange(p.base)
+        const entry = p.entry
+        if (entry !== null && entry !== undefined) {
+          keepEntryRef.current(p, { ...entry, layout: useGridStore.getState().tvLayout })
+        }
       }),
     [sync],
   )
 
-  const keepEntryRef = useRef(keepEntry)
-  keepEntryRef.current = keepEntry
   /** The page shows a change the TV made: chart sync is told, and the desk keeps the layout. */
   const markTvChange = useCallback(() => {
     const p = pageRef.current
     p.changed = true
-    sync?.markTvChange(p.base)
+    if (keeps(p)) sync?.markTvChange(p.base)
     const entry = p.entry
     if (entry === null || entry === undefined) return
     keepEntryRef.current(p, { ...entry, layout: useGridStore.getState().tvLayout })

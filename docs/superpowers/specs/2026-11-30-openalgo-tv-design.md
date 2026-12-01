@@ -261,7 +261,9 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
       back", and a switch turned
       in the menu enables what it governs before Apply; the lists inset their rows so the focus grow is never cut; a
       descriptor the TV cannot read in part, such as an OpenScript input with no label, leaves that setting out and
-      never stops the pane); Full screen or Exit full screen (not in a grid of one); Reset view; Sync now. Back
+      never stops the pane); Full screen or Exit full screen (not in a grid of one); Reset view; Sync now (not where
+      chart sync is off, for a device without Charts, or for an app too old for the web's setup: nothing there to
+      bring, task 10 fix round 1). Back
       closes a panel, then the menu, and the focus is back inside the pane. A change of symbol, interval, chart type,
       studies or a study's settings is the TV's change (`markTvChange`) once the page shows it; Reset view and Full
       screen are not. The page applies a study's settings with the library's own `setSettings`, after checking each
@@ -313,6 +315,13 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   - **Sync now** (the line under the top bar, the pane menu and Settings) lets the desk and the layout picked go, loads
     the web's setup and builds the chart over it; the web's revision becomes the new base. **Web layout** in the Layout
     menu lets the desk go too and builds the chart over the web's setup as the TV has it.
+  - Sync now never trades the TV's chart for the fallback one (task 10 fix round 1). The desk goes only for the web's
+    charts: when chart sync applies the web's setup (the page built for it never reads the old desk), or, with nothing
+    new to apply, when the web setup the TV has shows charts. Where there is none to build from (OpenAlgo still not
+    reached with no copy on the TV, nothing saved on the web yet, an app too old for what the web sent, chart sync gone
+    from the server), the desk and the chart stay as they are, and the changes made while it ran are kept. A chart Sync
+    now leaves as it is keeps the TV's later changes as before. Sync now waits at most an open's wait plus the longest
+    read (63 s); a chart sync that cannot send then goes on by itself.
   - Sign-out deletes the desk, and a desk made under another sign-in (another account, or another server on the same
     profile) is deleted when read, so no account sees another's charts.
   - There is no timed sync: a timer would replace the trader's TV changes without warning.
@@ -337,7 +346,8 @@ Task 10 (ruling M2-R18) adds the chart's setup, only where chart sync applies:
   where the phone says "Reopen the chart"), then "Synced at 4:42 pm" (the day too when it was not today), or, with the
   TV's own changes on the chart, "Changes made on this TV, based on OpenAlgo web's setup of 4:42 pm".
 - **Sync now**: as on the chart (section 5.3.1); it reads "Syncing…" until it has run, and a press meanwhile starts
-  nothing more. Not shown where chart sync is off or for a device without Charts.
+  nothing more. Not shown where chart sync is off, for a device without Charts, or for an app too old for the web's
+  setup (task 10 fix round 1), as the line under the top bar offers none there.
 - **Left out on this TV**: each study the chart left out, in the phone's words with "on this TV" ("rsi_div (could not
   be compiled) on NIFTY"), how many of the web layout's charts show ("Showing 4 of the 8 charts in your OpenAlgo web
   layout"), and "Drawings on 3 instruments stayed on OpenAlgo web." Only when there is something to say.

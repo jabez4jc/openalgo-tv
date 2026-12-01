@@ -540,6 +540,15 @@ describe("Settings: the chart's setup from OpenAlgo web (task 10, ruling M2-R18)
     expect(screen.queryByTestId('settings-sync-now')).toBeNull()
   })
 
+  test('Sync now is absent for an app too old for the web setup: nothing it could load (task 10 fix round 1, finding 2)', async () => {
+    const sync = fakeChartSync({ status: { kind: 'update_app' } })
+    await settingsOver(sync)
+    expect(textOf('settings-chart-setup')).toBe(
+      'Update the app to use your chart setup from OpenAlgo web',
+    )
+    expect(screen.queryByTestId('settings-sync-now')).toBeNull()
+  })
+
   test("the left-out list shows rsi_div (could not be compiled) on p0 and 'Showing 4 of the 8 charts…', and the drawings that stayed on the web", async () => {
     useGridStore.setState({
       panes: {

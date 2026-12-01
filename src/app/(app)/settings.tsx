@@ -10,9 +10,11 @@
 // - Chart setup: chart sync's status in words (the phone's sentences, "TV" for "phone"), then when
 //   the TV last synced it ("Synced at 4:42 pm"), or, with the TV's own changes on the chart, what
 //   they were made over ("Changes made on this TV, based on OpenAlgo web's setup of 4:42 pm").
-// - Sync now (not where chart sync is off, or for a device without Charts): the TV's changes go and
-//   the chart is built again over the web's setup (tvDesk.ts); it reads "Syncing…" until that has
-//   run, and a press meanwhile starts nothing more.
+// - Sync now (not where chart sync is off, for a device without Charts, or for an app too old for
+//   the web's setup: nothing there to bring, fix round 1, finding 2): the TV's changes go and the
+//   chart is built again over the web's setup, or stay where chart sync finds none (tvDesk.ts); it
+//   reads "Syncing…" until that has run (at most SYNC_NOW_WAIT_MS), and a press meanwhile starts
+//   nothing more.
 // - Left out on this TV: the studies the chart left out (the phone's sheet sentences, on the chart
 //   that has each), how many of the web layout's charts show, and the drawings that stayed on the
 //   web. Only when there is something to say.
@@ -28,7 +30,13 @@ import { useServices } from '~/core/services/services'
 import { useSignedInState } from '~/features/account/context'
 import { SETTINGS_COPY, SETTINGS_HINT } from '~/features/account/copy'
 import { signOut } from '~/features/account/signOut'
-import { CHART_COPY, droppedLine, statusLine, symbolLabel } from '~/features/chart/copy'
+import {
+  CHART_COPY,
+  droppedLine,
+  statusLine,
+  symbolLabel,
+  syncNowOffered,
+} from '~/features/chart/copy'
 import { useGridStore } from '~/features/chart/gridStore'
 import { syncNowFromWeb } from '~/features/chart/tvDesk'
 import { Text } from '~/ui/Text'
@@ -119,7 +127,7 @@ export default function SettingsRoute() {
   const state = useChartSyncState()
   const status = state?.status ?? null
   const line = statusLine(status)
-  const showSync = line !== null && status?.kind !== 'no_scope'
+  const showSync = line !== null && syncNowOffered(status)
   const [syncing, setSyncing] = useState(false)
   const mounted = useRef(true)
   useEffect(

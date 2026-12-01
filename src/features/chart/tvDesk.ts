@@ -14,12 +14,24 @@
 //   deletes it too (chart sync's `forget`). It holds chart setup only: no token and no server address. A workspace over
 //   MAX_SNAPSHOT_CHARS is not kept, and the last good desk stays. Reads, writes and deletes land in
 //   the order they were asked for, so a page made after a delete never reads what went.
-// - Sync now and Web layout let the desk go (`syncNowFromWeb`, `startDeskReset`): the page on
-//   screen keeps no more of it, and once Sync now has run, a page that still shows the TV's
-//   changes is built again (useGridPage), whether or not chart sync moved the epoch.
+// - Sync now lets the desk go only for the web's setup (fix round 1, finding 2): while it runs the
+//   page on screen keeps nothing new (`startDeskReset`); the desk goes once chart sync applies the
+//   web's setup (the epoch moves; the page built for it never reads the old desk), or, with no
+//   apply, when chart sync gives a page built now the web's charts (`webChartsIn`): then a page
+//   that shows the TV's changes is built again. Where it has none (chart sync off, a device
+//   without Charts, an app too old, OpenAlgo not reached with no copy, nothing saved on the web)
+//   the desk and the chart stay as they are, and the page keeps its changes again (useGridPage).
+//   Web layout lets the desk go at once.
 import { z } from 'zod'
 import { create } from 'zustand'
-import { type ChartSync, type DeskBase, TV_DESK_NAME } from '~/core/chartsync/contract'
+import {
+  type ChartSync,
+  type ChartSyncState,
+  type DeskBase,
+  FETCH_TOTAL_MS,
+  OPEN_WAIT_MS,
+  TV_DESK_NAME,
+} from '~/core/chartsync/contract'
 import type { ProfileStorage } from '~/core/config/storage'
 import { log } from '~/core/log/logger'
 import { type JSONValue, MAX_SNAPSHOT_CHARS } from '~/dom/bridge/protocol'
@@ -158,43 +170,78 @@ export function deleteTvDesk(storage: Pick<ProfileStorage, 'del'>): Promise<void
 
 /**
  * The resets of the desk: `started` counts each Sync now or Web layout as it starts, `settled`
- * names the last one that has run. A page made before a reset keeps none of the desk; one that
- * still shows the TV's changes once its reset has settled is built again.
+ * names the last one that has run, and `kept` says whether it kept the desk (Sync now found no web
+ * setup to build the chart from). `from` is chart sync's epoch as the latest began (null for Web
+ * layout, which settles at once). A page made before a reset keeps none of the desk until it
+ * settles; then one that still shows the TV's changes is built again, unless the desk was kept.
  */
-export const useDeskResets = create<{ started: number; settled: number }>()(() => ({
-  started: 0,
-  settled: 0,
-}))
+export const useDeskResets = create<{
+  started: number
+  settled: number
+  kept: boolean
+  from: number | null
+}>()(() => ({ started: 0, settled: 0, kept: false, from: null }))
 
-/** A reset starts: the number it settles under. */
-export function startDeskReset(): number {
+/** A reset starts, at chart sync's epoch `from`: the number it settles under. */
+export function startDeskReset(from: number | null = null): number {
   const n = useDeskResets.getState().started + 1
-  useDeskResets.setState({ started: n })
+  useDeskResets.setState({ started: n, from })
   return n
 }
 
-export function settleDeskReset(n: number): void {
-  if (useDeskResets.getState().settled < n) useDeskResets.setState({ settled: n })
+/** Reset `n` has run: the desk went (`kept` false) or stayed. */
+export function settleDeskReset(n: number, kept = false): void {
+  if (useDeskResets.getState().settled < n) useDeskResets.setState({ settled: n, kept })
 }
 
 /**
- * Sync now (TV design 5.3.1, task 10): the TV's desk goes, then chart sync loads the web's setup
- * and the page is built again over it. Never rejects.
+ * The longest Sync now waits for chart sync: an open's wait for its read, and the longest read. A
+ * chart sync that cannot send (a ban, a sign-in that fails) is not waited for longer: Sync now
+ * then ends with what the TV has, and chart sync goes on by itself (fix round 1, finding 2 d).
+ */
+export const SYNC_NOW_WAIT_MS = OPEN_WAIT_MS + FETCH_TOTAL_MS
+
+/** Chart sync gives a page built now the web's charts: an applied setup with panes to show. */
+export function webChartsIn(state: ChartSyncState): boolean {
+  const kind = state.status.kind
+  return (kind === 'synced' || kind === 'changed') && state.report.panesShown > 0
+}
+
+/**
+ * Sync now (TV design 5.3.1, task 10): chart sync loads the web's setup, and the TV's desk goes
+ * for it. The desk goes as chart sync applies the setup (the epoch moves), before the page built
+ * for it reads; with no apply, once Sync now has run, when chart sync has the web's charts for a
+ * page (that page is built again). Otherwise the desk stays and the chart is left as it is: Sync
+ * now never puts the fallback chart where the TV's own was. Never rejects.
  */
 export async function syncNowFromWeb(
   sync: ChartSync | null,
   storage: Pick<ProfileStorage, 'del'>,
 ): Promise<void> {
-  const n = startDeskReset()
+  if (sync === null) return
+  const from = sync.getState().epoch
+  const n = startDeskReset(from)
+  const gone: { desk: Promise<void> | null } = { desk: null }
+  // An apply: the desk goes now, in the desk's own order, so the page built for the new epoch
+  // never reads it, and what that page keeps after it is never taken.
+  const stop = sync.subscribe(() => {
+    if (gone.desk === null && sync.getState().epoch !== from) gone.desk = deleteTvDesk(storage)
+  })
+  let cancel = () => {}
   try {
-    await deleteTvDesk(storage)
-    if (sync !== null) {
-      sync.clearTvChange()
-      await sync.syncNow()
-    }
+    sync.clearTvChange()
+    const waited = new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, SYNC_NOW_WAIT_MS)
+      cancel = () => clearTimeout(t)
+    })
+    await Promise.race([sync.syncNow(), waited])
   } catch (e) {
     log.warn('chart', 'Sync now failed', e)
   } finally {
-    settleDeskReset(n)
+    cancel()
+    stop()
   }
+  if (gone.desk === null && webChartsIn(sync.getState())) gone.desk = deleteTvDesk(storage)
+  if (gone.desk !== null) await gone.desk
+  settleDeskReset(n, gone.desk === null)
 }

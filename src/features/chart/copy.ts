@@ -363,6 +363,19 @@ export function syncNote(
   }
 }
 
+/** The statuses where Sync now can bring the web's setup, or look for it again. */
+const SYNC_NOW_KINDS: readonly ChartSyncStatus['kind'][] = ['synced', 'changed', 'empty', 'waiting']
+
+/**
+ * Whether the pane menu and Settings offer Sync now (task 10 fix round 1, finding 2): where chart
+ * sync can bring the web's setup, or look for it again (nothing saved there yet, OpenAlgo not
+ * reached). Never where it has nothing to bring: chart sync off (an older server), a device
+ * without Charts, or an app too old for the web's setup, as the sync line offers none there.
+ */
+export function syncNowOffered(status: ChartSyncStatus | null): boolean {
+  return status !== null && SYNC_NOW_KINDS.includes(status.kind)
+}
+
 /** What chart sync's status says in words: null where it is off (an older server, no provider). */
 export function syncLine(status: ChartSyncStatus | null): string | null {
   if (status === null) return null

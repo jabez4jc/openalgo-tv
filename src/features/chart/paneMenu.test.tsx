@@ -4,6 +4,7 @@
 // answers a command with the pane as it is after it.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native'
 import { BackHandler, TVEventHandler } from 'react-native'
+import { ChartSyncContext, type ChartSyncStatus } from '~/core/chartsync/contract'
 import { usePrefs } from '~/core/config/prefs'
 import { type Services, ServicesProvider } from '~/core/services/services'
 import type { GridCommand, PaneInfo, PaneStudy } from '~/dom/bridge/protocol'
@@ -152,9 +153,11 @@ async function open(start: PanePanel = 'root', id = 'p1') {
   await render(
     <ThemeProvider>
       <ServicesProvider value={services}>
-        <GridControlsContext.Provider value={controls}>
-          <PaneMenu pane={id} start={start} onClose={onClose} onHint={onHint} />
-        </GridControlsContext.Provider>
+        <ChartSyncContext.Provider value={chartSync}>
+          <GridControlsContext.Provider value={controls}>
+            <PaneMenu pane={id} start={start} onClose={onClose} onHint={onHint} />
+          </GridControlsContext.Provider>
+        </ChartSyncContext.Provider>
       </ServicesProvider>
     </ThemeProvider>,
   )
@@ -564,6 +567,39 @@ test('Sync now calls syncNow and closes', async () => {
   expect(syncNow).toHaveBeenCalledTimes(1)
   expect(onClose).toHaveBeenCalledTimes(1)
   expect(posted).toEqual([])
+})
+
+test.each<[string, ChartSyncStatus]>([
+  ['chart sync is off (an older server)', { kind: 'off' }],
+  ['a device without Charts', { kind: 'no_scope', message: null }],
+  ['an app too old for the web setup', { kind: 'update_app' }],
+])(
+  'no Sync now where it has no web setup to bring (%s): the other six items (task 10 fix round 1, finding 2)',
+  async (_, status) => {
+    chartSync.set({ status })
+    await open()
+    expect(
+      items('pane-menu-(symbol|interval|charttype|indicators|fullscreen|reset|sync)$'),
+    ).toEqual(ROOT.filter((id) => id !== 'pane-menu-sync'))
+    expect(screen.getByTestId('pane-menu-symbol').props.hasTVPreferredFocus).toBe(true)
+  },
+)
+
+test('a status that changes while the menu is open never takes Sync now away under the focus', async () => {
+  await open()
+  await focus('pane-menu-sync')
+  await act(async () => chartSync.set({ status: { kind: 'off' } }))
+  await flush()
+  expect(text('pane-menu-sync')).toBe('Sync now')
+})
+
+test('Sync now is offered while the web setup is waited for, and where nothing is saved there yet: it looks again', async () => {
+  for (const status of [{ kind: 'waiting', failed: true }, { kind: 'empty' }] as const) {
+    chartSync.set({ status })
+    await open()
+    expect(text('pane-menu-sync')).toBe('Sync now')
+    await cleanup()
+  }
 })
 
 test('Back steps out one level', async () => {

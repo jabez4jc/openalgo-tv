@@ -2308,108 +2308,6 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       expect(topOf('pane-overlay-p0')).toBe(0)
     })
 
-    /**
-     * Chart sync as the app group runs it (the real controller), over a server that sends no
-     * answer to a read: over the copy an open fetched an hour ago (`stored`), or on a TV that has
-     * never fetched one (the first open after sign-in).
-     */
-    async function silentChartSync(o: { stored: boolean }) {
-      const pid = 'p0123456789ab'
-      const storage = profileStorage(memoryKV(), pid)
-      const files = testFiles()
-      const at = T0 - 3_600_000
-      if (o.stored) {
-        const doc = ChartSetupSchema.parse(fixture.data)
-        const etag = '"cs1-00000000000000000000000000000001"'
-        await createChartSyncStore({ storage, files, pid }).writeCopy(
-          JSON.stringify(fixture.data),
-          {
-            ...freshRecord(ORIGIN),
-            etag,
-            storeId: doc.store_id,
-            revision: doc.revision,
-            savedAt: doc.saved_at,
-            fetchedAt: at,
-            applied: {
-              etag,
-              storeId: doc.store_id,
-              revision: doc.revision,
-              at,
-              setup: {
-                settings: null,
-                customIds: {},
-                modules: { indicators: [], openscript: [] },
-              },
-            },
-            epoch: 1,
-            lastResult: 'ok',
-          },
-        )
-      }
-      const profile: ServerProfile = {
-        id: pid,
-        restOrigin: ORIGIN,
-        wsUrl: null,
-        feedMode: 'polling',
-        httpWarningAcked: true,
-        serverVersion: '2.0.3.9',
-        broker: 'zerodha',
-        createdAt: at,
-        lastFeedRetryAt: null,
-        auth: {
-          deviceName: DEVICE_NAME,
-          deviceId: 'grant-1',
-          scopes: ['read:market', 'read:charts'],
-          endpoints: {
-            ...endpointsFor(ORIGIN),
-            chartSync: {
-              version: 1,
-              state: `${ORIGIN}/chart-sync/api/state`,
-              modules: `${ORIGIN}/chart-sync/api/modules/`,
-              instrument: `${ORIGIN}/chart-sync/api/instrument`,
-            },
-          },
-          signedInAt: at,
-        },
-      }
-      const reads: string[] = []
-      /** A read that is sent and never answered. */
-      const silent = (): XhrLike => ({
-        open: (_m: string, url: string) => reads.push(url),
-        setRequestHeader: () => {},
-        getResponseHeader: () => null,
-        send: () => {},
-        abort: () => {},
-        readyState: 0,
-        status: 0,
-        responseText: '',
-        responseType: '',
-        withCredentials: false,
-        timeout: 0,
-        onreadystatechange: null,
-        onprogress: null,
-        onload: null,
-        onerror: null,
-        ontimeout: null,
-        onabort: null,
-      })
-      const sync = createChartSyncController({
-        profile: () => profile,
-        storage,
-        platform: { files, xhr: silent, os: 'android' },
-        bearer: {
-          token: async () => 'token-1',
-          rejected: async () => 'token-1',
-          accepted: () => {},
-        },
-        canSend: () => true,
-        onBan: () => {},
-        now: () => Date.now(),
-        monotonicNow: () => 0,
-      })
-      return { sync, reads }
-    }
-
     test('a TV that synced before, opened while its first read is still out: nothing over the chart; a read that gives no answer says when the copy was fetched, with Sync now (fix round 1, finding 1)', async () => {
       await setup()
       const { sync, reads } = await silentChartSync({ stored: true })
@@ -3049,6 +2947,105 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
   })
 })
 
+/**
+ * Chart sync as the app group runs it (the real controller), over a server that sends no
+ * answer to a read: over the copy an open fetched an hour ago (`stored`), or on a TV that has
+ * never fetched one (the first open after sign-in).
+ */
+async function silentChartSync(o: { stored: boolean }) {
+  const pid = 'p0123456789ab'
+  const storage = profileStorage(memoryKV(), pid)
+  const files = testFiles()
+  const at = T0 - 3_600_000
+  if (o.stored) {
+    const doc = ChartSetupSchema.parse(fixture.data)
+    const etag = '"cs1-00000000000000000000000000000001"'
+    await createChartSyncStore({ storage, files, pid }).writeCopy(JSON.stringify(fixture.data), {
+      ...freshRecord(ORIGIN),
+      etag,
+      storeId: doc.store_id,
+      revision: doc.revision,
+      savedAt: doc.saved_at,
+      fetchedAt: at,
+      applied: {
+        etag,
+        storeId: doc.store_id,
+        revision: doc.revision,
+        at,
+        setup: {
+          settings: null,
+          customIds: {},
+          modules: { indicators: [], openscript: [] },
+        },
+      },
+      epoch: 1,
+      lastResult: 'ok',
+    })
+  }
+  const profile: ServerProfile = {
+    id: pid,
+    restOrigin: ORIGIN,
+    wsUrl: null,
+    feedMode: 'polling',
+    httpWarningAcked: true,
+    serverVersion: '2.0.3.9',
+    broker: 'zerodha',
+    createdAt: at,
+    lastFeedRetryAt: null,
+    auth: {
+      deviceName: DEVICE_NAME,
+      deviceId: 'grant-1',
+      scopes: ['read:market', 'read:charts'],
+      endpoints: {
+        ...endpointsFor(ORIGIN),
+        chartSync: {
+          version: 1,
+          state: `${ORIGIN}/chart-sync/api/state`,
+          modules: `${ORIGIN}/chart-sync/api/modules/`,
+          instrument: `${ORIGIN}/chart-sync/api/instrument`,
+        },
+      },
+      signedInAt: at,
+    },
+  }
+  const reads: string[] = []
+  /** A read that is sent and never answered. */
+  const silent = (): XhrLike => ({
+    open: (_m: string, url: string) => reads.push(url),
+    setRequestHeader: () => {},
+    getResponseHeader: () => null,
+    send: () => {},
+    abort: () => {},
+    readyState: 0,
+    status: 0,
+    responseText: '',
+    responseType: '',
+    withCredentials: false,
+    timeout: 0,
+    onreadystatechange: null,
+    onprogress: null,
+    onload: null,
+    onerror: null,
+    ontimeout: null,
+    onabort: null,
+  })
+  const sync = createChartSyncController({
+    profile: () => profile,
+    storage,
+    platform: { files, xhr: silent, os: 'android' },
+    bearer: {
+      token: async () => 'token-1',
+      rejected: async () => 'token-1',
+      accepted: () => {},
+    },
+    canSend: () => true,
+    onBan: () => {},
+    now: () => Date.now(),
+    monotonicNow: () => 0,
+  })
+  return { sync, reads }
+}
+
 describe('app opens, Sync now and a lost renderer: the TV keeps its changes (task 10, Review Focus 4; rulings M2-R12, M2-R13)', () => {
   /** The grid's workspace as the page sends it after a TV change: INFY at 15m in one pane. */
   const SNAP = {
@@ -3242,13 +3239,16 @@ describe('app opens, Sync now and a lost renderer: the TV keeps its changes (tas
     )
     await press('chart-sync-now')
     expect(sync.syncNow).toHaveBeenCalledTimes(1)
-    expect(await deskOf()).toBeNull()
     expect(sync.tvClears).toBeGreaterThan(0)
+    // until chart sync has the web's setup, the desk stays (fix round 1, finding 2)
+    expect(await deskOf()).toMatchObject({ workspace: SNAP })
     await act(async () => {
       sync.answer = fakePrepared(GRID, 3)
       sync.set({ epoch: 3, status: { kind: 'synced', asOf: null } })
-      release()
     })
+    // applied: the desk goes before the page built for it reads it
+    expect(await deskOf()).toBeNull()
+    await act(async () => release())
     await settle()
     // one new page, under the epoch chart sync moved to
     expect(mockDom.mounts).toBe(mounts + 1)
@@ -3277,23 +3277,201 @@ describe('app opens, Sync now and a lost renderer: the TV keeps its changes (tas
     { id: 'p1', x: 866, y: 0, w: 862, h: 884 },
   ]
 
-  test('Sync now with nothing to apply (the epoch does not move) still builds the page again over the web setup', async () => {
-    listenRemote()
-    await changedOnTheTv()
-    const sync = chartSync as FakeChartSync
-    await act(async () => sync.set({ status: { kind: 'empty' } }))
-    await laidOut(ONE)
-    // the pane menu's Sync now
+  /** The pane menu of p0 (laid out), and its Sync now; the menu closes. */
+  async function paneMenuSyncNow() {
     await fireEvent(screen.getByTestId('pane-overlay-p0'), 'focus')
     await settle()
     await press('pane-overlay-p0')
     await press('pane-entered-p0')
     await press('pane-menu-sync')
     await pass(MENU_CLOSE_WAIT_MS)
+  }
+  /** The web's charts are on the TV: chart sync gives a page built now its panes. */
+  const WEB_CHARTS = { drawingsLeftOnWeb: 0, skippedModules: [], panesOnWeb: 1, panesShown: 1 }
+  const SNAP2 = { ...SNAP, panes: [{ ...SNAP.panes[0], symbol: 'TCS' }] }
+  const SNAP3 = { ...SNAP, panes: [{ ...SNAP.panes[0], symbol: 'SBIN' }] }
+
+  test("Sync now with nothing new to apply (the epoch does not move) builds a changed page again over the web's charts the TV has", async () => {
+    listenRemote()
+    await changedOnTheTv()
+    const sync = chartSync as FakeChartSync
+    await act(async () => sync.set({ report: WEB_CHARTS }))
+    await laidOut(ONE)
+    await paneMenuSyncNow()
     expect(await deskOf()).toBeNull()
     expect(mockDom.mounts).toBe(2)
     await load()
     expect(inits()).toEqual([expect.objectContaining({ source: 'web' })])
+  })
+
+  test('Sync now that brings nothing new (nothing saved on the web; the epoch does not move) leaves an unchanged chart as it is, and the TV keeps the changes made after it (fix round 1, finding 1)', async () => {
+    listenRemote()
+    chartSync = fakeChartSync({ epoch: 1, status: { kind: 'empty' } })
+    // revision 0: no workspace, so the chart opens on its fallback
+    chartSync.answer = fakePrepared(
+      {
+        ...GRID,
+        workspace: null,
+        settings: {},
+        drawings: {},
+        report: { panesOnWeb: 0, panesShown: 0, drawingsLeftOnWeb: 0 },
+      },
+      1,
+    )
+    await setup()
+    await open()
+    await load()
+    expect(inits()).toEqual([expect.objectContaining({ source: 'none', fallback: NIFTY })])
+    await ready()
+    await laidOut(ONE)
+    await paneMenuSyncNow()
+    // the epoch did not move and the chart showed no change of the TV's: nothing is built again
+    expect(mockDom.mounts).toBe(1)
+    expect(await deskOf()).toBeNull()
+    // then the TV changes it: a layout, and the grid as the page sends it
+    await press('top-layout')
+    await press('layout-1x1')
+    await event({
+      name: 'layout',
+      cells: ONE.map((c) => ({ ...c })),
+      maximized: null,
+      viewport: { w: 1728, h: 884 },
+    })
+    await settle()
+    expect(useGridStore.getState().tvLayout).toBe('1x1')
+    expect(chartSync.tvChanges).toBeGreaterThan(0)
+    await event({ name: 'snapshot', workspace: SNAP })
+    // kept on this TV: the next app open builds the chart from it
+    expect(await deskOf()).toMatchObject({ layout: '1x1', workspace: SNAP })
+  })
+
+  test.each([
+    ['chart sync is gone from the server (off)', { kind: 'off' }],
+    ['the web sent a setup this app is too old for (update_app)', { kind: 'update_app' }],
+  ] as const)(
+    'Sync now that ends with no web setup to build from, %s, keeps the TV desk and the chart as they are (fix round 1, finding 2)',
+    async (_, end) => {
+      listenRemote()
+      await changedOnTheTv()
+      const sync = chartSync as FakeChartSync
+      await laidOut(ONE)
+      const mounts = mockDom.mounts
+      let release = () => {}
+      sync.syncNow = jest.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve
+          }),
+      )
+      await paneMenuSyncNow()
+      expect(sync.syncNow).toHaveBeenCalledTimes(1)
+      // chart sync is still at it: the desk stays; a change made meanwhile is held, not yet said
+      const marks = sync.tvChanges
+      await event({ name: 'snapshot', workspace: SNAP2 })
+      expect(sync.tvChanges).toBe(marks)
+      expect(await deskOf()).toMatchObject({ workspace: SNAP })
+      await act(async () => {
+        sync.set({ status: end })
+        release()
+      })
+      await settle()
+      // nothing to build the chart from: it stays as it is, with the TV's changes, kept
+      expect(mockDom.mounts).toBe(mounts)
+      expect(await deskOf()).toMatchObject({ base: fakeBase(7), workspace: SNAP2 })
+      expect(sync.tvBases.at(-1)).toEqual(fakeBase(7))
+      // and the next change is kept as before
+      await event({ name: 'snapshot', workspace: SNAP3 })
+      expect(await deskOf()).toMatchObject({ workspace: SNAP3 })
+    },
+  )
+
+  test('waiting (OpenAlgo not reached, no copy on the TV): a Sync now that again gets no answer keeps the TV desk and the chart; changes made meanwhile are kept (fix round 1, finding 2)', async () => {
+    await setup()
+    const { sync, reads } = await silentChartSync({ stored: false })
+    const gaveUp = expectLog('info', /\[http\] chartsync\.state timeout \d+ms$/)
+    try {
+      sync.open('cold')
+      view = await render(tree(sync))
+      await pass(10)
+      await pass(OPEN_WAIT_MS)
+      await load()
+      expect(inits()).toEqual([expect.objectContaining({ source: 'none' })])
+      await ready()
+      await pass(FETCH_IDLE_MS)
+      expect(gaveUp).toHaveLength(1)
+      expect(sync.getState().status).toEqual({ kind: 'waiting', failed: true })
+      // the TV's change over the fallback, kept
+      await event({ name: 'pane', pane: INFY })
+      await event({ name: 'snapshot', workspace: SNAP })
+      await settle()
+      expect(await deskOf()).toMatchObject({ workspace: SNAP, base: { revision: 0 } })
+      const mounts = mockDom.mounts
+      // the sync line's Sync now: OpenAlgo still gives no answer
+      await press('chart-sync-now')
+      expect(reads).toHaveLength(2)
+      await event({ name: 'snapshot', workspace: SNAP2 })
+      expect(await deskOf()).toMatchObject({ workspace: SNAP })
+      await pass(FETCH_IDLE_MS)
+      await settle()
+      expect(gaveUp).toHaveLength(2)
+      expect(sync.getState().status).toEqual({ kind: 'waiting', failed: true })
+      // the chart stays as it is, its changes kept and said again
+      expect(mockDom.mounts).toBe(mounts)
+      expect(await deskOf()).toMatchObject({ workspace: SNAP2 })
+      expect(sync.getState().tv).toEqual({ revision: 0, storeId: null, at: null })
+      await event({ name: 'snapshot', workspace: SNAP3 })
+      expect(await deskOf()).toMatchObject({ workspace: SNAP3 })
+    } finally {
+      sync.dispose()
+    }
+  })
+
+  test('a TV that synced before: Sync now keeps the desk while its read is out, lets it go as the web setup is applied and builds the chart over it; a change made then is kept (fix round 1, finding 2)', async () => {
+    await setup()
+    const { sync, reads } = await silentChartSync({ stored: true })
+    const applied = expectLog('info', /\[chartsync\] applied revision 42 at epoch \d+$/)
+    const gaveUp = expectLog('info', /\[http\] chartsync\.state timeout \d+ms$/)
+    try {
+      sync.open('cold')
+      view = await render(tree(sync))
+      await pass(10)
+      await pass(OPEN_WAIT_MS)
+      expect(applied).toHaveLength(1)
+      await settle()
+      await load()
+      await ready()
+      await pass(FETCH_IDLE_MS)
+      expect(gaveUp).toHaveLength(1)
+      // the TV's change over the web setup, kept
+      await event({ name: 'pane', pane: INFY })
+      await event({ name: 'snapshot', workspace: SNAP })
+      await settle()
+      expect(await deskOf()).toMatchObject({ workspace: SNAP, base: { revision: 42 } })
+      const mounts = mockDom.mounts
+      await press('chart-sync-now')
+      expect(reads).toHaveLength(2)
+      // the read is out: the desk stays, and so does the chart
+      expect(await deskOf()).toMatchObject({ workspace: SNAP })
+      expect(mockDom.mounts).toBe(mounts)
+      // at 3 s the copy on the TV is applied: the desk goes, and the chart is built over it
+      await pass(OPEN_WAIT_MS)
+      expect(applied).toHaveLength(2)
+      expect(await deskOf()).toBeNull()
+      await settle()
+      expect(mockDom.mounts).toBe(mounts + 1)
+      await load()
+      expect(inits()).toEqual([expect.objectContaining({ source: 'web' })])
+      await ready()
+      // a change on the new chart while Sync now's read is still out is the TV's new desk
+      await event({ name: 'snapshot', workspace: SNAP2 })
+      await pass(FETCH_IDLE_MS)
+      await settle()
+      expect(gaveUp).toHaveLength(2)
+      expect(mockDom.mounts).toBe(mounts + 1)
+      expect(await deskOf()).toMatchObject({ workspace: SNAP2, base: { revision: 42 } })
+    } finally {
+      sync.dispose()
+    }
   })
 
   test("Web layout puts the web's layout and setup back and lets the TV's desk go", async () => {

@@ -1,17 +1,27 @@
 // The TV's desk (task 10; rulings M2-R12, M2-R13): what the TV changed on the grid, kept for the
 // signed-in profile across app opens, and in memory for a page built again in the same epoch (a
 // renderer the OS killed). Chart setup only: no token, no server address.
+import {
+  type ChartSyncReport,
+  type ChartSyncStatus,
+  FETCH_TOTAL_MS,
+  OPEN_WAIT_MS,
+} from '~/core/chartsync/contract'
 import { profileStorage } from '~/core/config/storage'
 import { MAX_SNAPSHOT_CHARS } from '~/dom/bridge/protocol'
 import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
+import { fakeChartSync } from '../../../test/helpers/fakeChartSync'
 import { memoryKV } from '../../../test/helpers/memoryKV'
 import {
   createTvDesk,
   type DeskEntry,
   deleteTvDesk,
   readTvDesk,
+  SYNC_NOW_WAIT_MS,
   saveTvDesk,
+  syncNowFromWeb,
   TV_DESK_NAME,
+  useDeskResets,
 } from './tvDesk'
 
 const PID = 'p0123456789ab'
@@ -115,5 +125,115 @@ describe('on the TV (the profile storage)', () => {
     const unkept = expectLog('warn', /\[chart\] the TV's chart could not be kept/)
     expect(await saveTvDesk(storage, SIGN_IN, ENTRY)).toBe(false)
     expect(unkept).toHaveLength(1)
+  })
+})
+
+describe('Sync now (syncNowFromWeb; task 10 fix round 1, finding 2)', () => {
+  const NO_REPORT: ChartSyncReport = {
+    drawingsLeftOnWeb: 0,
+    skippedModules: [],
+    panesOnWeb: 0,
+    panesShown: 0,
+  }
+  /** A desk on the TV, and chart sync as the test drives it: its Sync now ends when it says. */
+  async function deskAnd(status: ChartSyncStatus, report: ChartSyncReport = NO_REPORT) {
+    const kv = memoryKV()
+    const storage = profileStorage(kv, PID)
+    await saveTvDesk(storage, SIGN_IN, ENTRY)
+    const sync = fakeChartSync({ epoch: 4, status, report })
+    const run = { end: () => {} }
+    sync.syncNow = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          run.end = resolve
+        }),
+    )
+    return { storage, sync, run }
+  }
+
+  test("an apply (the epoch moves) lets the desk go then, before the page built for it reads it; until then it stays, and the new page's change is not taken at the end", async () => {
+    const { storage, sync, run } = await deskAnd({ kind: 'synced', asOf: null })
+    const n = useDeskResets.getState().started + 1
+    const done = syncNowFromWeb(sync, storage)
+    expect(sync.syncNow).toHaveBeenCalledTimes(1)
+    expect(sync.tvClears).toBe(1)
+    expect(useDeskResets.getState()).toMatchObject({ started: n, from: 4 })
+    // chart sync is still reading: nothing is let go yet
+    expect(await readTvDesk(storage, SIGN_IN)).toEqual(ENTRY)
+    sync.set({ epoch: 5 })
+    // the page built for epoch 5 reads after the delete
+    expect(await readTvDesk(storage, SIGN_IN)).toBeNull()
+    // a change made on that page while the read is still out is the TV's new desk
+    const next: DeskEntry = { ...ENTRY, layout: '2x2' }
+    await saveTvDesk(storage, SIGN_IN, next)
+    run.end()
+    await done
+    expect(await readTvDesk(storage, SIGN_IN)).toEqual(next)
+    expect(useDeskResets.getState()).toMatchObject({ started: n, settled: n, kept: false })
+  })
+
+  test('no apply, but the web setup with its charts is on the TV (Sync now joined an open that had applied it): the desk goes and the page is built again over it', async () => {
+    const report = { ...NO_REPORT, panesOnWeb: 2, panesShown: 2 }
+    const { storage, sync, run } = await deskAnd({ kind: 'changed' }, report)
+    const done = syncNowFromWeb(sync, storage)
+    expect(await readTvDesk(storage, SIGN_IN)).toEqual(ENTRY)
+    sync.set({ status: { kind: 'synced', asOf: null } })
+    run.end()
+    await done
+    expect(await readTvDesk(storage, SIGN_IN)).toBeNull()
+    const n = useDeskResets.getState().started
+    expect(useDeskResets.getState()).toMatchObject({ settled: n, kept: false })
+  })
+
+  test.each<[string, ChartSyncStatus]>([
+    ['chart sync is off (an older server, or one it is gone from)', { kind: 'off' }],
+    ['a device without Charts', { kind: 'no_scope', message: null }],
+    ['an app too old for the web setup', { kind: 'update_app' }],
+    ['OpenAlgo not reached and no copy on the TV', { kind: 'waiting', failed: true }],
+    ['nothing saved on the web (revision 0 has no charts)', { kind: 'empty' }],
+    ['synced, but no web charts on the TV (its copy was lost)', { kind: 'synced', asOf: 1 }],
+  ])(
+    'no web setup to build the chart from (%s): the desk stays, and the reset settles as kept',
+    async (_, status) => {
+      const { storage, sync, run } = await deskAnd(status)
+      const done = syncNowFromWeb(sync, storage)
+      run.end()
+      await done
+      expect(await readTvDesk(storage, SIGN_IN)).toEqual(ENTRY)
+      const n = useDeskResets.getState().started
+      expect(useDeskResets.getState()).toMatchObject({ settled: n, kept: true })
+    },
+  )
+
+  test('without chart sync, Sync now changes nothing', async () => {
+    const kv = memoryKV()
+    const storage = profileStorage(kv, PID)
+    await saveTvDesk(storage, SIGN_IN, ENTRY)
+    const before = useDeskResets.getState()
+    await syncNowFromWeb(null, storage)
+    expect(await readTvDesk(storage, SIGN_IN)).toEqual(ENTRY)
+    expect(useDeskResets.getState()).toEqual(before)
+  })
+
+  test('a Sync now chart sync cannot finish (it cannot send) ends after SYNC_NOW_WAIT_MS with what the TV has', async () => {
+    jest.useFakeTimers()
+    try {
+      const { storage, sync } = await deskAnd({ kind: 'waiting', failed: true })
+      let over = false
+      void syncNowFromWeb(sync, storage).then(() => {
+        over = true
+      })
+      // an open waits OPEN_WAIT_MS for its read, and a read lasts at most FETCH_TOTAL_MS
+      expect(SYNC_NOW_WAIT_MS).toBe(OPEN_WAIT_MS + FETCH_TOTAL_MS)
+      await jest.advanceTimersByTimeAsync(SYNC_NOW_WAIT_MS - 1)
+      expect(over).toBe(false)
+      await jest.advanceTimersByTimeAsync(1)
+      expect(over).toBe(true)
+      expect(await readTvDesk(storage, SIGN_IN)).toEqual(ENTRY)
+      const n = useDeskResets.getState().started
+      expect(useDeskResets.getState()).toMatchObject({ settled: n, kept: true })
+    } finally {
+      jest.useRealTimers()
+    }
   })
 })
