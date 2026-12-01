@@ -644,6 +644,11 @@ TV-only; no shared file changed, and the phone needs none of it (it has no pane 
   edge at rest is the muted foreground, which reads at 3 m on the pane menu's card.
 - `src/features/chart/PaneMenu.tsx` (TV-only): the Type to find field is framed; header comments say what the focus
   does as a panel changes.
+- Fix round 1 (TV-only; no shared file changed, the phone needs none of it): `TvTextField.tsx`'s framed box rests
+  with an edge 3:1 against the card and against its focus ring in both themes (#737373: dark's `ring`, light's
+  `mutedForeground`; dark's muted foreground was 2.05:1 against the ring) and grows as it takes the focus; the
+  keyboard's Done (which blurs the field, so Android gave the focus to the top bar) makes the box again as the
+  preferred view, so it takes the focus back.
 
 ## The web's watchlists reach the TV (milestone 3, task 2)
 

@@ -80,6 +80,10 @@
 //   opens, so it takes the focus there, with no keyboard; OK in it gives the focus to the field's
 //   TextInput, which opens the TV keyboard. Back on Add indicator from a group, or Page Up and
 //   Page Down there, give the focus to that row instead, not to the field.
+// - Task 11c fix round 1: the keyboard's Done key closes the keyboard and gives the focus back to
+//   the field's box (made again as the preferred view: Done blurs the field, and Android would
+//   give the focus to the top bar's symbol, out of the menu); the box's edge at rest is told from
+//   its focus ring (3:1), and the box grows as it takes the focus, as the rows do.
 // - Page Up and Page Down (the channel keys, where the remote has them) move the focus a page,
 //   PAGE_ROWS rows, along a list: the row there is made again as the preferred one, as a panel
 //   that shows again gives the focus back to its row.
@@ -747,7 +751,7 @@ export function PaneMenu({
           ) : (
             <>
               {panel.kind === 'add' ? (
-                <View style={styles.find}>
+                <View testID="pane-menu-find-row" style={styles.find}>
                   <TvTextField
                     testID="pane-menu-find"
                     label={MENU_COPY.find}
@@ -759,6 +763,7 @@ export function PaneMenu({
                       setOnFind(true)
                     }}
                     onChangeText={setFind}
+                    // Done: the field gives the focus back to its box (TvTextField's framed)
                     onSubmit={() => {}}
                   />
                   {words !== '' && found.length === 0 ? (
@@ -1026,7 +1031,7 @@ const styles = StyleSheet.create({
   trap: { flex: 1 },
   title: { marginBottom: spacing.sm },
   body: { flexShrink: 1 },
-  // Add indicator's field, inset as the rows are (its ring is its box's own edge)
+  // Add indicator's field, inset as the rows are: its box's focus grow (1.05) is never cut
   find: { paddingHorizontal: ROW_INSET, marginBottom: spacing.xs },
   none: { marginTop: spacing.sm },
   list: { flexGrow: 0, flexShrink: 1 },
