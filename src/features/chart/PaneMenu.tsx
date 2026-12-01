@@ -68,7 +68,8 @@
 //   what is typed finds studies by name in every group, whatever the case, and they take the
 //   groups' place under it (Down goes into them, OK adds one); words that find nothing say so.
 //   Back closes the TV keyboard (the system's), then the panel. With the field empty the groups
-//   are as before.
+//   are as before. While the field has the focus no row is made as the preferred one, so the rows
+//   the words make never take the focus out of it (fix round 1, finding 2).
 // - Page Up and Page Down (the channel keys, where the remote has them) move the focus a page,
 //   PAGE_ROWS rows, along a list: the row there is made again as the preferred one, as a panel
 //   that shows again gives the focus back to its row.
@@ -659,11 +660,14 @@ export function PaneMenu({
       break
   }
 
-  // Add indicator's field is its first focus; a row the panel gives the focus back to wins
+  // Add indicator's field is its first focus; a row the panel gives the focus back to wins. While
+  // the field has the focus no row is the preferred one (fix round 1, finding 2): the words typed
+  // there make rows again, and a preferred one would take the focus out of the field as it is made.
   const fieldFirst = panel.kind === 'add' && top.focus === undefined
-  const preferredId = fieldFirst
-    ? undefined
-    : (top.focus ?? rows.find((r) => r.prefer ?? r.current)?.id ?? rows[0]?.id)
+  const preferredId =
+    fieldFirst || onFind
+      ? undefined
+      : (top.focus ?? rows.find((r) => r.prefer ?? r.current)?.id ?? rows[0]?.id)
   const panelKey = `${stack.length}:${JSON.stringify(panel)}:${jumps}`
   pageRef.current = (dir) => {
     if (panel.kind === 'settings') return

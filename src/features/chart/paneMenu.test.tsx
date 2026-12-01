@@ -1203,3 +1203,65 @@ test('Page Down and Page Up (the channel keys) jump a page of rows in a long lis
   expect(await pressBack()).toBe(true)
   expect(screen.getByTestId('pane-menu-category-Trend').props.hasTVPreferredFocus).toBe(true)
 })
+
+// ── Type to find keeps the focus (task 11b fix round 1, finding 2; design 5.0 item 3) ───────────
+
+/** The rows of `ids` made as the preferred one: each would take the focus as it is made. */
+const preferredOf = (ids: string[]) =>
+  ids.filter((id) => screen.getByTestId(id).props.hasTVPreferredFocus === true)
+
+test('a group the panel gave the focus back to never takes it from Type to find: Back from Trend, Up to the field, a typo cleared', async () => {
+  await open('indicators')
+  await press('pane-menu-add')
+  await press('pane-menu-category-Trend')
+  expect(await pressBack()).toBe(true)
+  // back on Add indicator, Trend has the focus again
+  expect(screen.getByTestId('pane-menu-category-Trend').props.hasTVPreferredFocus).toBe(true)
+  await focus('pane-menu-category-Trend')
+  // Up to the field: words that find nothing, then the field cleared to see the groups again
+  await focus('pane-menu-find')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'zzz')
+  await flush()
+  expect(items('pane-menu-category-')).toEqual([])
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), '')
+  await flush()
+  // the groups are made again, none of them as the preferred one: the focus stays in the field
+  const groups = items('pane-menu-category-')
+  expect(groups).toHaveLength(4)
+  expect(preferredOf(groups)).toEqual([])
+  expect(lastHint()).toBe(HINT_COPY.findGroups)
+})
+
+test('the row Page Down went to never takes the focus from Type to find as the words change', async () => {
+  seed({ catalog: longCatalog() })
+  await open('indicators')
+  await press('pane-menu-add')
+  await focus('pane-menu-find')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'trend')
+  await flush()
+  // the 41 Trend studies and Supertrend
+  const rows = items('pane-menu-study-')
+  expect(rows).toHaveLength(42)
+  await focus(rows[0] as string)
+  await tv('channelDown')
+  const target = rows[PAGE_ROWS] as string
+  expect(screen.getByTestId(target).props.hasTVPreferredFocus).toBe(true)
+  await focus(target)
+  // Up to the field: a typo takes every result away, and fixing it brings them back
+  await focus('pane-menu-find')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'trendz')
+  await flush()
+  expect(items('pane-menu-study-')).toEqual([])
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'trend')
+  await flush()
+  expect(items('pane-menu-study-')).toEqual(rows)
+  expect(preferredOf(rows)).toEqual([])
+  // words that drop the row and keep others: none made while the field has the focus is preferred
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'super')
+  await flush()
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'trend s')
+  await flush()
+  const again = items('pane-menu-study-')
+  expect(again).toContain(target)
+  expect(preferredOf(again)).toEqual([])
+})

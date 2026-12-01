@@ -628,3 +628,7 @@ the phone needs none of these changes: it shows one chart with the widget's own 
   (the entered pane is its own overlay, trapped with `nextFocus*` on itself, so the focus never leaves it),
   `Focusable.tsx` (`nextFocusDown`, `nextFocusLeft`, `nextFocusRight`), `ChartScreen.tsx` (a pick keeps the grid),
   `PaneMenu.tsx` and `copy.ts` (Type to find, Page Up and Page Down), `remote.ts` (the channel keys).
+- Fix round 1 (TV-only; no shared file changed, the phone needs none of it): `src/dom/chart/grid.ts` keeps each pane
+  off screen under an id no pane on screen or other kept pane has (the grid names a layout's new cells past the ids on
+  screen only), `layouts.ts` (`webArrangement`) keeps a pane whose id another has under an id of its own instead of
+  dropping it, and `PaneMenu.tsx` makes no row the preferred one while Type to find has the focus.
