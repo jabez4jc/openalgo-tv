@@ -2,12 +2,13 @@
 // chart setup comes from (chart sync's line, and under it, for a web layout larger than the grid's
 // cap, how many of its charts show), then Layout and Settings. Up from a top-row pane reaches it.
 // Search (task 9) joins it between Layout and Settings; nothing is shown before it can be
-// selected.
+// selected. Layout and Settings are TvButtons, pills that read as buttons at rest, as the chart
+// tools are (task 8 fix round 1).
 import { StyleSheet, View } from 'react-native'
 import { useChartSyncState } from '~/core/chartsync/contract'
 import { Text } from '~/ui/Text'
 import { spacing } from '~/ui/tokens'
-import { Focusable } from '~/ui/tv/Focusable'
+import { TvButton } from '~/ui/tv/TvButton'
 import { CHART_COPY, paneLine, syncLine } from './copy'
 import { activePane, useGridStore } from './gridStore'
 
@@ -56,18 +57,20 @@ export function TopBar({
           </Text>
         ) : null}
       </View>
-      <Focusable
+      <TvButton
         key={`layout:${focusKey}`}
         testID="top-layout"
+        label={CHART_COPY.layout}
         preferred={focusKey > 0}
         onFocus={onFocus}
         onPress={onLayout}
-      >
-        <Text style={styles.item}>{CHART_COPY.layout}</Text>
-      </Focusable>
-      <Focusable testID="top-settings" onFocus={onFocus} onPress={onSettings}>
-        <Text style={styles.item}>{CHART_COPY.settings}</Text>
-      </Focusable>
+      />
+      <TvButton
+        testID="top-settings"
+        label={CHART_COPY.settings}
+        onFocus={onFocus}
+        onPress={onSettings}
+      />
     </View>
   )
 }
@@ -76,5 +79,4 @@ const styles = StyleSheet.create({
   bar: { height: TOP_BAR_HEIGHT, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   pane: { fontWeight: '600', flexShrink: 0, maxWidth: '40%' },
   notes: { flex: 1, justifyContent: 'center' },
-  item: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
 })

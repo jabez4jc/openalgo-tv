@@ -46,6 +46,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ],
     // GWP-ASan off: its free-site stack walk faults on Hermes' own stacks (plugins/gwpAsan.js)
     './plugins/withGwpAsanNever',
+    // The remote's key downs reach JS, not only its key ups (plugins/keyDownEvents.js)
+    './plugins/withKeyDownEvents',
     // Plain HTTP to an OpenAlgo server on the LAN (design 3); the URL rule in app code gates the rest.
     ['expo-build-properties', { android: { usesCleartextTraffic: true } }],
   ],

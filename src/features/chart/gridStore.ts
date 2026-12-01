@@ -5,8 +5,11 @@
 // layout the TV picked over it (TV design 5.3), which lasts as long as the page. And `pick`, an
 // instrument chosen elsewhere (search; watchlists in milestone 3) for the active pane. And the
 // chart tools' grid lines (task 8): the TV's choice, kept on the TV for the profile and read again
-// for each page, and whether the page's panes show any (its ready). One page at a time: a page
-// that loads starts it over (`pick` and the grid lines choice aside, which outlive a page).
+// for each page, and whether the page's panes show any (its ready). And `asked`, the pane native
+// asked the page to make active when its overlay took the focus, until the page says it is (task 8
+// fix round 1): native knows where the focus is a bridge round trip before the page's `active`
+// event does, and the focus goes back to that pane (`homePane`). One page at a time: a page that
+// loads starts it over (`pick` and the grid lines choice aside, which outlive a page).
 import { create } from 'zustand'
 import type {
   Catalog,
@@ -27,6 +30,8 @@ export type GridState = {
    */
   order: string[]
   active: string | null
+  /** The pane native asked the page to make active, until the page says it is; else null. */
+  asked: string | null
   maximized: string | null
   cells: CellRect[]
   viewport: { w: number; h: number } | null
@@ -52,6 +57,8 @@ export type GridStore = GridState & {
   setTvLayout(layout: TvLayout): void
   setPick(i: Inst | null): void
   setGridLines(on: boolean | null): void
+  /** A pane's overlay took the focus: native asks the page to make it active. */
+  ask(pane: string): void
 }
 
 /** A page that has said nothing yet: what a new page starts from. */
@@ -59,6 +66,7 @@ export const EMPTY_GRID: Omit<GridState, 'pick' | 'gridLines'> = {
   panes: {},
   order: [],
   active: null,
+  asked: null,
   maximized: null,
   cells: [],
   viewport: null,
@@ -95,7 +103,8 @@ export const useGridStore = create<GridStore>()((set) => ({
           order: s.order.includes(e.pane.id) ? s.order : [...s.order, e.pane.id],
         }))
       case 'active':
-        return set({ active: e.id })
+        // the page's answer to native's ask; an answer to an older ask leaves the newer one standing
+        return set((s) => ({ active: e.id, asked: s.asked === e.id ? null : s.asked }))
       case 'layout': {
         const shown = { cells: e.cells, maximized: e.maximized, viewport: e.viewport }
         // While a pane is maximized the page lists that cell alone: the grid's panes are as they were.
@@ -105,6 +114,7 @@ export const useGridStore = create<GridStore>()((set) => ({
           ...shown,
           order: ids,
           panes: Object.fromEntries(Object.entries(s.panes).filter(([id]) => ids.includes(id))),
+          asked: s.asked !== null && ids.includes(s.asked) ? s.asked : null,
         }))
       }
       default:
@@ -116,7 +126,15 @@ export const useGridStore = create<GridStore>()((set) => ({
   setTvLayout: (tvLayout) => set({ tvLayout }),
   setPick: (pick) => set({ pick }),
   setGridLines: (gridLines) => set({ gridLines }),
+  ask: (asked) => set({ asked }),
 }))
+
+/**
+ * The pane the focus goes back to (Up or Back from the chart tools, Back from the top bar): the
+ * one native last asked for, else the page's active pane.
+ */
+export const homePane = (s: Pick<GridState, 'asked' | 'active'>): string | null =>
+  s.asked ?? s.active
 
 /** What the chart tools' Grid lines says: the TV's choice, else what the page shows, else on. */
 export const gridLinesOn = (s: Pick<GridState, 'gridLines' | 'linesShown'>): boolean =>

@@ -69,5 +69,5 @@ export const spacing = { safeX: 48, safeY: 27, xs: 4, sm: 8, md: 16, lg: 24, xl:
 /** Type sizes in sp, set for a 10-foot view. */
 export const type = { title: 34, heading: 26, body: 20, caption: 16, code: 44 } as const
 
-/** The focus ring: 3 dp, and the focused element grows to 1.05. */
-export const focus = { ringWidth: 3, scale: 1.05 } as const
+/** The focus ring: 3 dp, and the focused element grows to 1.05 over 150 ms (design 5.0). */
+export const focus = { ringWidth: 3, scale: 1.05, growMs: 150 } as const

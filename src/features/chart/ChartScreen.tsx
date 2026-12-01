@@ -11,10 +11,11 @@
 // Task 8 (rulings M2-R16, M2-R17): the remote (useRemote) enters a pane on Select, where the arrows
 // scroll and zoom it, and Back always goes one step back. Under the chart, the chart tools (Zoom in,
 // Zoom out, Reset view, Grid lines) act on the active pane, and under them one hint line says what
-// the keys do where the focus is.
+// the keys do where the focus is. Up from the tools goes to the home pane's overlay (the pane the
+// focus came from), which each tool names as its native Up (fix round 1).
 import { useRouter } from 'expo-router'
 import { type JSX, useCallback, useEffect, useMemo, useState } from 'react'
-import { type LayoutChangeEvent, StyleSheet, View } from 'react-native'
+import { type HostInstance, type LayoutChangeEvent, StyleSheet, View } from 'react-native'
 import { useChartSync } from '~/core/chartsync/contract'
 import { useScreenActive } from '~/core/realtime/useScreenActive'
 import { DomHost } from '~/dom/bridge/DomHost'
@@ -28,10 +29,10 @@ import { ChartToolbar } from './ChartToolbar'
 import { type GridControls, GridControlsContext } from './controls'
 import { CHART_COPY, HINT_COPY, TIMEOUT_COPY } from './copy'
 import { GridDom } from './entry'
-import { useGridStore } from './gridStore'
+import { homePane, useGridStore } from './gridStore'
 import { LayoutMenu } from './LayoutMenu'
 import { PANE_NOTICE_HEIGHT, PaneNotice, usePaneProblem } from './PaneNotice'
-import { PaneOverlay } from './PaneOverlay'
+import { PaneOverlay, type PaneViewListener } from './PaneOverlay'
 import type { RemoteEffect } from './remote'
 import { TopBar } from './TopBar'
 import { useGridPage } from './useGridPage'
@@ -58,6 +59,19 @@ export function ChartScreen(): JSX.Element {
    */
   const [paneFocus, setPaneFocus] = useState(0)
   const paneFocusBack = useCallback(() => setPaneFocus((n) => n + 1), [])
+  /** Each pane overlay's view on screen, by pane: the chart tools name the home pane's as Up. */
+  const [paneViews, setPaneViews] = useState<Readonly<Record<string, HostInstance>>>({})
+  const onPaneView = useCallback<PaneViewListener>(
+    (pane, view, mounted) =>
+      setPaneViews((v) => {
+        if (mounted) return v[pane] === view ? v : { ...v, [pane]: view }
+        if (v[pane] !== view) return v
+        const { [pane]: _gone, ...rest } = v
+        return rest
+      }),
+    [],
+  )
+  const home = useGridStore(homePane)
   /** The active pane's notice shows: the pane overlays start under it. */
   const notice = usePaneProblem() !== null && page.phase === 'ready'
   const shown = page.phase === 'loading' || page.phase === 'ready'
@@ -142,6 +156,7 @@ export function ChartScreen(): JSX.Element {
                   onEnter={remote.enter}
                   onEnteredPress={() => remote.press('select')}
                   onPaneFocus={remote.paneFocus}
+                  onPaneView={onPaneView}
                 />
                 {notice ? (
                   <PaneNotice
@@ -163,7 +178,12 @@ export function ChartScreen(): JSX.Element {
             )}
             {menu ? <LayoutMenu onClose={closeMenu} /> : null}
           </View>
-          {shown ? <ChartToolbar onFocus={remote.toolbarFocus} /> : null}
+          {shown ? (
+            <ChartToolbar
+              onFocus={remote.toolbarFocus}
+              up={home === null ? null : (paneViews[home] ?? null)}
+            />
+          ) : null}
           <Text
             testID="chart-hint"
             variant="caption"

@@ -106,6 +106,24 @@ jest.mock('~/dom/bridge/DomHost', () => {
 })
 // The page's own code runs in the dom project; here it is never loaded.
 jest.mock('./entry', () => ({ GridDom: () => null }))
+/**
+ * Native view tags, as Android's focus engine names views (`nextFocusUp`): the test renderer has
+ * none, so each view gets its own number here, kept with the testID it was made with.
+ */
+const mockTags = { next: 1, of: new WeakMap<object, number>(), ids: new Map<number, string>() }
+jest.mock('~/ui/tv/nativeTag', () => ({
+  nativeTag: (view: unknown) => {
+    if (view === null || view === undefined) return undefined
+    const v = view as { props?: { testID?: string } }
+    let tag = mockTags.of.get(v)
+    if (tag === undefined) {
+      tag = mockTags.next++
+      mockTags.of.set(v, tag)
+      mockTags.ids.set(tag, String(v.props?.testID))
+    }
+    return tag
+  },
+}))
 
 // Tuesday 2026-12-01, 09:30 IST: NSE is open.
 const T0 = Date.UTC(2026, 11, 1, 4, 0)
@@ -784,9 +802,12 @@ describe('the grid of four (task 7)', () => {
     await fireEvent(screen.getByTestId('pane-overlay-p3'), 'focus')
     await settle()
     expect(commands()).toEqual([{ op: 'focus', pane: 'p3' }])
-    // the page says p3 is active; focus on the pane already active posts nothing
+    // the page says p3 is active; focus on the pane already active posts nothing. The overlays'
+    // preferred flags stay as they were made: on the TV a flag turning true is a requestFocus
+    // (task 8 fix round 1)
     await event({ name: 'active', id: 'p3' })
-    expect(screen.getByTestId('pane-overlay-p3').props.hasTVPreferredFocus).toBe(true)
+    expect(screen.getByTestId('pane-overlay-p3').props.hasTVPreferredFocus).toBe(false)
+    expect(screen.getByTestId('pane-overlay-p1').props.hasTVPreferredFocus).toBe(true)
     await fireEvent(screen.getByTestId('pane-overlay-p3'), 'focus')
     await fireEvent(screen.getByTestId('pane-overlay-p0'), 'focus')
     await settle()
@@ -1237,6 +1258,21 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
   const hint = () => text('chart-hint')
   const overlayIds = () =>
     screen.queryAllByTestId(/^pane-overlay-/).map((n) => String(n.props.testID))
+  const TOOLS = ['chart-tool-zoom-in', 'chart-tool-zoom-out', 'chart-tool-reset', 'chart-tool-grid']
+  /** The view a control names as its native Up (Android's nextFocusUp), by its testID. */
+  const upOf = (id: string) =>
+    mockTags.ids.get(screen.getByTestId(id).props.nextFocusUp as number) ?? null
+  /** Each pane overlay's preferred flag (on the TV a flag turning true is a requestFocus). */
+  const preferredFlags = () =>
+    Object.fromEntries(
+      ['p0', 'p1', 'p2', 'p3'].map((id) => [
+        id,
+        screen.getByTestId(`pane-overlay-${id}`).props.hasTVPreferredFocus === true,
+      ]),
+    )
+  /** No flag went from false to true between two looks. */
+  const noneTurnedOn = (before: Record<string, boolean>, after: Record<string, boolean>) =>
+    Object.keys(before).filter((id) => !before[id] && after[id])
 
   /** Every Back listener, as Android keeps them: the newest is asked first. */
   let backs: Array<() => boolean | null | undefined>
@@ -1519,11 +1555,12 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     // whichever bottom-row pane Down comes from, and the focus stays in its row
     const row = screen.getByTestId('chart-toolbar')
     expect(row.props).toMatchObject({
-      trapFocusUp: true,
       trapFocusDown: true,
       trapFocusLeft: true,
       trapFocusRight: true,
     })
+    // Up leaves the row: a trap would keep the focus search inside it, past each tool's Up
+    expect(row.props.trapFocusUp).toBeFalsy()
     expect(Object.assign({}, ...[row.props.style].flat(9))).toMatchObject({
       flexDirection: 'row',
       alignSelf: 'stretch',
@@ -1532,16 +1569,13 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     await fireEvent(screen.getByTestId('chart-tool-zoom-in'), 'blur')
     await fireEvent(screen.getByTestId('chart-tool-reset'), 'focus')
     expect(hint()).toBe(HINT_COPY.toolbar)
-    // Up: p3, which it came from, takes the focus back
+    // Up: every tool names p3's overlay, which it came from, as its native Up, so the focus engine
+    // takes it there; the remote leaves the overlays as they are
+    expect(TOOLS.map(upOf)).toEqual(TOOLS.map(() => 'pane-overlay-p3'))
     const overlay = screen.getByTestId('pane-overlay-p3')
     await tv('up')
-    expect(screen.getByTestId('pane-overlay-p3')).not.toBe(overlay)
-    expect(screen.getByTestId('pane-overlay-p3').props.hasTVPreferredFocus).toBe(true)
-    expect(
-      ['p0', 'p1', 'p2'].map(
-        (id) => screen.getByTestId(`pane-overlay-${id}`).props.hasTVPreferredFocus,
-      ),
-    ).toEqual([false, false, false])
+    expect(screen.getByTestId('pane-overlay-p3')).toBe(overlay)
+    await fireEvent(screen.getByTestId('chart-tool-reset'), 'blur')
     await fireEvent(screen.getByTestId('pane-overlay-p3'), 'focus')
     expect(hint()).toBe(HINT_COPY.grid)
     // Back from the tools does the same
@@ -1608,6 +1642,120 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     expect((pushes(GRID_TOPICS.init) as GridInit[])[0]?.gridLines).toBe(false)
     await ready({ ...READY, panes: FOUR })
     expect(text('chart-tool-grid')).toBe('Grid lines: Off')
+  })
+
+  test("Up from the chart tools in 1 x 1 returns to the pane: each tool names the pane's view as its Up (fix round 1)", async () => {
+    // the chart's one pane, the active one, before any focus and after it
+    await setup()
+    await open()
+    await load()
+    await ready()
+    await hostLaidOut()
+    await event({
+      name: 'layout',
+      cells: [{ id: 'p0', x: 0, y: 0, w: 1728, h: 884 }],
+      maximized: null,
+      viewport: VIEWPORT,
+    })
+    expect(TOOLS.map(upOf)).toEqual(TOOLS.map(() => 'pane-overlay-p0'))
+    await focusPane('p0')
+    await fireEvent(screen.getByTestId('chart-tool-reset'), 'focus')
+    expect(hint()).toBe('OK: apply · Up: back to the chart')
+    expect(TOOLS.map(upOf)).toEqual(TOOLS.map(() => 'pane-overlay-p0'))
+    expect(screen.getByTestId('chart-toolbar').props.trapFocusUp).toBeFalsy()
+    // Back makes the overlay again: the tools name the new view
+    const old = screen.getByTestId('chart-tool-reset').props.nextFocusUp
+    expect(await pressBack()).toBe(true)
+    expect(screen.getByTestId('chart-tool-reset').props.nextFocusUp).not.toBe(old)
+    expect(TOOLS.map(upOf)).toEqual(TOOLS.map(() => 'pane-overlay-p0'))
+  })
+
+  test('Up from the chart tools in 2 x 2 returns to the pane it came from, even before the page has made it active (fix round 1)', async () => {
+    await readyOnFour('p0')
+    expect(TOOLS.map(upOf)).toEqual(TOOLS.map(() => 'pane-overlay-p0'))
+    await focusPane('p3')
+    expect(TOOLS.map(upOf)).toEqual(TOOLS.map(() => 'pane-overlay-p3'))
+    await fireEvent(screen.getByTestId('pane-overlay-p2'), 'focus')
+    await settle()
+    expect(TOOLS.map(upOf)).toEqual(TOOLS.map(() => 'pane-overlay-p2'))
+  })
+
+  test('the tools and the top bar look pressable at rest: a rounded pill with a soft fill and edge; focused, the large ring (fix round 1)', async () => {
+    await readyOnFour('p0')
+    const look = (id: string) =>
+      Object.assign({}, ...[screen.getByTestId(id).props.style].flat(9)) as Record<string, unknown>
+    for (const id of [...TOOLS, 'top-layout', 'top-settings']) {
+      expect([id, look(id)]).toEqual([
+        id,
+        expect.objectContaining({
+          borderRadius: 999,
+          backgroundColor: tokens.dark.secondary,
+          borderWidth: 3,
+          borderColor: tokens.dark.border,
+        }),
+      ])
+    }
+    for (const id of ['chart-tool-grid', 'top-settings']) {
+      await fireEvent(screen.getByTestId(id), 'focus')
+      expect(look(id)).toMatchObject({
+        borderRadius: 999,
+        backgroundColor: tokens.dark.secondary,
+        borderColor: tokens.dark.primary,
+      })
+      await fireEvent(screen.getByTestId(id), 'blur')
+    }
+  })
+
+  test("a late 'active' never pulls the focus back out of the tools or the top bar: an overlay's preferred flag is decided as it is made (fix round 1)", async () => {
+    await readyOnFour('p0')
+    // Down, Down quickly from p0: p2, then Zoom in, and only then the page's 'active: p2'
+    await fireEvent(screen.getByTestId('pane-overlay-p2'), 'focus')
+    await fireEvent(screen.getByTestId('pane-overlay-p2'), 'blur')
+    await fireEvent(screen.getByTestId('chart-tool-zoom-in'), 'focus')
+    // OK there acts on the pane the focus came from, not the page's last active one
+    await press('chart-tool-zoom-in')
+    expect(commands().slice(-2)).toEqual([
+      { op: 'focus', pane: 'p2' },
+      { op: 'zoom', pane: 'p2', dir: 1 },
+    ])
+    let before = preferredFlags()
+    await event({ name: 'active', id: 'p2' })
+    expect(noneTurnedOn(before, preferredFlags())).toEqual([])
+    expect(hint()).toBe(HINT_COPY.toolbar)
+    // Back before the page answers a move: the pane the focus came from, not the page's last
+    await fireEvent(screen.getByTestId('chart-tool-zoom-in'), 'blur')
+    await fireEvent(screen.getByTestId('pane-overlay-p3'), 'focus')
+    await fireEvent(screen.getByTestId('pane-overlay-p3'), 'blur')
+    await fireEvent(screen.getByTestId('chart-tool-grid'), 'focus')
+    expect(await pressBack()).toBe(true)
+    expect(preferredFlags()).toEqual({ p0: false, p1: false, p2: false, p3: true })
+    await fireEvent(screen.getByTestId('pane-overlay-p3'), 'focus')
+    before = preferredFlags()
+    await event({ name: 'active', id: 'p3' })
+    expect(preferredFlags()).toEqual(before)
+
+    // Menu right after moving to a pane: Layout takes the focus, and the late answer leaves it there
+    await fireEvent(screen.getByTestId('pane-overlay-p3'), 'blur')
+    await fireEvent(screen.getByTestId('pane-overlay-p1'), 'focus')
+    await settle()
+    await tv('menu')
+    await fireEvent(screen.getByTestId('pane-overlay-p1'), 'blur')
+    await fireEvent(screen.getByTestId('top-layout'), 'focus')
+    before = preferredFlags()
+    await event({ name: 'active', id: 'p1' })
+    expect(noneTurnedOn(before, preferredFlags())).toEqual([])
+    expect(screen.getByTestId('top-layout').props.hasTVPreferredFocus).toBe(true)
+    expect(hint()).toBe(HINT_COPY.topBar)
+
+    // Up, Up quickly from p2 to the top bar (through p0), and then the late answer
+    await fireEvent(screen.getByTestId('top-layout'), 'blur')
+    await fireEvent(screen.getByTestId('pane-overlay-p0'), 'focus')
+    await fireEvent(screen.getByTestId('pane-overlay-p0'), 'blur')
+    await fireEvent(screen.getByTestId('top-settings'), 'focus')
+    before = preferredFlags()
+    await event({ name: 'active', id: 'p0' })
+    expect(noneTurnedOn(before, preferredFlags())).toEqual([])
+    expect(hint()).toBe(HINT_COPY.topBar)
   })
 
   test('Reload in the pane notice takes the focus only when the screen is active, no menu is open and the focus is on a pane or nowhere', async () => {

@@ -3,38 +3,51 @@
 // line, in plain words. The remote's arrows inside a pane stay as shortcuts; these are the visible
 // way (ruling M2-R16).
 // - Zoom in, Zoom out and Reset view act on the active pane (the highlighted one; the only one in
-//   1 x 1): `zoom` about its right edge, `fit` back to the web's first view.
+//   1 x 1): `zoom` about its right edge, `fit` back to the web's first view. The active pane as
+//   native knows it (gridStore `homePane`): the one the focus came from, even before the page's
+//   `active` answer arrives (fix round 1), else the page's, else the first.
 // - Grid lines says what the chart shows and switches every pane's lines at once; the choice is
 //   kept on the TV for the profile (ruling M2-R12) and every later page is built with it.
 // - Until the chart is ready the tools do nothing, as the Layout menu.
 // - The row is one focus guide across the chart's width. Down from any bottom-row pane enters it
-//   at Zoom in (its destination); the focus stays in the row (Left and Right move along it), and
-//   Up or Back hand it back to the pane it came from (the screen's remote).
+//   at Zoom in (its destination); Down, Left and Right keep the focus in the row (Left and Right
+//   move along it). Up is not trapped: every tool names the view of the pane the focus came from
+//   (`up`, the screen's) as its native Up, so Android's focus engine takes it straight back there
+//   on the key down (fix round 1: a trap kept the focus search inside the row, and the remote's
+//   own Up never came, so Up did nothing on the TV). Back hands it back too (the screen's remote).
+// - Each tool is a TvButton: a pill that reads as a button before it has the focus (fix round 1).
 import { useState } from 'react'
 import { type HostInstance, StyleSheet, TVFocusGuideView } from 'react-native'
 import { useServices } from '~/core/services/services'
 import type { GridCommand } from '~/dom/bridge/protocol'
-import { Text } from '~/ui/Text'
 import { spacing } from '~/ui/tokens'
-import { Focusable } from '~/ui/tv/Focusable'
+import { nativeTag } from '~/ui/tv/nativeTag'
+import { TvButton } from '~/ui/tv/TvButton'
 import { useGridControls } from './controls'
 import { TOOL_COPY } from './copy'
 import { saveGridLines } from './gridLines'
-import { activePane, gridLinesOn, useGridStore } from './gridStore'
+import { gridLinesOn, homePane, useGridStore } from './gridStore'
 
 /** The row's height in dp: one line of body text in a button with its focus ring. */
 export const TOOLBAR_HEIGHT = 44
 
-export function ChartToolbar({ onFocus }: { onFocus?: () => void }) {
+export function ChartToolbar({
+  onFocus,
+  up = null,
+}: {
+  onFocus?: () => void
+  /** The view of the pane the focus came from (its overlay), where Up goes; null: the nearest. */
+  up?: HostInstance | null
+}) {
   const controls = useGridControls()
   const { storage } = useServices()
-  const pane = useGridStore(activePane)
+  const pane = useGridStore((s) => homePane(s) ?? s.order[0] ?? null)
   const lines = useGridStore(gridLinesOn)
   const [first, setFirst] = useState<HostInstance | null>(null)
 
   const forPane = (c: (pane: string) => GridCommand) => {
     if (controls === null || !controls.ready || pane === null) return
-    controls.post(c(pane.id))
+    controls.post(c(pane))
   }
   const toggleLines = () => {
     if (controls === null || !controls.ready) return
@@ -44,49 +57,46 @@ export function ChartToolbar({ onFocus }: { onFocus?: () => void }) {
     controls.post({ op: 'gridLines', on: next })
   }
 
+  const upTag = nativeTag(up)
+
   return (
     <TVFocusGuideView
       testID="chart-toolbar"
       destinations={first === null ? undefined : [first]}
-      trapFocusUp
       trapFocusDown
       trapFocusLeft
       trapFocusRight
       style={styles.row}
     >
-      <Focusable
+      <TvButton
         ref={setFirst}
         testID="chart-tool-zoom-in"
+        label={TOOL_COPY.zoomIn}
+        nextFocusUp={upTag}
         onFocus={onFocus}
         onPress={() => forPane((id) => ({ op: 'zoom', pane: id, dir: 1 }))}
-        style={styles.tool}
-      >
-        <Text>{TOOL_COPY.zoomIn}</Text>
-      </Focusable>
-      <Focusable
+      />
+      <TvButton
         testID="chart-tool-zoom-out"
+        label={TOOL_COPY.zoomOut}
+        nextFocusUp={upTag}
         onFocus={onFocus}
         onPress={() => forPane((id) => ({ op: 'zoom', pane: id, dir: -1 }))}
-        style={styles.tool}
-      >
-        <Text>{TOOL_COPY.zoomOut}</Text>
-      </Focusable>
-      <Focusable
+      />
+      <TvButton
         testID="chart-tool-reset"
+        label={TOOL_COPY.reset}
+        nextFocusUp={upTag}
         onFocus={onFocus}
         onPress={() => forPane((id) => ({ op: 'fit', pane: id }))}
-        style={styles.tool}
-      >
-        <Text>{TOOL_COPY.reset}</Text>
-      </Focusable>
-      <Focusable
+      />
+      <TvButton
         testID="chart-tool-grid"
+        label={TOOL_COPY.gridLines(lines)}
+        nextFocusUp={upTag}
         onFocus={onFocus}
         onPress={toggleLines}
-        style={styles.tool}
-      >
-        <Text>{TOOL_COPY.gridLines(lines)}</Text>
-      </Focusable>
+      />
     </TVFocusGuideView>
   )
 }
@@ -99,5 +109,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
   },
-  tool: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
 })

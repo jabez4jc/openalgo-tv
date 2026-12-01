@@ -211,7 +211,10 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   price scale on auto). Grid lines switches every pane's lines at once; the choice is kept on the TV for the signed-in
   profile (ruling M2-R12), and every page is built with it before its first paint. Without a choice each pane keeps
   the web's lines. Down from a bottom-row pane reaches Zoom in, Left and Right move along the row, and Up or Back
-  returns to the pane. The arrows inside a pane stay as shortcuts.
+  returns to the pane. The arrows inside a pane stay as shortcuts. Up is the focus engine's own: each tool names the
+  overlay of the pane the focus came from as its native Up (`nextFocusUp`), and the row traps Down, Left and Right
+  only. The tools and the top bar's items are pills with the theme's soft fill and edge, so they read as buttons
+  before they have the focus (Task 8 fix round 1, from the owner's TV).
 - **The hint line** under the tools (ruling M2-R16): in the grid "OK: open chart · Down: chart tools · Up: top bar";
   inside a pane "Left and Right scroll, Up and Down zoom, Select for the menu, Back to leave"; on the tools
   "OK: apply · Up: back to the chart".
@@ -307,6 +310,13 @@ The WebView never takes D-pad focus on its own: it is patched non-focusable. Nat
 - **Overlays.** In the grid, a transparent focusable overlay sits on each cell rectangle the page reports, scaled by the
   host width over the page width. The Android focus engine moves between them, and Up from the top row reaches the top
   bar. The overlays do not grow when focused; the focus ring is 3 dp.
+- **Keys.** The remote reaches the chart as key downs: react-native-tvos sends `useTVEventHandler` a key's up only
+  unless `ReactFeatureFlags.enableKeyDownEvents` is set, which the app's config plugin does in `MainApplication`
+  (`plugins/withKeyDownEvents.js`); the reducer takes the key down and ignores the key up. A held key is one key
+  down, then the library's `long*` events, which the chart does not use.
+- **Preferred focus.** A pane overlay's preferred flag is decided once, as the overlay is made (the pane the focus was
+  last on, else the active one): on the TV a flag that turns true later takes the focus, and the page's `active`
+  arrives a bridge round trip after the focus has moved on.
 - **The focus trap.** Select enters a pane: a focus guide traps all four directions, and a pure reducer turns keys into
   commands. The page applies pan and zoom as pure range functions, and fetches older history with the data controller's
   `loadMore()`, one page request per pane at a time; an older page that fails is that pane's `error`. Fit (and the

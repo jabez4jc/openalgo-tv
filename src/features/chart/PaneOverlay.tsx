@@ -1,13 +1,19 @@
 // The focus targets over the chart (TV design 6.2): the WebView never takes focus, so a
 // transparent focusable sits on each cell the page reports, scaled from the page's CSS pixels to
 // the host (overlay.ts). The Android focus engine moves between them, and Up from the top row
-// reaches the top bar. The active pane's overlay is the preferred one; a focus that lands on
-// another pane makes that pane active on the page. Before the page reports its cells (and before
-// the host is laid out), one overlay covers the whole chart and holds the screen's first focus.
-// Overlays do not grow when focused (the ring stays on the cell's edge). A new `focusKey` makes the
-// overlays again, and the active pane's, as the preferred one, takes the focus: the pane notice's
-// Reload went while it had it (task 7b), or Up or Back from the top bar or the chart tools asked
-// for the pane again (task 8).
+// reaches the top bar. A focus that lands on a pane asks the page to make that pane active.
+// Before the page reports its cells (and before the host is laid out), one overlay covers the
+// whole chart and holds the screen's first focus. Overlays do not grow when focused (the ring
+// stays on the cell's edge).
+// Which overlay is preferred is decided once, as it is made (task 8 fix round 1): the home pane's
+// (gridStore `homePane`: the one native last asked for, else the page's active one). A preferred
+// flag that turned true later would be a requestFocus on the TV (react-native-tvos sets it on each
+// false-to-true change), and the page's `active` comes a bridge round trip after the focus moved:
+// it pulled the focus back out of the chart tools or the top bar. A new `focusKey` makes the
+// overlays again, and the home pane's takes the focus: the pane notice's Reload went while it had
+// it (task 7b), or Back from the top bar or the chart tools asked for the pane again (task 8).
+// Maximize and restore keep a pane's overlay as it was made. `onPaneView` hears each overlay's
+// view come and go, so the chart tools can name it as their Up.
 // While the notice shows, `insetTop` (its height) starts the overlays under it: Android's focus
 // search takes a view as below another only if it lies lower, so an overlay that held Reload's
 // rect could not be reached from Reload with Down (task 7b, fix round 1).
@@ -16,14 +22,17 @@
 // alone is focusable here, as one view inside a focus guide that traps all four directions, so the
 // remote's arrows scroll and zoom it instead of moving the focus. Select on it is `onEnteredPress`
 // (the pane menu, task 9); Back leaves it (the screen's remote).
-import { useEffect, useRef } from 'react'
-import { StyleSheet, TVFocusGuideView } from 'react-native'
+import { useCallback, useState } from 'react'
+import { type HostInstance, StyleSheet, TVFocusGuideView, type ViewStyle } from 'react-native'
 import { Focusable } from '~/ui/tv/Focusable'
 import { useGridControls } from './controls'
-import { useGridStore } from './gridStore'
+import { homePane, useGridStore } from './gridStore'
 import { type OverlayRect, overlayRects } from './overlay'
 
 const nothing = () => {}
+
+/** A pane overlay's view came (`mounted`) or went. */
+export type PaneViewListener = (pane: string, view: HostInstance, mounted: boolean) => void
 
 export function PaneOverlay({
   host,
@@ -33,6 +42,7 @@ export function PaneOverlay({
   onEnter = nothing,
   onEnteredPress = nothing,
   onPaneFocus = nothing,
+  onPaneView = nothing,
 }: {
   host: { width: number; height: number } | null
   focusKey?: number
@@ -46,16 +56,13 @@ export function PaneOverlay({
   onEnteredPress?: () => void
   /** A pane's overlay (or the entered pane's view) took the focus. */
   onPaneFocus?: (pane: string) => void
+  /** A pane overlay's view came or went (a stable function: a new one remakes the refs). */
+  onPaneView?: PaneViewListener
 }) {
   const cells = useGridStore((s) => s.cells)
   const viewport = useGridStore((s) => s.viewport)
-  const active = useGridStore((s) => s.active)
+  const home = useGridStore(homePane)
   const controls = useGridControls()
-  // The pane the page has active, or the one native last asked for: a focus there asks nothing.
-  const asked = useRef<string | null>(active)
-  useEffect(() => {
-    asked.current = active
-  }, [active])
 
   const rects = host !== null && viewport !== null ? overlayRects(cells, viewport, host) : []
   /** A cell's place, under the notice when it shows. */
@@ -105,26 +112,67 @@ export function PaneOverlay({
   }
   const onFocus = (pane: string) => {
     onPaneFocus(pane)
-    if (pane === asked.current) return
-    asked.current = pane
+    // the pane the page has active, or the one native last asked for: a focus there asks nothing
+    const s = useGridStore.getState()
+    if (pane === homePane(s)) return
+    s.ask(pane)
     controls?.post({ op: 'focus', pane })
   }
   return (
     <>
       {rects.map((r) => (
-        <Focusable
+        <PaneCell
           key={`${r.id}:${focusKey}`}
-          testID={`pane-overlay-${r.id}`}
-          preferred={r.id === active}
-          grow={false}
-          onPress={() => onEnter(r.id)}
-          onFocus={() => onFocus(r.id)}
-          style={[styles.cell, placed(r)]}
-        >
-          {null}
-        </Focusable>
+          pane={r.id}
+          home={r.id === home}
+          onEnter={onEnter}
+          onFocus={onFocus}
+          onView={onPaneView}
+          style={placed(r)}
+        />
       ))}
     </>
+  )
+}
+
+/** One pane's overlay, preferred or not as it is made, never after. */
+function PaneCell({
+  pane,
+  home,
+  onEnter,
+  onFocus,
+  onView,
+  style,
+}: {
+  pane: string
+  /** This is the home pane as the overlay is made. */
+  home: boolean
+  onEnter: (pane: string) => void
+  onFocus: (pane: string) => void
+  onView: PaneViewListener
+  style: ViewStyle
+}) {
+  const [preferred] = useState(home)
+  const ref = useCallback(
+    (view: HostInstance | null) => {
+      if (view === null) return
+      onView(pane, view, true)
+      return () => onView(pane, view, false)
+    },
+    [pane, onView],
+  )
+  return (
+    <Focusable
+      ref={ref}
+      testID={`pane-overlay-${pane}`}
+      preferred={preferred}
+      grow={false}
+      onPress={() => onEnter(pane)}
+      onFocus={() => onFocus(pane)}
+      style={[styles.cell, style]}
+    >
+      {null}
+    </Focusable>
   )
 }
 

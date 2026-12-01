@@ -76,12 +76,6 @@ describe('each key in each place (Review Focus 3)', () => {
       { commands: [], effect: 'focusPane', handled: true },
     ],
     [
-      'toolbar: Up returns to the pane it came from',
-      toolbar,
-      'up',
-      { commands: [], effect: 'focusPane', handled: true },
-    ],
-    [
       'grid: Menu reaches the top bar',
       grid('p1'),
       'menu',
@@ -103,7 +97,9 @@ describe('each key in each place (Review Focus 3)', () => {
     },
   )
 
-  test.each<RemoteKey>(['left', 'right', 'down', 'select'])(
+  // Up from the tools is the focus engine's too: each tool names the pane it came from as its
+  // native Up (ChartToolbar), so the remote must not make the overlays again under that move.
+  test.each<RemoteKey>(['up', 'left', 'right', 'down', 'select'])(
     "top bar and toolbar: %s is the focus engine's or the button's",
     (key) => {
       for (const s of [topBar, toolbar]) {

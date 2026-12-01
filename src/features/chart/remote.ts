@@ -8,8 +8,9 @@
 //   menu, Play/Pause toggles the pane's full screen, Back leaves to the grid.
 // - The top bar (and the pane notice's Reload, which sits above the chart): Back returns the focus
 //   to the pane.
-// - The chart tools: Up and Back return the focus to the pane it came from; along the row the
-//   focus engine moves.
+// - The chart tools: Back returns the focus to the pane it came from. Up is the focus engine's:
+//   each tool names that pane's view as its native Up (ChartToolbar), so the focus moves on the
+//   key down with no round through here; along the row the focus engine moves too.
 import type { GridCommand } from '~/dom/bridge/protocol'
 
 export type RemoteKey = 'up' | 'down' | 'left' | 'right' | 'select' | 'back' | 'playPause' | 'menu'
@@ -104,7 +105,7 @@ export function onRemoteKey(s: RemoteState, key: RemoteKey): RemoteResult {
     case 'topBar':
       return key === 'back' ? done(s, [], 'focusPane') : passOn(s)
     case 'toolbar':
-      if (key === 'back' || key === 'up') return done(s, [], 'focusPane')
+      if (key === 'back') return done(s, [], 'focusPane')
       if (key === 'menu') return done(s, [], 'focusTopBar')
       return passOn(s)
   }

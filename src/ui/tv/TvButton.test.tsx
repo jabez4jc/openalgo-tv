@@ -1,0 +1,93 @@
+// A button on the TV (design 5.0, "beautiful, and even kids can handle it"): before it has the
+// focus it already looks like something to press, a rounded pill with a soft fill and edge from
+// the theme, its words readable in light and dark; focused, the large ring and the gentle grow.
+import { fireEvent, render, screen } from '@testing-library/react-native'
+import { Animated, StyleSheet } from 'react-native'
+import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
+import { ThemeProvider } from '../theme'
+import { tokens } from '../tokens'
+import { TvButton } from './TvButton'
+
+const flat = (el: { props: { style?: unknown } }) =>
+  StyleSheet.flatten(el.props.style as never) as Record<string, unknown>
+
+beforeEach(() => usePrefs.setState(PREFS_DEFAULTS))
+afterEach(() => jest.restoreAllMocks())
+
+/** WCAG relative luminance of a #rrggbb colour. */
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const v = Number.parseInt(hex.slice(i, i + 2), 16) / 255
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * (r as number) + 0.7152 * (g as number) + 0.0722 * (b as number)
+}
+const contrast = (a: string, b: string) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number]
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+describe.each(['dark', 'light'] as const)('%s', (scheme) => {
+  const c = tokens[scheme]
+  beforeEach(() => usePrefs.setState({ ...PREFS_DEFAULTS, theme: scheme }))
+  const show = () =>
+    render(
+      <ThemeProvider>
+        <TvButton testID="b" label="Zoom in" onPress={() => {}} />
+      </ThemeProvider>,
+    )
+
+  test('at rest: a rounded pill with a soft fill and edge, its words readable', async () => {
+    await show()
+    const pill = flat(screen.getByTestId('b'))
+    expect(pill).toMatchObject({
+      borderRadius: 999,
+      backgroundColor: c.secondary,
+      borderWidth: 3,
+      borderColor: c.border,
+    })
+    expect(pill.transform).toEqual([{ scale: 1 }])
+    const text = flat(screen.getByText('Zoom in'))
+    expect(text.color).toBe(c.secondaryForeground)
+    // the words on the fill read from 3 m (WCAG AA for body text is 4.5)
+    expect(contrast(text.color as string, c.secondary)).toBeGreaterThan(7)
+  })
+
+  test('focused: the large ring in the focus colour and the gentle grow to 1.05 over 150 ms', async () => {
+    const timing = jest.spyOn(Animated, 'timing')
+    await show()
+    await fireEvent(screen.getByTestId('b'), 'focus')
+    const pill = flat(screen.getByTestId('b'))
+    expect(pill).toMatchObject({
+      borderRadius: 999,
+      backgroundColor: c.secondary,
+      borderWidth: 3,
+      borderColor: c.primary,
+    })
+    expect(timing.mock.calls.map(([, o]) => [o.toValue, o.duration])).toEqual([[1.05, 150]])
+    await fireEvent(screen.getByTestId('b'), 'blur')
+    expect(flat(screen.getByTestId('b')).borderColor).toBe(c.border)
+  })
+})
+
+test('it passes on what a focus target needs: preferred, onFocus, Select, the view Up goes to', async () => {
+  const onPress = jest.fn()
+  const onFocus = jest.fn()
+  await render(
+    <TvButton
+      testID="b"
+      label="Layout"
+      preferred
+      nextFocusUp={7}
+      onFocus={onFocus}
+      onPress={onPress}
+    />,
+  )
+  const b = screen.getByTestId('b')
+  expect(b.props.hasTVPreferredFocus).toBe(true)
+  expect(b.props.nextFocusUp).toBe(7)
+  await fireEvent(b, 'focus')
+  await fireEvent.press(b)
+  expect(onFocus).toHaveBeenCalledTimes(1)
+  expect(onPress).toHaveBeenCalledTimes(1)
+})
