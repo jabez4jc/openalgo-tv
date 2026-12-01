@@ -710,3 +710,42 @@ Written for the TV (not a copy):
 
 Not copied, on purpose: the rest of the phone's `src/features/optionchain/model.ts` (Task 7 takes what the TV's chain
 needs; the order ticket's `legTicket`, `ticketPrice` and `ticketCaption` are never copied).
+
+## The option chain's data: expiries, the chain poll and the live leg merge (milestone 3, task 7)
+
+The option chain reads the underlying's expiries and the shown expiry's chain as the phone does, with the server's
+Greeks (`with_greeks`), and merges a leg's tick into its row with the phone's `mergeLeg` and `mergeRow`. The TV
+reprices nothing (TV design 5.4: the web's Black-76 engine is not in the phone's git), so the phone's repricing is left
+out, and the chain's reads are the TV's own (no TanStack Query). For each path below, the tree at `77b8a83` is the same
+as at the v0.2.0 merge `c1963f7` and at mobile HEAD `f085058`. The phone needs none of these changes: the copies are
+unchanged or partial, and the test helper's `greeks` reply is the TV's, since the phone computes its own Greeks.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/market/options/schemas.ts` | `77b8a83` | `src/market/options/schemas.ts` | Unchanged (`ExpirySchema`, `OptionChainSchema`, `OptionChain`, `ChainRow`, `ChainLeg`). |
+| `src/market/options/expiry.ts` | `77b8a83` | `src/market/options/expiry.ts` | Unchanged (`EXPIRY_CUTOFF_IST`, `toDdmmmyy`, `toDashed`, `expiryInstantMs`, `serverYears`, `parseOptionSymbol`, `optionsExchangeOf`). |
+| `src/market/options/expiry.test.ts` | `77b8a83` | `src/market/options/expiry.test.ts` | Partial copy, with a header (kept, unchanged: "cut-offs: NFO 15:30, CDS 12:30, MCX 23:30 IST", "an expiry that is not a calendar date has no instant", "expiries convert between DD-MMM-YY and DDMMMYY", "symbols parse: NIFTY28NOV2424000CE, USDINR28NOV2483.50CE, M&M28NOV241500PE, BAJAJ-AUTO…", "what parse_option_symbol refuses does not parse", "the options exchange of an underlying, as the services derive it", "serverYears floors at 1e-4 before the cut-off and is 0 after it"; left out with its `black76` and `test/helpers/golden` imports: "expiry day after the cut-off: every spot leg is null and withGreeksChain is all null (RF 1)"). |
+| `src/market/options/live.ts` | `77b8a83` | `src/market/options/live.ts` | Partial copy (`STRIKE_COUNTS`, `StrikeCount`, `DEFAULT_STRIKE_COUNT`, `CHAIN_REFRESH_LIVE_MS`, `QuoteOf`, `mergeLeg`, `mergeRow`, `underlyingOf`, `needsFutures`, with the private `roundToTick`, `legKey` and exchange sets), word for word; the header says what is left out, and the `./expiry` import names `toDdmmmyy` alone. Left out: `livePricing`, `priceRow`, `liveChain`, `chainExpiryTs`, `FORWARD_THROTTLE_MS`, `ChainPricing`, `LiveOptions`, the rate and the `@/lib/optionGreeks` import. |
+| `src/market/options/live.test.ts` | `77b8a83` | `src/market/options/live.test.ts` | Partial copy, with a header (kept: the three `underlyingOf` cases unchanged; "the strike counts, the refresh and the throttle are the web page’s" without the throttle line, renamed "the strike counts and the refresh are the web page’s"; "a tick replaces the LTP and the top of the book, rounded to the tick" under `describe('mergeRow')`, merging the ATM row through `mergeRow` (the call's tick, the put's leg kept as it is), its `mergeLeg` lines for a quote without depth and no quote unchanged. Left out with the repricing: the `chainExpiryTs` cases, "Greeks per leg from the mid, the forward from the ATM pair, t from the expiry", "a clock 3 minutes behind the server shortens t by those minutes", "each row priced alone equals the chain priced at once" and "an expired chain keeps the server's Greeks and forward; nothing is clamped"). |
+| `test/helpers/chains.ts` | `77b8a83` | `test/helpers/chains.ts` | Changed: `chainReply(s: ChainSpec & { greeks?: boolean })`. `greeks: true` gives every leg an `implied_volatility`, `delta`, `gamma`, `theta` and `vega`, smooth in the strike and rounded as the server rounds them (IV 2 dp, delta 4, gamma 6, theta 4, vega 4), and sets `greeks_included: true`. The phone does not need it: it computes its Greeks itself. |
+| `src/features/optionchain/model.ts` | `77b8a83` | `src/features/optionchain/model.ts` | Partial copy (`LadderRow`, `LadderItem`, `ladderItems`, `strikeId`, `maxOi`, `changePct`, `GREEKS`, `Greek`, `GREEK_LABEL`, `GREEK_DP`, `greekOf`, `expiryLabel`, `daysTo`, `expiryChip`, `refreshFailed`, `noStrikes`, `noExpiries`, `chainTotals`, `footerLine`), word for word, with `istTime` imported from `src/ui/clock.ts` (task 3b). New, the TV's: `chainEveryMs(live, network, open)` (30,000 ms live, `POLL_RATES.optionchain` otherwise, null while the options exchange is closed) and `nearestStrike(strikes, strike)` (the first of two as near). |
+| `src/market/optionChain.ts` | `77b8a83` | `src/market/options/target.ts` | Partial copy (`INDEX_OPTION_UNDERLYINGS`, and the private `listed`), word for word. |
+| `src/features/optionchain/model.ts` | `77b8a83` | `src/market/options/target.ts` | Partial copy (`UNDERLYING`, now exported, `ChainTarget`, `DEFAULT_TARGET`), word for word. |
+| `src/features/optionchain/optionchain.test.tsx` | `77b8a83` | `src/features/optionchain/model.test.ts` | Partial copy (one case, unchanged: "one live spot marks ATM, the money and its own place (ux OC-3)"); new cases for `chainEveryMs` and `nearestStrike`. |
+
+Written for the TV (not a copy):
+
+- `src/market/options/target.ts`'s `chainTargetOf(exchange, symbol)` and `pickerTargets(items)`, and
+  `target.test.ts`: which chain the active pane's symbol and the watchlist's rows open. `chainTargetOf` stands for the
+  phone's `optionChainTarget` (`src/market/optionChain.ts`) and its model's `targetOf`. The TV has no symbol master, so a
+  contract's underlying comes from its symbol (`derivativeOf`, task 3b), and an NSE stock opens its chain without a
+  check (the expiry read says when it has none).
+- `src/features/optionchain/useOptionChain.ts` and `useOptionChain.test.tsx`: the expiries, the chain at the shown
+  expiry (`strike_count` 10, `with_greeks` true), and its poll, a `custom` polling consumer at `chainEveryMs` while the
+  screen is active. It stands for the phone's `src/features/optionchain/hooks/useOptionChain.ts`, `useChainFeed.ts` and
+  `src/market/options/data.ts`, on TanStack Query there.
+
+Not copied, on purpose: the Black-76 engine (`black76.ts`, `engine.ts`, `greeksChain.ts`, `pyRound.ts` and their tests,
+and the web's `optionGreeks.ts`) and repricing (`livePricing`, `priceRow`, `liveChain`); the phone's chain screen and
+its components (Task 8 writes the TV's); the rest of the phone's `model.ts` (the order ticket's `legTicket`,
+`ticketPrice` and `ticketCaption` are never copied).
