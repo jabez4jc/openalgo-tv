@@ -187,12 +187,14 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   the chart's top edge, under the top bar, in the pane notice's place, says: an empty web setup, "Open the chart on
   OpenAlgo web once to bring its setup here"; a setup the TV could not fetch (still waiting, or a copy from earlier) or
   one that changed on the web, its sentence with a `Sync now` button; no Charts on this device or an app too old, its
-  sentence alone. "Could not fetch" means a read in this run gave no answer: while an app open's first read is still
-  out nothing has failed and nothing is said. A web layout larger than the grid cap says on the same line how much of
-  it shows: "Showing 4 of the 8 charts in your OpenAlgo web layout" (while the web layout, not one the TV picked, is on
-  screen). It never stacks with a pane's notice: the notice wins. Like the notice, it lies over the chart rather than
-  in the layout, so the chart never changes size as either comes or goes, and the pane overlays start under it so Down
-  from Sync now reaches the pane (task 9a fix round 1). (Task 10 adds Settings' chart setup row.)
+  sentence alone. "Could not fetch" means a read in this run gave no answer: while an app open's first read is still out
+  nothing has failed and nothing is said, on a TV that synced before and on one that never has (task 9a fix rounds 1 and
+  2). A web layout larger than the grid cap says on the same line how much of it shows: "Showing 4 of the 8 charts in
+  your OpenAlgo web layout" (while the web layout, not one the TV picked, is on screen). It never stacks with a pane's
+  notice: the notice wins. Like the notice, it lies over the chart rather than in the layout, so the chart never changes
+  size as either comes or goes, and the pane overlays start under it so Down from Sync now reaches the pane (task 9a fix
+  round 1); and like the notice it shows only over a chart that is ready, never over the loading cover or a chart that
+  cannot be shown (fix round 2). (Task 10 adds Settings' chart setup row.)
 - **The Layout picker** (owner, 2026-11-30): a Layout item in the top bar offers `web` (the web layout, the default),
   `1x1`, `2 side by side` (1 row, 2 columns), `2 stacked` (2 rows, 1 column), `1 + 2` (one large pane left, two stacked
   right) and `2x2`, never more than the grid cap (section 6.3). A picked layout is a TV change: it lasts until the app

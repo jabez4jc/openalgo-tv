@@ -217,8 +217,9 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
   let refusedEnvelope = false
   /**
    * The last state read this run ended with no answer (offline, a 503, a timeout): the copy in use
-   * is as fetched before. False until a read has ended, so a read still out (each app open's) says
-   * nothing of the copy's age: nothing has failed yet (TV task 9a fix round 1).
+   * is as fetched before, or (with none applied) the server was not reached. False until a read has
+   * ended, so a read still out (each app open's) says nothing of the copy's age, nor that the
+   * server cannot be reached: nothing has failed yet (TV task 9a fix rounds 1 and 2).
    */
   let unanswered = false
   /** A newer revision waits for Sync now, the next open, or a page with no TV change to lose. */
@@ -299,7 +300,7 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
     if (pendingApply && newerThanApplied()) return { kind: 'changed' }
     if (copy?.revision === 0) return { kind: 'empty' }
     if (record.applied) return { kind: 'synced', asOf: unanswered ? record.fetchedAt : null }
-    return { kind: 'waiting' }
+    return { kind: 'waiting', failed: unanswered }
   }
 
   /** The grid a page is told now: the applied one, revision 0's, or none. */

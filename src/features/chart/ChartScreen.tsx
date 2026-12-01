@@ -22,7 +22,8 @@
 // - Chart sync says something only when it applies, in one line over the chart's top edge in the
 //   pane notice's place (SyncNote); a pane's notice takes its place while it shows. Neither is in
 //   the layout's flow, so the chart (the WebView and its cells) never changes size as they come and
-//   go, and the pane overlays start under whichever shows (fix round 1).
+//   go, and the pane overlays start under whichever shows (fix round 1). Like the notice, the line
+//   shows only once the chart is ready (fix round 2).
 // - The hint line is true for where the focus is: the loading cover, a pane by its place in the
 //   grid, the notice's Reload, Sync now, and a page that cannot be shown (Reload, and the top bar
 //   over it, from which Back returns to Reload).
@@ -158,9 +159,13 @@ export function ChartScreen(): JSX.Element {
   const ready = page.phase === 'ready'
   /** The active pane's notice shows: the pane overlays start under it. */
   const notice = usePaneProblem() !== null && ready
-  /** Chart sync's line, in the notice's place when no notice shows. */
+  /**
+   * Chart sync's line, in the notice's place when no notice shows, and like the notice only over
+   * a chart that is shown (fix round 2): never over the loading cover or a page that cannot be
+   * shown, where its Sync now would stand between them and the top bar their hints name.
+   */
   const syncLine = useSyncLine()
-  const lineShown = !notice && syncLine !== null
+  const lineShown = ready && !notice && syncLine !== null
   const shown = page.phase === 'loading' || ready
 
   /** The pane the remote is inside, as the screen last drew it (the pane menu's pane). */

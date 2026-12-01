@@ -54,8 +54,13 @@ export type ChartSyncStatus =
   | { kind: 'off' }
   /** A device without `read:charts`: its grant lacks it, or the server's 403 (its sentence). */
   | { kind: 'no_scope'; message: string | null }
-  /** A device with chart sync that has never fetched a setup, and the server was not reached. */
-  | { kind: 'waiting' }
+  /**
+   * A device with chart sync that has never fetched a setup. `failed` is true once a state read of
+   * this run ended with no answer (the server was not reached); false while none has ended (each
+   * app open's first read is still out, or waits for the unlock): nothing has failed yet (TV task
+   * 9a fix round 2, as `synced`'s `asOf`).
+   */
+  | { kind: 'waiting'; failed: boolean }
   /** Revision 0: nothing saved on the web yet. The grid opens on its fallback pane. */
   | { kind: 'empty' }
   /**

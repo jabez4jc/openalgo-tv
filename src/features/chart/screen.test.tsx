@@ -682,7 +682,7 @@ describe('the epoch', () => {
 
   test('a prepareGrid answer newer than the page posts no grid.init to it; the page for that epoch gets one', async () => {
     // a slow start: the page is keyed at epoch 0, and prepareGrid applies the stored copy itself
-    chartSync = fakeChartSync({ epoch: 0, status: { kind: 'waiting' } })
+    chartSync = fakeChartSync({ epoch: 0, status: { kind: 'waiting', failed: false } })
     chartSync.answer = 'gate'
     await setup()
     await open()
@@ -848,12 +848,8 @@ describe('the grid of four (task 7)', () => {
     chartSync.answer = fakePrepared(projected, 1)
     await setup()
     await open()
-    expect(text('chart-capped-line')).toBe('Showing 4 of the 8 charts in your OpenAlgo web layout')
-    // one line under the top bar (task 9a: the top bar is the pane's controls now)
-    expect(textOf(screen.getByTestId('chart-sync-line'))).toContain(
-      'Showing 4 of the 8 charts in your OpenAlgo web layout',
-    )
-    expect(textOf(screen.getByTestId('chart-top-bar'))).not.toContain('Showing')
+    // the line waits for the chart (task 9a fix round 2)
+    expect(screen.queryByTestId('chart-sync-line')).toBeNull()
     await load()
     // the page gets the four panes the projection kept
     const [init] = pushes(GRID_TOPICS.init) as GridInit[]
@@ -863,6 +859,13 @@ describe('the grid of four (task 7)', () => {
       'p2',
       'p3',
     ])
+    await ready()
+    expect(text('chart-capped-line')).toBe('Showing 4 of the 8 charts in your OpenAlgo web layout')
+    // one line under the top bar (task 9a: the top bar is the pane's controls now)
+    expect(textOf(screen.getByTestId('chart-sync-line'))).toContain(
+      'Showing 4 of the 8 charts in your OpenAlgo web layout',
+    )
+    expect(textOf(screen.getByTestId('chart-top-bar'))).not.toContain('Showing')
     // a layout the TV picked is not the web's: the line goes with it
     await act(async () => useGridStore.getState().setTvLayout('1x1'))
     expect(screen.queryByTestId('chart-capped-line')).toBeNull()
@@ -2130,7 +2133,11 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       await open()
       expect(screen.queryByTestId('chart-sync-line')).toBeNull()
       const sync = chartSync
+      // as the pane notice, only over a chart that is shown (fix round 2)
       await act(async () => sync.set({ status: { kind: 'empty' } }))
+      expect(screen.queryByTestId('chart-sync-line')).toBeNull()
+      await load()
+      await ready()
       expect(text('chart-sync-text')).toBe(
         'Open the chart on OpenAlgo web once to bring its setup here',
       )
@@ -2139,7 +2146,11 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       // the chart, which keeps its size (fix round 1)
       expect(parts()).toEqual(CHART_PARTS)
       expect(hostParentId('chart-sync-line')).toBe('chart-area')
-      await act(async () => sync.set({ status: { kind: 'waiting' } }))
+      // the first read of this run still out on a TV that never fetched: nothing has failed yet
+      await act(async () => sync.set({ status: { kind: 'waiting', failed: false } }))
+      expect(screen.queryByTestId('chart-sync-line')).toBeNull()
+      // it gave no answer: the setup comes when OpenAlgo can be reached, with Sync now
+      await act(async () => sync.set({ status: { kind: 'waiting', failed: true } }))
       expect(text('chart-sync-text')).toBe(
         'Chart setup from OpenAlgo web will appear when OpenAlgo can be reached',
       )
@@ -2219,33 +2230,44 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       expect(topOf('pane-overlay-p0')).toBe(0)
     })
 
-    test('a TV that synced before, opened while its first read is still out: nothing under the top bar; a read that gives no answer says when the copy was fetched, with Sync now (fix round 1, finding 1)', async () => {
-      await setup()
-      // Chart sync as the app group runs it, over the copy an open fetched an hour ago, and a
-      // server that does not answer yet.
+    /**
+     * Chart sync as the app group runs it (the real controller), over a server that sends no
+     * answer to a read: over the copy an open fetched an hour ago (`stored`), or on a TV that has
+     * never fetched one (the first open after sign-in).
+     */
+    async function silentChartSync(o: { stored: boolean }) {
       const pid = 'p0123456789ab'
       const storage = profileStorage(memoryKV(), pid)
       const files = testFiles()
-      const doc = ChartSetupSchema.parse(fixture.data)
       const at = T0 - 3_600_000
-      const etag = '"cs1-00000000000000000000000000000001"'
-      await createChartSyncStore({ storage, files, pid }).writeCopy(JSON.stringify(fixture.data), {
-        ...freshRecord(ORIGIN),
-        etag,
-        storeId: doc.store_id,
-        revision: doc.revision,
-        savedAt: doc.saved_at,
-        fetchedAt: at,
-        applied: {
-          etag,
-          storeId: doc.store_id,
-          revision: doc.revision,
-          at,
-          setup: { settings: null, customIds: {}, modules: { indicators: [], openscript: [] } },
-        },
-        epoch: 1,
-        lastResult: 'ok',
-      })
+      if (o.stored) {
+        const doc = ChartSetupSchema.parse(fixture.data)
+        const etag = '"cs1-00000000000000000000000000000001"'
+        await createChartSyncStore({ storage, files, pid }).writeCopy(
+          JSON.stringify(fixture.data),
+          {
+            ...freshRecord(ORIGIN),
+            etag,
+            storeId: doc.store_id,
+            revision: doc.revision,
+            savedAt: doc.saved_at,
+            fetchedAt: at,
+            applied: {
+              etag,
+              storeId: doc.store_id,
+              revision: doc.revision,
+              at,
+              setup: {
+                settings: null,
+                customIds: {},
+                modules: { indicators: [], openscript: [] },
+              },
+            },
+            epoch: 1,
+            lastResult: 'ok',
+          },
+        )
+      }
       const profile: ServerProfile = {
         id: pid,
         restOrigin: ORIGIN,
@@ -2307,6 +2329,12 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
         now: () => Date.now(),
         monotonicNow: () => 0,
       })
+      return { sync, reads }
+    }
+
+    test('a TV that synced before, opened while its first read is still out: nothing over the chart; a read that gives no answer says when the copy was fetched, with Sync now (fix round 1, finding 1)', async () => {
+      await setup()
+      const { sync, reads } = await silentChartSync({ stored: true })
       const applied = expectLog('info', /\[chartsync\] applied revision 42 at epoch 2$/)
       const gaveUp = expectLog('info', /\[http\] chartsync\.state timeout \d+ms$/)
       try {
@@ -2314,12 +2342,15 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
         view = await render(tree(sync))
         await pass(10)
         expect(reads).toHaveLength(1)
-        expect(sync.getState().status.kind).toBe('synced')
-        // nothing has failed: nothing is said, and the chart has the whole area
+        expect(sync.getState().status).toEqual({ kind: 'synced', asOf: null })
+        // nothing has failed: nothing is said
         expect(screen.queryByTestId('chart-sync-line')).toBeNull()
-        // the open applies the copy at 3 s, the read still out: still nothing
+        // the open applies the copy at 3 s, the read still out, and the chart is built over it
         await pass(OPEN_WAIT_MS)
         expect(applied).toHaveLength(1)
+        await load()
+        await ready()
+        expect(reads).toHaveLength(1)
         expect(screen.queryByTestId('chart-sync-line')).toBeNull()
         // 15 s of silence: the read is given up; the copy is the one fetched an hour ago
         await pass(FETCH_IDLE_MS)
@@ -2331,6 +2362,78 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       } finally {
         sync.dispose()
       }
+    })
+
+    // ── task 9a fix round 2 ──────────────────────────────────────────────────────────────────
+    test('a TV that never fetched (the first open after sign-in), opened while its first read is still out: nothing over the chart; a read that gives no answer says the setup comes when OpenAlgo can be reached, with Sync now (task 9a fix round 2)', async () => {
+      await setup()
+      const { sync, reads } = await silentChartSync({ stored: false })
+      const gaveUp = expectLog('info', /\[http\] chartsync\.state timeout \d+ms$/)
+      try {
+        sync.open('cold')
+        view = await render(tree(sync))
+        await pass(10)
+        expect(reads).toHaveLength(1)
+        // nothing has failed: nothing is said, and Sync now is nowhere to be reached
+        expect(screen.queryByTestId('chart-sync-line')).toBeNull()
+        expect(screen.queryByTestId('chart-sync-now')).toBeNull()
+        // at 3 s the open has nothing to apply: the chart opens on its fallback, the read still out
+        await pass(OPEN_WAIT_MS)
+        await load()
+        await ready()
+        expect(reads).toHaveLength(1)
+        expect(sync.getState().status).toEqual({ kind: 'waiting', failed: false })
+        expect(screen.queryByTestId('chart-sync-line')).toBeNull()
+        // 15 s of silence: the read is given up, and the server was not reached
+        await pass(FETCH_IDLE_MS)
+        expect(gaveUp).toHaveLength(1)
+        expect(sync.getState().status).toEqual({ kind: 'waiting', failed: true })
+        expect(text('chart-sync-text')).toBe(
+          'Chart setup from OpenAlgo web will appear when OpenAlgo can be reached',
+        )
+        expect(screen.getByTestId('chart-sync-now')).toBeTruthy()
+      } finally {
+        sync.dispose()
+      }
+    })
+
+    test('the line waits for the chart, as the pane notice does: never over the loading cover or a chart that cannot be shown, where its Sync now would come between them and the top bar their hints name (task 9a fix round 2)', async () => {
+      chartSync = fakeChartSync({ epoch: 1, status: { kind: 'waiting', failed: true } })
+      chartSync.answer = fakePrepared(GRID, 1)
+      await setup()
+      await open()
+      // loading: the cover has the whole chart area, and nothing lies over its top edge
+      expect(screen.getByTestId('chart-loading')).toBeTruthy()
+      expect(screen.queryByTestId('chart-sync-line')).toBeNull()
+      expect(look('pane-overlay').top).toBe(0)
+      await load()
+      await ready()
+      // the chart is shown: the line, with Sync now
+      expect(text('chart-sync-text')).toBe(
+        'Chart setup from OpenAlgo web will appear when OpenAlgo can be reached',
+      )
+      expect(screen.getByTestId('chart-sync-now')).toBeTruthy()
+      await fireEvent(screen.getByTestId('chart-sync-now'), 'focus')
+      expect(hint()).toBe(HINT_COPY.syncNow)
+      // a new setup from the web while Sync now has the focus: the chart is built again, and the
+      // line waits for it; the cover takes the focus it had, and its hint is the cover's
+      const sync = chartSync
+      await act(async () => sync.set({ epoch: 2 }))
+      await settle()
+      expect(mockDom.mounts).toBe(2)
+      expect(screen.getByTestId('chart-loading')).toBeTruthy()
+      expect(screen.queryByTestId('chart-sync-line')).toBeNull()
+      expect(look('pane-overlay').top).toBe(0)
+      expect(screen.getByTestId('pane-overlay').props.hasTVPreferredFocus).toBe(true)
+      await fireEvent(screen.getByTestId('pane-overlay'), 'focus')
+      expect(hint()).toBe(HINT_COPY.cover)
+      // a page never ready: its message and Reload, and no line over them
+      const timedOut = expectLog('warn', /\[chart\] the chart was not ready in 45 s$/)
+      await pass(GRID_READY_TIMEOUT_MS)
+      expect(timedOut).toHaveLength(1)
+      expect(screen.getByTestId('chart-failed')).toBeTruthy()
+      expect(screen.queryByTestId('chart-sync-line')).toBeNull()
+      expect(screen.queryByTestId('chart-sync-now')).toBeNull()
     })
 
     test("a top bar panel closed, then the chart built again (a new setup from the web): the top bar's button never turns preferred again, and the active pane's overlay takes the focus (fix round 1, findings 2 and 4)", async () => {

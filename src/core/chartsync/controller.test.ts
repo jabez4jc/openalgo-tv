@@ -582,7 +582,7 @@ describe('when it syncs (design 5)', () => {
     s.c.open('cold')
     await jest.advanceTimersByTimeAsync(OPEN_WAIT_MS * 2)
     expect(s.xhrs).toHaveLength(0)
-    expect(s.c.getState()).toMatchObject({ epoch: 0, status: { kind: 'waiting' } })
+    expect(s.c.getState()).toMatchObject({ epoch: 0, status: { kind: 'waiting', failed: false } })
     s.c.poke()
     await jest.advanceTimersByTimeAsync(10)
     expect(s.xhrs).toHaveLength(0)
@@ -875,6 +875,39 @@ describe('the answers (design 6)', () => {
     expect(s.c.getState().status).toEqual({ kind: 'synced', asOf: null })
   })
 
+  test('a TV that never fetched: while the first read of this run waits for the unlock or is out, waiting says no read has failed; once one gives no answer it says so (task 9a fix round 2)', async () => {
+    const s = setup({ canSend: false })
+    s.server.next.push('hang')
+    s.c.open('cold')
+    await jest.advanceTimersByTimeAsync(10)
+    // locked: nothing is sent, and nothing has failed
+    expect(s.server.stateReads).toBe(0)
+    expect(s.c.getState().status).toEqual({ kind: 'waiting', failed: false })
+    s.setCanSend(true)
+    await jest.advanceTimersByTimeAsync(10)
+    // the first read is out: still nothing has failed
+    expect(s.server.stateReads).toBe(1)
+    expect(s.c.getState().status).toEqual({ kind: 'waiting', failed: false })
+    await jest.advanceTimersByTimeAsync(OPEN_WAIT_MS)
+    expect(s.c.getState()).toMatchObject({ epoch: 0, status: { kind: 'waiting', failed: false } })
+    // 15 s of silence: the read is given up, and the server was not reached
+    await jest.advanceTimersByTimeAsync(FETCH_IDLE_MS)
+    await s.c.idle()
+    expect(s.c.getState().status).toEqual({ kind: 'waiting', failed: true })
+    // the next read is out: the last one still failed until it answers
+    s.server.next.push('hang')
+    s.c.appState('background')
+    s.c.appState('active')
+    await jest.advanceTimersByTimeAsync(0)
+    expect(s.server.stateReads).toBe(2)
+    expect(s.c.getState().status).toEqual({ kind: 'waiting', failed: true })
+    await jest.advanceTimersByTimeAsync(FETCH_IDLE_MS)
+    await s.c.idle()
+    // and one that answers brings the web's setup
+    await s.away(LONG_BACKGROUND_MS)
+    expect(s.c.getState()).toMatchObject({ epoch: 1, status: { kind: 'synced', asOf: null } })
+  })
+
   test('an envelope version this build does not read: update_app, the copy kept, nothing applied', async () => {
     const s = setup()
     await cold(s)
@@ -937,7 +970,7 @@ describe('the answers (design 6)', () => {
     const s = setup()
     s.server.next.push('error')
     await cold(s)
-    expect(s.c.getState()).toMatchObject({ status: { kind: 'waiting' }, epoch: 0 })
+    expect(s.c.getState()).toMatchObject({ status: { kind: 'waiting', failed: true }, epoch: 0 })
     expect(await s.c.prepareGrid()).toBeNull()
   })
 

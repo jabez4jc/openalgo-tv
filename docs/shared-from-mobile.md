@@ -507,3 +507,12 @@ answered, so each app open said the copy was an old one while nothing had failed
 same pre-read `asOf` (its `answered` starts false): its chart setup note says "as fetched on ..." during each open's
 first read and then changes to the synced sentence. The phone may want the same change; it is not made there.
 Covered by `controller.test.ts` ("a TV that synced before: while the first read of this run is out ...").
+
+Fix round 2 changed two shared files. `src/core/chartsync/contract.ts` (from the phone's
+`src/core/chartsync/contract.ts`): `waiting` is `{ kind: 'waiting'; failed: boolean }`, and
+`src/core/chartsync/controller.ts` sets `failed` only once a state read of this run ended with no answer. Before, a TV
+that had never fetched a setup was `waiting` from the moment its record was read, so the first open after sign-in said
+"will appear when OpenAlgo can be reached", with Sync now, while its first read was still out. The phone's controller
+has the same pre-read `waiting`: its chart setup note says so during the first open's first read. The phone may want
+the same change; it is not made there. Covered by `controller.test.ts` ("a TV that never fetched: while the first read
+of this run waits for the unlock or is out ...").

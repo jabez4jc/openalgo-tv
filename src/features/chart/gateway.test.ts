@@ -326,7 +326,7 @@ test('the script and instrument routes answer only while chart sync has a setup 
   expect((await route(req(3, CHART_NATIVE_PATHS.instrument, undefined, facts)))?.status).toBe(200)
   for (const status of [
     { kind: 'off' },
-    { kind: 'waiting' },
+    { kind: 'waiting', failed: true },
     { kind: 'update_app' },
     { kind: 'no_scope', message: null },
   ] as ChartSyncStatus[]) {

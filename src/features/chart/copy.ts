@@ -204,9 +204,10 @@ export function fetchedWhen(ms: number): string {
 /**
  * What the line under the top bar says of chart sync, only when it applies (task 9a, ruling
  * M2-R18), and whether Sync now can help: nothing while the web's setup is on the TV as fetched
- * now (or chart sync is off); a sentence for an empty web setup; a sentence with Sync now for a
- * setup the TV could not fetch, or one that changed on the web; a sentence alone where only the
- * trader can help (a device without Charts, an app too old).
+ * now (or chart sync is off), nor while an app open's first read is still out (nothing has failed
+ * yet: fix rounds 1 and 2); a sentence for an empty web setup; a sentence with Sync now for a
+ * setup the TV could not fetch (a read of this run gave no answer), or one that changed on the
+ * web; a sentence alone where only the trader can help (a device without Charts, an app too old).
  */
 export function syncNote(
   status: ChartSyncStatus | null,
@@ -222,8 +223,9 @@ export function syncNote(
     case 'empty':
       return { line: CHART_COPY.empty, syncNow: false }
     case 'waiting':
+      return status.failed ? { line: CHART_COPY.waiting, syncNow: true } : null
     case 'changed':
-      return { line: syncLine(status) as string, syncNow: true }
+      return { line: CHART_COPY.changed, syncNow: true }
     case 'no_scope':
     case 'update_app':
       return { line: syncLine(status) as string, syncNow: false }
