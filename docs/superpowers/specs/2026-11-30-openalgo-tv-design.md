@@ -205,6 +205,16 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
     - Back leaves the pane.
   - Back in the grid restores a maximized pane; otherwise it leaves the app, as Milestone 1's Home did. It never signs out.
   - Media play/pause, where the remote has it, toggles full screen for the focused pane.
+- **The chart tools** (owner, 2026-12-01, ruling M2-R17): one row under the chart, inside the safe area: `Zoom in`,
+  `Zoom out`, `Reset view`, `Grid lines: On` / `Grid lines: Off` (the label says what the chart shows). The first three
+  act on the active pane; Reset view is the pane's first view, the web's (the latest 120 bars with a 4-bar pad, the
+  price scale on auto). Grid lines switches every pane's lines at once; the choice is kept on the TV for the signed-in
+  profile (ruling M2-R12), and every page is built with it before its first paint. Without a choice each pane keeps
+  the web's lines. Down from a bottom-row pane reaches Zoom in, Left and Right move along the row, and Up or Back
+  returns to the pane. The arrows inside a pane stay as shortcuts.
+- **The hint line** under the tools (ruling M2-R16): in the grid "OK: open chart · Down: chart tools · Up: top bar";
+  inside a pane "Left and Right scroll, Up and Down zoom, Select for the menu, Back to leave"; on the tools
+  "OK: apply · Up: back to the chart".
 - Changes made on the TV last until the app is opened again, as on the phone.
 - **Where a picked symbol opens** (Claude's call): there is one chart surface, the layout. Select on a watchlist row
   or an option leg puts that symbol into the **active pane** (the pane last focused; the first pane before any focus),
@@ -289,8 +299,9 @@ The WebView never takes D-pad focus on its own: it is patched non-focusable. Nat
   x and Retry sit in the WebView, which the remote never reaches. The page sends each pane's status once per change:
   `error` (no candles, its load failed) or `stale` (its candles kept, a refresh failed while its market is in
   session), with the reason. Native shows the active pane's problem as one line over the chart's top edge, under the
-  top bar, with Reload (`grid.redraw` for that pane), which takes the focus; it goes when the pane is ready again.
-  While it shows, the pane overlays start under it, so Down from Reload reaches the pane.
+  top bar, with Reload (`grid.redraw` for that pane), which takes the focus only when the chart is in front, no menu is
+  open and the focus is on a pane or nowhere (task 8); it goes when the pane is ready again. While it shows, the pane
+  overlays start under it, so Down from Reload reaches the pane, and Back from Reload returns to the pane.
   When OpenAlgo is reachable again (the feed live or polling, the broker logged in), the panes in trouble reload once
   by themselves.
 - **Overlays.** In the grid, a transparent focusable overlay sits on each cell rectangle the page reports, scaled by the
@@ -298,7 +309,10 @@ The WebView never takes D-pad focus on its own: it is patched non-focusable. Nat
   bar. The overlays do not grow when focused; the focus ring is 3 dp.
 - **The focus trap.** Select enters a pane: a focus guide traps all four directions, and a pure reducer turns keys into
   commands. The page applies pan and zoom as pure range functions, and fetches older history with the data controller's
-  `loadMore()`, one page request per pane at a time.
+  `loadMore()`, one page request per pane at a time; an older page that fails is that pane's `error`. Fit (and the
+  chart tools' Reset view) is the pane's first view, the web's, never the library's reset alone, which fits every bar
+  under a synced `navigation.defaultVisibleBars` of 0. The panes' web viewport links still hold: a pan of a linked pane
+  moves the others, as on the web.
 - The widget's own toolbar and dialogs are hidden on TV; the TV's menus are native and focusable.
 
 ### 6.3 Performance
