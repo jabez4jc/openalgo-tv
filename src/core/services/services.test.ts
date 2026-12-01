@@ -3,13 +3,15 @@
 // Settings' sign-out through this session, and the app's lifecycle. Against the in-memory OpenAlgo
 // with device sign-in; tokens are made at run time.
 import { act, renderHook } from '@testing-library/react-native'
-import { createElement, type ReactNode } from 'react'
+import { createElement, type ReactNode, useContext } from 'react'
 import type { DeviceEndpoints } from '~/core/auth/contract'
 import { SIGNED_OUT_NOTICE_KEY } from '~/core/auth/notice'
 import { LONG_BACKGROUND_MS, OPEN_WAIT_MS, useChartSync } from '~/core/chartsync/contract'
 import { testFiles } from '~/core/chartsync/testFiles'
 import { createProfileRepo, type ProfileAuth, type ServerProfile } from '~/core/config/profile'
 import type { XhrLike } from '~/core/http/conditional'
+import { LiveContext } from '~/core/realtime/useLive'
+import { TickStoreContext } from '~/core/realtime/useQuote'
 import { useConnection } from '~/core/services/connection'
 import { DEFAULT_LIST, useWatchlists } from '~/core/watchlists/contract'
 import { HistorySchema } from '~/market/chart/schemas'
@@ -545,6 +547,29 @@ describe('chart sync in the services (chart sync design 4.3, 4.4)', () => {
       createElement(ServicesProvider, { value: h.s, children })
     const { result } = await renderHook(() => useChartSync(), { wrapper })
     expect(result.current).toBe(h.s.chartSync)
+  })
+})
+
+// Milestone 3, task 3a: the watchlist and the option chain read their quotes through the phone's
+// live hooks, from this container's feed, polling and tick store.
+describe('the live hooks in the services (Milestone 3, task 3a)', () => {
+  test("under ServicesProvider, useContext(LiveContext) is the services' {realtime, polling, store}, and the same object after a re-render", async () => {
+    const h = setup()
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(ServicesProvider, { value: h.s, children })
+    const { result, rerender } = await renderHook(
+      () => ({ live: useContext(LiveContext), store: useContext(TickStoreContext) }),
+      { wrapper },
+    )
+    const first = result.current.live
+    expect(first).toEqual({ realtime: h.s.realtime, polling: h.s.polling, store: h.s.store })
+    expect(first?.realtime).toBe(h.s.realtime)
+    expect(first?.polling).toBe(h.s.polling)
+    expect(first?.store).toBe(h.s.store)
+    expect(result.current.store).toBe(h.s.store)
+    await rerender({})
+    expect(result.current.live).toBe(first)
+    expect(result.current.store).toBe(h.s.store)
   })
 })
 

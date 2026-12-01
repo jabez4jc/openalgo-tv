@@ -657,3 +657,25 @@ tests; the phone's nearest file is `src/market/watchlists/store.ts`, its own edi
 
 Not copied, on purpose: the phone's `src/market/watchlists/store.ts` (the phone edits its lists; the TV only reads the
 web's).
+
+## Live quotes for a screen, at most four renders a second (milestone 3, task 3a)
+
+The watchlist and the option chain read their quotes through the phone's live hooks, from the services container's
+feed, polling and tick store. The copies keep the phone's code and cases; the TV adds a throttle (TV design 5.2: at most
+4 updates a second per tile and for the panel) and a quote with no polling consumer. The phone needs neither: its rows
+re-render at the tick store's frame rate, and its option chain polls through TanStack Query. For each path below, the
+tree at `77b8a83` is the same as at the v0.2.0 merge `c1963f7` and at mobile HEAD `f085058`.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/core/realtime/useQuote.ts` | `77b8a83` | `src/core/realtime/useQuote.ts` | `useQuoteFrom(store, key, active, everyMs = 0)` and `useQuote(key, active, everyMs = 0)`: with `everyMs` > 0 no two notifications are closer than `everyMs`, and a trailing one shows the last value. The subscribe and the snapshot read are memoised (`useCallback` over `[store, key, active, everyMs]` and `[store, key]`), so a parent re-render does not re-subscribe; the window's last notify time and its trailing timer are refs, and the timer is cleared on unsubscribe (unmount, a new key, inactive). `useDepth`, `useFeedStale` and `TickStoreContext` unchanged. |
+| `src/core/realtime/useQuote.test.tsx` | `77b8a83` | `src/core/realtime/useQuote.test.tsx` | Test changed: the phone's two cases unchanged; new cases for the throttle (20 ticks in 1,000 ms, a parent re-render between ticks, unmount and a new key clearing the trailing timer, `everyMs` 0). |
+| `src/core/realtime/useLive.ts` | `77b8a83` | `src/core/realtime/useLive.ts` | Partial copy (`LiveServices`, `LiveContext`, `useLiveQuote`; `useLiveDepth` and `LiveDepth` left out). New `LIVE_EVERY_MS = 250`; `useLiveQuote(exchange, symbol, mode = 2, everyMs = 0, poll = true)` passes `everyMs` to `useQuoteFrom`, and with `poll` false registers no `quotes` polling consumer. |
+| `src/core/realtime/useLive.test.tsx` | `77b8a83` | `src/core/realtime/useLive.test.tsx` | Partial copy (kept: "B7 useLiveQuote acquires mode 2 and registers while active, releases on blur"; left out with the hook: "B7 useLiveDepth(…, 20) acquires mode 3 depth 20 and reports confirmedDepth 5"); new cases for `LIVE_EVERY_MS`, mode 2 at 250 ms acquired once and released on unmount, and mode 1 with no polling consumer. |
+| `src/core/services/services.tsx` | `77b8a83` | `src/core/services/services.tsx` | `ServicesProvider` also provides `LiveContext` (one `useMemo` object over the container's `realtime`, `polling` and `store`) and `TickStoreContext` (`store`). On the phone the app shell provides them. |
+| `src/core/services/services.test.ts` | `77b8a83` | `src/core/services/services.test.ts` | Test changed: new case, the live hooks' context under `ServicesProvider` is the container's and the same object after a re-render. |
+
+Written for the TV (not a copy): nothing.
+
+Not copied, on purpose: the phone's `useLiveDepth` (the watchlist's depth panel reads depth its own way in Task 6:
+`useDepthPanel`, after the focus rests, with one REST read when the stream gives none).

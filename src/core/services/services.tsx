@@ -13,7 +13,8 @@
 //
 // Milestone 3: the web's watchlists (core/watchlists) are driven beside chart sync, with its
 // XMLHttpRequest, its token, its sending rules and its end.
-import { createContext, type ReactNode, useContext } from 'react'
+// Task 3a: ServicesProvider also gives the phone's live hooks their feed, polling and tick store.
+import { createContext, type ReactNode, useContext, useMemo } from 'react'
 import type { AppStateStatus } from 'react-native'
 import type { DeviceAvailability, DeviceEndpoints } from '~/core/auth/contract'
 import { discoveryProduct, readDiscovery } from '~/core/auth/discovery'
@@ -46,6 +47,8 @@ import { isExchangeOpen } from '~/core/realtime/marketHours'
 import { createPollingEngine, type PollingEngine } from '~/core/realtime/polling'
 import { pricesStale } from '~/core/realtime/staleness'
 import { createTickStore, type TickStore } from '~/core/realtime/tickStore'
+import { LiveContext, type LiveServices } from '~/core/realtime/useLive'
+import { TickStoreContext } from '~/core/realtime/useQuote'
 import { createWsCaps } from '~/core/realtime/wsCaps'
 import { createRealtime, type Realtime, type WebSocketCtor } from '~/core/realtime/wsClient'
 import { WatchlistsContext } from '~/core/watchlists/contract'
@@ -702,14 +705,25 @@ export function usePlatformDeps(): PlatformDeps {
 const ServicesContext = createContext<Services | null>(null)
 
 /**
- * The services, their chart sync for the chart screen (useChartSync, useChartSyncState), and the
- * web's watchlists for the watchlist and the search (useWatchlists).
+ * The services, their chart sync for the chart screen (useChartSync, useChartSyncState), the
+ * web's watchlists for the watchlist and the search (useWatchlists), and the feed, polling and
+ * tick store the live hooks read (useLiveQuote, useQuote: Milestone 3, task 3a). The live hooks'
+ * value is one object per container, so nothing under it re-renders when this does.
  */
 export function ServicesProvider({ value, children }: { value: Services; children: ReactNode }) {
+  const { realtime, polling, store } = value
+  const live = useMemo<LiveServices>(
+    () => ({ realtime, polling, store }),
+    [realtime, polling, store],
+  )
   return (
     <ServicesContext.Provider value={value}>
       <ChartSyncContext.Provider value={value.chartSync}>
-        <WatchlistsContext.Provider value={value.watchlists}>{children}</WatchlistsContext.Provider>
+        <WatchlistsContext.Provider value={value.watchlists}>
+          <LiveContext.Provider value={live}>
+            <TickStoreContext.Provider value={store}>{children}</TickStoreContext.Provider>
+          </LiveContext.Provider>
+        </WatchlistsContext.Provider>
       </ChartSyncContext.Provider>
     </ServicesContext.Provider>
   )
