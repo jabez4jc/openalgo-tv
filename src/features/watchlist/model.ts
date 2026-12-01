@@ -58,18 +58,29 @@ export function rangeMark(low?: number, high?: number, ltp?: number): number | n
 }
 
 /**
- * A tile's lines: the name (a derivative's underlying, so no two contracts look the same) and its
- * detail (the contract, `26000 CE 2 Dec`, else the exchange), the price, and the change with its
- * percentage (`+14.10 (+1.11%)`, or `--` without a previous close). `now` dates the expiry.
+ * How a symbol is named on the tile and over the depth panel: the name (a derivative's underlying,
+ * so no two contracts look the same) and its detail (the contract, `26000 CE 2 Dec`, else the
+ * exchange). `now` dates the expiry.
+ */
+export function nameOf(item: WatchItem, now: number): { name: string; detail: string } {
+  const d = derivativeOf(item.symbol, now)
+  return d === null
+    ? { name: item.symbol, detail: item.exchange }
+    : { name: d.underlying, detail: d.contract }
+}
+
+/**
+ * A tile's lines: the name and its detail (nameOf), the price, and the change with its percentage
+ * (`+14.10 (+1.11%)`, or `--` without a previous close). `now` dates the expiry.
  */
 export function tileModel(item: WatchItem, q: Quote | undefined, now: number): TileModel {
-  const d = derivativeOf(item.symbol, now)
+  const { name, detail } = nameOf(item, now)
   const change = q?.change
   const pct = q?.changePct
   const moved = usable(change) && usable(pct)
   return {
-    name: d === null ? item.symbol : d.underlying,
-    detail: d === null ? item.exchange : d.contract,
+    name,
+    detail,
     price: fmtPrice(q?.ltp),
     change: moved ? `${fmtSigned(change)} (${fmtPct(pct)})` : '--',
     dir: moved ? signOf(change) : 0,

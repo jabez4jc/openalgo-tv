@@ -4,6 +4,9 @@
 // its percentage in the day's colour, over the day's low-to-high bar with the price marked on it.
 // At rest a thin edge in the day's colour lies just inside the ring's place, which stays clear;
 // focused, the app's large ring fills that place around the edge, with the gentle grow.
+// - Milestone 3, task 6 (from task 4's review): the range bar's track, the edge of a tile with no
+//   direction yet and the loading frames' edge are the `outline` token, at least 3:1 against the
+//   tile and the screen in light and dark (the light card and background are both white).
 // - It holds its own quote (mode 2, while the screen is in front), so only a tile whose values
 //   change re-renders, at most four times a second under the screen's ticker.
 // - `memo`'d on its props: the screen's `onFocus` and `onPress` are the same for every tile and
@@ -15,7 +18,7 @@ import { LIVE_EVERY_MS, useLiveQuote } from '~/core/realtime/useLive'
 import type { WatchItem } from '~/core/watchlists/contract'
 import { Text } from '~/ui/Text'
 import { useTheme } from '~/ui/theme'
-import { focus } from '~/ui/tokens'
+import { focus, outline } from '~/ui/tokens'
 import { lineOf } from '~/ui/tv/box'
 import { Focusable } from '~/ui/tv/Focusable'
 import { RANGE_BAR_HEIGHT, TILE_EDGE, TILE_PADDING, TILE_TEXT } from './layout'
@@ -35,7 +38,7 @@ type Props = {
 }
 
 export const Tile = memo(function Tile({ item, preferred, onFocus, onPress }: Props) {
-  const { c, trade } = useTheme()
+  const { c, trade, scheme } = useTheme()
   const q = useLiveQuote(item.exchange, item.symbol, 2, LIVE_EVERY_MS)
   const m = useMemo(() => tileModel(item, q, Date.now()), [item, q])
   // decided as it is made, never after (TvButton's rule: a flag turned on later is a requestFocus)
@@ -50,7 +53,10 @@ export const Tile = memo(function Tile({ item, preferred, onFocus, onPress }: Pr
       onPress={() => onPress(item)}
       style={[styles.tile, { backgroundColor: c.card }]}
     >
-      <View testID={`wl-edge-${id}`} style={[styles.edge, { borderColor: tone ?? c.border }]} />
+      <View
+        testID={`wl-edge-${id}`}
+        style={[styles.edge, { borderColor: tone ?? outline[scheme] }]}
+      />
       <Text
         testID={`wl-name-${id}`}
         numberOfLines={1}
@@ -83,7 +89,7 @@ export const Tile = memo(function Tile({ item, preferred, onFocus, onPress }: Pr
       >
         {m.change}
       </Text>
-      <View style={[styles.bar, { backgroundColor: c.muted }]}>
+      <View testID={`wl-bar-${id}`} style={[styles.bar, { backgroundColor: outline[scheme] }]}>
         {m.mark === null ? null : (
           <View
             testID={`wl-mark-${id}`}
@@ -98,10 +104,17 @@ export const Tile = memo(function Tile({ item, preferred, onFocus, onPress }: Pr
   )
 })
 
-/** A tile's place while the lists load: the same frame, empty (design 5.0, layout not a spinner). */
+/**
+ * A tile's place while the lists load: the same frame with its edge, empty (design 5.0, layout not
+ * a spinner), seen in light and dark.
+ */
 export function TileFrame({ testID }: { testID: string }) {
-  const { c } = useTheme()
-  return <View testID={testID} style={[styles.tile, styles.frame, { backgroundColor: c.card }]} />
+  const { c, scheme } = useTheme()
+  return (
+    <View testID={testID} style={[styles.tile, styles.frame, { backgroundColor: c.card }]}>
+      <View testID={`${testID}-edge`} style={[styles.edge, { borderColor: outline[scheme] }]} />
+    </View>
+  )
 }
 
 const styles = StyleSheet.create({

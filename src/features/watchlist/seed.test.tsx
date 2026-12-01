@@ -2,8 +2,8 @@
 // a held Down reads once, for the rows it rests on, and a read whose rows all went, or whose screen
 // went, is dropped before it can hold up the chart's history. On a fake api, so only the seed's own
 // reads are counted (the screen test counts them with the feed's polls).
-import { act, renderHook } from '@testing-library/react-native'
-import type { ReactNode } from 'react'
+import { act, render, renderHook } from '@testing-library/react-native'
+import { type ReactNode, StrictMode } from 'react'
 import { type Services, ServicesProvider } from '~/core/services/services'
 import type { WatchItem } from '~/core/watchlists/contract'
 import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
@@ -33,7 +33,14 @@ afterEach(() => {
   jest.restoreAllMocks()
 })
 
-async function setup(first: WatchItem[], active = true) {
+/** The hook in a component, for `render` (renderHook's wrapper runs no StrictMode effects twice). */
+function Probe({ items, on }: { items: WatchItem[]; on: boolean }) {
+  useSeedMounted(items, on)
+  return null
+}
+
+/** `strict`: under React's StrictMode, whose mount runs every cleanup and setup once more. */
+async function setup(first: WatchItem[], active = true, strict = false) {
   const calls: Call[] = []
   const seeded: string[] = []
   const api = {
@@ -59,14 +66,26 @@ async function setup(first: WatchItem[], active = true) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <ServicesProvider value={services}>{children}</ServicesProvider>
   )
-  const h = await renderHook(
-    ({ items, on }: { items: WatchItem[]; on: boolean }) => useSeedMounted(items, on),
-    { initialProps: { items: first, on: active }, wrapper },
-  )
   const pass = (ms: number) =>
     act(async () => {
       await jest.advanceTimersByTimeAsync(ms)
     })
+  if (strict) {
+    const tree = (items: WatchItem[], on: boolean) => (
+      <StrictMode>
+        <ServicesProvider value={services}>
+          <Probe items={items} on={on} />
+        </ServicesProvider>
+      </StrictMode>
+    )
+    const r = await render(tree(first, active))
+    const show = (items: WatchItem[], on = true) => r.rerender(tree(items, on))
+    return { unmount: r.unmount, calls, seeded, pass, show }
+  }
+  const h = await renderHook(
+    ({ items, on }: { items: WatchItem[]; on: boolean }) => useSeedMounted(items, on),
+    { initialProps: { items: first, on: active }, wrapper },
+  )
   const show = (items: WatchItem[], on = true) => h.rerender({ items, on })
   return { ...h, calls, seeded, pass, show }
 }
@@ -149,4 +168,30 @@ test('a read that failed (not dropped) warns once and leaves its rows unseeded f
   await s.show(rows(0, 1))
   await s.pass(1_000)
   expect(s.calls.map((c) => c.keys)).toEqual([keysOf(row(0)), keysOf(row(1)), keysOf(row(0))])
+})
+
+test("the first read after the lists load goes at once: the empty window while they load is not a move (task 4's review)", async () => {
+  const s = await setup([])
+  await s.pass(50)
+  expect(s.calls).toEqual([])
+  // the lists land 50 ms after the screen opened: their first rows are read now, not 200 ms later
+  await s.show(rows(0, 4))
+  expect(s.calls.map((c) => c.keys)).toEqual([keysOf(rows(0, 4))])
+})
+
+test('a cleanup and a setup again on the same screen (StrictMode, or a hidden and shown Activity) read again what the cleanup aborted', async () => {
+  const s = await setup(rows(0, 4), true, true)
+  // the mount's first read was aborted by the cleanup that follows it
+  expect(s.calls[0]?.signal?.aborted).toBe(true)
+  await s.pass(SEED_REST_MS)
+  const last = s.calls.at(-1) as Call
+  expect(last.keys).toEqual(keysOf(rows(0, 4)))
+  expect(last.signal?.aborted).toBe(false)
+  last.answer()
+  await s.pass(1_000)
+  expect([...s.seeded].sort()).toEqual(keysOf(rows(0, 4)).sort())
+  // and the aborted read, landing late, unseeds nothing: a move reads only the new row
+  await s.show(rows(1, 5))
+  await s.pass(1_000)
+  expect(s.calls.at(-1)?.keys).toEqual(keysOf(row(4)))
 })

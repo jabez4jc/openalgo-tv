@@ -1,7 +1,9 @@
 // The watchlist's words (Milestone 3, task 4; TV design 5.2's lines and hints, word for word): the
 // line under the tabs for each view of the web's lists, and the hint line for the tiles, the tabs
 // and Try again. Words only: no glyphs (design 5.0).
+// Milestone 3, task 6: the depth panel's sentences and labels.
 import type { WatchlistsView } from '~/core/watchlists/contract'
+import { istTime } from '~/ui/clock'
 
 export const WATCHLIST_COPY = {
   fromWeb: 'from OpenAlgo web',
@@ -12,6 +14,35 @@ export const WATCHLIST_COPY = {
   loading: 'Fetching your web watchlists…',
   empty: 'This list is empty on OpenAlgo web',
   retry: 'Try again',
+} as const
+
+/**
+ * The depth panel's words (design 5.2): its one sentence for each line, the time of its last
+ * update, and its labels. Buy and Sell name the day's totals: words, never a control (charting
+ * only).
+ */
+export const DEPTH_COPY = {
+  index: 'Indices have no market depth',
+  noDepth: 'Your broker sends no depth for this symbol',
+  closed: 'Market closed',
+  readFailed: 'Market depth could not be read',
+  /** No symbol to show: the list is empty, or the focus is on the tabs. */
+  none: 'Move to a symbol to see its market depth',
+  updated: (ms: number) => `Updated ${istTime(ms)}`,
+  qty: 'Qty',
+  bid: 'Bid',
+  ask: 'Ask',
+  buy: 'Buy',
+  sell: 'Sell',
+  open: 'Open',
+  high: 'High',
+  low: 'Low',
+  prevClose: 'Prev close',
+  volume: 'Volume',
+  atp: 'ATP',
+  circuit: 'Circuit',
+  /** The circuit limits, lower to upper. */
+  range: (low: string, high: string) => `${low} to ${high}`,
 } as const
 
 export const WATCHLIST_HINT = {

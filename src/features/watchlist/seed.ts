@@ -9,6 +9,11 @@
 //   to rest (a held Down sends one read, for the rows it stops on), and a read is dropped once none
 //   of its rows is mounted, or the screen leaves the front or goes. A dropped read's rows are
 //   unseeded again, so their next mount reads them.
+// - Milestone 3, task 6 (from task 4's review): only a move with something to read is a move, so
+//   the empty window while the lists load does not hold back their first read by 200 ms. A read
+//   dropped by a cleanup has its rows unseeded at once, so a setup that follows on the same screen
+//   (StrictMode, an Activity hidden and shown) reads them again; one that lands late unseeds
+//   nothing a later read holds.
 import { useEffect, useRef } from 'react'
 import { MultiQuotesSchema } from '~/core/http/schemas'
 import { log } from '~/core/log/logger'
@@ -23,8 +28,29 @@ import type { WatchItem } from '~/core/watchlists/contract'
  */
 export const SEED_REST_MS = 200
 
-/** A seed read queued or out: its abort, and the keys it reads. */
-type Read = { ctrl: AbortController; keys: readonly string[] }
+/**
+ * A seed read queued or out: its abort, the keys it reads and the seeded set they are in, and
+ * whether its keys were unseeded already (it was dropped, or it failed).
+ */
+type Read = {
+  ctrl: AbortController
+  keys: readonly string[]
+  set: Set<string>
+  released: boolean
+}
+
+/** A read's keys are unseeded, once: their next mount reads them again. */
+function release(r: Read): void {
+  if (r.released) return
+  r.released = true
+  for (const k of r.keys) r.set.delete(k)
+}
+
+/** A read no one will see: aborted, and its keys unseeded now rather than when it lands. */
+function drop(r: Read): void {
+  r.ctrl.abort()
+  release(r)
+}
 
 /**
  * Seeds the tick store for the `items` mounted that were not seeded since the screen came to the
@@ -53,7 +79,7 @@ export function useSeedMounted(items: readonly WatchItem[], active: boolean): vo
   // aborted.
   useEffect(() => {
     const on = new Set(sig.split(','))
-    for (const r of reads.current) if (!r.keys.some((k) => on.has(k))) r.ctrl.abort()
+    for (const r of reads.current) if (!r.keys.some((k) => on.has(k))) drop(r)
   }, [sig])
 
   // Off the front, or gone: every read still queued or out is dropped.
@@ -61,7 +87,7 @@ export function useSeedMounted(items: readonly WatchItem[], active: boolean): vo
     if (!active) return
     const all = reads.current
     return () => {
-      for (const r of all) r.ctrl.abort()
+      for (const r of all) drop(r)
     }
   }, [active])
 
@@ -73,6 +99,8 @@ export function useSeedMounted(items: readonly WatchItem[], active: boolean): vo
       movedAt.current = Number.NEGATIVE_INFINITY
       return
     }
+    // nothing to read (the empty window while the lists load, or rows read already): no move
+    if (items.every((i) => seeded.current.has(quoteKey(i.exchange, i.symbol)))) return
     const t = monotonicNow()
     const rested = t - movedAt.current >= SEED_REST_MS
     movedAt.current = t
@@ -82,7 +110,7 @@ export function useSeedMounted(items: readonly WatchItem[], active: boolean): vo
       if (todo.length === 0) return
       const keys = todo.map((i) => quoteKey(i.exchange, i.symbol))
       for (const k of keys) set.add(k)
-      const read: Read = { ctrl: new AbortController(), keys }
+      const read: Read = { ctrl: new AbortController(), keys, set, released: false }
       reads.current.add(read)
       // taken before the request: a tick that lands meanwhile is newer and wins
       const at = Date.now()
@@ -96,7 +124,7 @@ export function useSeedMounted(items: readonly WatchItem[], active: boolean): vo
           }
         })
         .catch((e: unknown) => {
-          for (const k of keys) set.delete(k)
+          release(read)
           // a read dropped on purpose, or one that failed after the screen went, is no one's
           if (!read.ctrl.signal.aborted && mounted.current) {
             log.warn('watchlist', 'could not seed quotes', e)

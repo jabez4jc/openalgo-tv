@@ -779,3 +779,42 @@ typed), `copy.ts` (`CHART_COPY.watchlist`, `TOOL_HINT`, `HINT_COPY.topBarOpen`, 
 `SEARCH_COPY.fromWatchlist`, `SEARCH_HINT.fieldWatchlist`), and
 `src/features/watchlist/WatchlistScreen.tsx` (Back only while the screen is in front, and never latched: with nothing
 beneath, the chart's route replaces it; from task 4's review).
+
+## The market depth panel beside the tiles (milestone 3, task 6)
+
+The watchlist's depth panel follows the tile the focus rested on for 300 ms: the socket's mode 3 at 5 levels for that
+one symbol, one REST depth read when the stream gives no priced book within 2,000 ms, the polling engine's depth
+consumer while the feed is not live, and "Market closed" from the server's calendars. The ladder's rows are the
+phone's, changed for one scale across the panel; the panel and its data hook are written for the TV. For each path
+below, the tree at `77b8a83` is the same as at the v0.2.0 merge `c1963f7` and at mobile HEAD `f085058`. The phone does
+not need the change: its ladder is a screen of its own with a bar scale per side, and its levels open a ticket.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/features/depth/model.ts` | `77b8a83` | `src/features/watchlist/depth.ts` | Partial copy (`LadderRow`, `ladderRows`), changed: a level priced 0 (a broker's padding) is dropped, and `share` is a level's quantity over the largest shown on either side (the phone: on its own side), so both sides read on one scale. New for the TV: `DEPTH_STREAM_WAIT_MS`, `DEPTH_LEVELS`, `hasPricedLevel`, `buyShare`, `isIndex`, `DepthLine` and `depthLine`. Left out: `levelTicket`, `LadderSide`, `CONFIRM_SETTLE_MS`, `LEVEL_TICKS` and `NO_BOOK_MS`. |
+| `src/features/depth/model.test.ts` | `77b8a83` | `src/features/watchlist/depth.test.ts` | Partial copy. Kept unchanged: "keeps price, quantity and orders; a level without orders has none" and "an empty side, or a side of zero quantities, has no bars". Kept with one value changed: "at most n levels a side, the share taken over those shown" (its ask's share is 0.05, 10 over the bid's 200, on the panel-wide scale; the phone's is 1). Changed: the first case, "each level's share is its quantity over its own side's largest", is now "bids of quantity 400 and asks of 1000 give shares 0.4 and 1". Left out: the `levelTicket` case. New cases: five price-0 levels a side, `buyShare`, `isIndex`, `depthLine`'s precedence and the constants. |
+
+Written for the TV (not a copy):
+
+- `src/features/watchlist/DepthPanel.tsx` (the phone's `src/features/depth/components/DepthPanel.tsx` and
+  `Ladder.tsx`): the header, the status line, the ladder (or the one sentence in its place), Buy and Sell as the day's
+  totals over their ratio bar, the stats and the circuit line. Nothing in it is focusable or pressable: no level opens
+  anything.
+- `src/features/watchlist/useDepthPanel.ts` (the phone's `src/features/depth/hooks/useDepthBook.ts`): mode 3 held for
+  the rested symbol whatever the feed's state, the live wait and its one read (the book and the day's totals only, so a
+  reply never takes the price back behind a newer tick), the polling consumer when not live, and the line's
+  precedence.
+- `src/features/watchlist/copy.ts` (`DEPTH_COPY`), `layout.ts` (the panel's rows, columns and gaps), `model.ts`
+  (`nameOf`, shared by the tile and the panel's header), `WatchlistScreen.tsx` (the rested tile feeds the panel, under
+  the tiles' ticker) and the tests `layout.test.ts` ("the fullest panel fits") and `watchlist.test.tsx`.
+- From task 4's review: `WatchlistScreen.tsx` (the screen's ticker made anew by a setup after a cleanup; the tabs' hint
+  reads the focused tab's list as it is now), `Tile.tsx` (the range bar's track, a tile's edge before it has a direction
+  and the loading frames' edge are the new `outline` token), `ListTabs.tsx` (a focused tab is scrolled fully in with its
+  grow's margin), `seed.ts` and `seed.test.tsx` (a move with nothing to read is not a move; a read a cleanup drops is
+  unseeded at once), and `src/ui/tokens.ts` (`outline`: the palette's own grays, at least 3:1 against the card and the
+  background in light and dark).
+
+Not copied, on purpose: the phone's level ticket (`levelTicket` and its case: the TV opens no ticket), its level switch
+(5, 20 or 30 levels) and level check (`CONFIRM_SETTLE_MS`, `LEVEL_TICKS`, the downgraded broker pairs on `Trading`),
+`NO_BOOK_MS` and its read-error card with a retry button (the TV says "Market depth could not be read" and reads again
+when the focus rests on a tile again), `src/features/depth/screens/DepthScreen.tsx` and `depth.test.tsx`.

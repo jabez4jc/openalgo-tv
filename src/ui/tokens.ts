@@ -78,3 +78,16 @@ export const focus = { ringWidth: 3, scale: 1.05, growMs: 150 } as const
  * focus ring (TvButton's `dense`).
  */
 export const densePill = { height: 36, fontSize: type.caption, paddingX: spacing.sm } as const
+
+/**
+ * An edge or a track that must be seen from 3 m in both themes (Milestone 3, task 6, from task 4's
+ * review): the watchlist's tile and panel edges, its loading frames and the day's range bar's
+ * track. The light palette's card and background are both white, so `border` (1.3:1) and `muted`
+ * (1.1:1) vanish there. These are the palette's own grays, at least 3:1 against the card and the
+ * background in each theme (light 4.7:1 and 4.7:1, dark 3.8:1 and 4.2:1), with the foreground at
+ * least 3:1 against them (a mark on a track: light 4.2:1, dark 4.5:1).
+ */
+export const outline = {
+  light: tokens.light.mutedForeground,
+  dark: tokens.dark.ring,
+} as const

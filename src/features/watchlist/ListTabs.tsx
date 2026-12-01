@@ -4,12 +4,43 @@
 // focus guide whose destination is the shown list's tab, so Up from the top row of tiles reaches it
 // rather than whichever tab is nearest. While the lists load, one tab says so and has the focus.
 // Nothing here edits a list: the lists are the web's (one way, CLAUDE.md).
-import { memo, useState } from 'react'
-import { type HostInstance, ScrollView, StyleSheet, TVFocusGuideView, View } from 'react-native'
+// - With more lists than fit, a focused tab is scrolled fully into the row with its grow's margin
+//   (Milestone 3, task 6, from task 4's review): Android brings a focused child just inside the
+//   scroll view's edge, where its 1.05 grow is cut. The content is inset at both ends by a 320 dp
+//   pill's grow, so the first and the last tab's are never cut either.
+import { memo, useRef, useState } from 'react'
+import {
+  type HostInstance,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  ScrollView,
+  type ScrollViewInstance,
+  StyleSheet,
+  TVFocusGuideView,
+  View,
+} from 'react-native'
 import type { WebList } from '~/core/watchlists/contract'
-import { spacing } from '~/ui/tokens'
+import { densePill, spacing } from '~/ui/tokens'
 import { TvButton } from '~/ui/tv/TvButton'
+import { windowInset } from '~/ui/tv/WindowedRows'
 import { WATCHLIST_COPY } from './copy'
+
+/** A tab's place in the scroll view's content. */
+type Place = { x: number; width: number }
+
+/**
+ * Where the row must scroll so the tab at `p`, grown, is wholly inside the window `[at, at +
+ * width)`: the least move, or null when it is in already.
+ */
+export function scrollInto(p: Place, at: number, width: number): number | null {
+  const grow = windowInset(p.width, densePill.height).x
+  const left = p.x - grow
+  const right = p.x + p.width + grow
+  if (left < at) return Math.max(0, left)
+  if (right > at + width) return right - width
+  return null
+}
 
 /**
  * The tab made again to take the focus: `id`'s tab is keyed by `n`, and is preferred only while
@@ -48,6 +79,19 @@ export const ListTabs = memo(function ListTabs({
   onRetry: () => void
 }) {
   const [shownTab, setShownTab] = useState<HostInstance | null>(null)
+  const scroll = useRef<ScrollViewInstance>(null)
+  /** What the scroll view shows: its width, and how far its content is scrolled. */
+  const viewport = useRef({ width: 0, at: 0 })
+  const places = useRef(new Map<string, Place>())
+  const scrollIn = (id: string) => {
+    const p = places.current.get(id)
+    const w = viewport.current
+    if (p === undefined || w.width <= 0) return
+    const to = scrollInto(p, w.at, w.width)
+    if (to === null) return
+    w.at = to
+    scroll.current?.scrollTo({ x: to, animated: true })
+  }
   return (
     <TVFocusGuideView
       testID="wl-tabs"
@@ -55,10 +99,19 @@ export const ListTabs = memo(function ListTabs({
       style={styles.row}
     >
       <ScrollView
+        ref={scroll}
+        testID="wl-tabs-scroll"
         horizontal
         showsHorizontalScrollIndicator={false}
         style={styles.scroll}
         contentContainerStyle={styles.tabs}
+        scrollEventThrottle={16}
+        onLayout={(e: LayoutChangeEvent) => {
+          viewport.current.width = e.nativeEvent.layout.width
+        }}
+        onScroll={(e: NativeSyntheticEvent<NativeScrollEvent>) => {
+          viewport.current.at = e.nativeEvent.contentOffset.x
+        }}
       >
         {loading ? (
           <TvButton
@@ -73,17 +126,29 @@ export const ListTabs = memo(function ListTabs({
           lists.map((l) => {
             const asked = ask !== null && ask.id === l.id
             return (
-              <TvButton
-                key={asked ? `${l.id}#${ask.n}` : l.id}
-                ref={l.id === shownId ? setShownTab : undefined}
-                testID={`wl-tab-${l.id}`}
-                label={l.name}
-                dense
-                selected={l.id === shownId}
-                preferred={asked && ask.open}
-                onFocus={() => onTabFocus(l)}
-                onPress={() => onTabPress(l)}
-              />
+              <View
+                key={l.id}
+                testID={`wl-place-${l.id}`}
+                onLayout={(e: LayoutChangeEvent) => {
+                  const { x, width } = e.nativeEvent.layout
+                  places.current.set(l.id, { x, width })
+                }}
+              >
+                <TvButton
+                  key={asked ? `${l.id}#${ask.n}` : l.id}
+                  ref={l.id === shownId ? setShownTab : undefined}
+                  testID={`wl-tab-${l.id}`}
+                  label={l.name}
+                  dense
+                  selected={l.id === shownId}
+                  preferred={asked && ask.open}
+                  onFocus={() => {
+                    scrollIn(l.id)
+                    onTabFocus(l)
+                  }}
+                  onPress={() => onTabPress(l)}
+                />
+              </View>
             )
           })
         )}
@@ -109,6 +174,7 @@ const styles = StyleSheet.create({
   scroll: { flexGrow: 1, flexShrink: 1, marginVertical: -1 },
   tabs: {
     gap: spacing.sm,
+    // a focused pill up to 320 dp wide grows by at most this on each side
     paddingHorizontal: spacing.sm,
     paddingVertical: 1,
     alignItems: 'center',

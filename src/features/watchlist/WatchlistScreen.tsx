@@ -1,7 +1,7 @@
 // The watchlist (Milestone 3, task 4; TV design 5.2, the UX bar 5.0; written for the TV, it stands
 // for the phone's screens/): the trader's OpenAlgo web watchlists as tabs, the shown list as live
-// tiles three to a row, and the depth panel's place beside them (Task 6 fills it). `/watchlist`,
-// pushed over the chart.
+// tiles three to a row, and the market depth panel beside them (task 6). `/watchlist`, pushed over
+// the chart.
 // - Top to bottom inside the safe area: the tabs, the line under them (where the lists came from, or
 //   why they are not the web's), the tiles and the panel, and the hint line.
 // - The tiles are windowed by hand, a row at a time: only the rows on screen and one either side are
@@ -17,6 +17,11 @@
 //   so it never pulls the focus off where the remote left it.
 // - The shown list follows the tab the focus rested on for 300 ms, so tabs the focus only passes
 //   show nothing and hold no quote; OK on a tab shows its list at once and focuses its first tile.
+// - The depth panel follows the tile the focus rested on for 300 ms (task 6), so tiles the focus
+//   only passes acquire no depth; the panel's quote ticks under the tiles' ticker, so a tick that
+//   moves a tile and the panel is one commit. The ticker lives with the effect that owns it: a
+//   cleanup and a setup again on the same screen (StrictMode, an Activity hidden and shown) make
+//   it anew rather than leave every tile frozen (task 4's review).
 // - OK on a tile opens that symbol in the chart's active pane (pickForChart) and goes back, once;
 //   Back goes back with no pick. Nothing on this screen places an order (design 2).
 // - Back is the screen's only while it is in front (Milestone 3, task 5, from task 4's review), and
@@ -27,7 +32,7 @@
 import { useRouter } from 'expo-router'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BackHandler, StyleSheet, View } from 'react-native'
-import { createQuoteTicker } from '~/core/realtime/ticker'
+import { createQuoteTicker, type QuoteTicker } from '~/core/realtime/ticker'
 import { LIVE_EVERY_MS } from '~/core/realtime/useLive'
 import { QuoteTickerContext } from '~/core/realtime/useQuote'
 import { useScreenActive } from '~/core/realtime/useScreenActive'
@@ -40,13 +45,13 @@ import {
 } from '~/core/watchlists/contract'
 import { pickForChart } from '~/features/chart'
 import { Text } from '~/ui/Text'
-import { useTheme } from '~/ui/theme'
 import { firstShownRow, mountedRows } from '~/ui/tv/rowWindow'
 import { Screen } from '~/ui/tv/Screen'
 import { useKeepAwake } from '~/ui/tv/useKeepAwake'
 import { useRested } from '~/ui/tv/useRested'
 import { WindowedRows, windowInset } from '~/ui/tv/WindowedRows'
 import { listLine, showsRetry, tabsHint, tileHint, WATCHLIST_COPY, WATCHLIST_HINT } from './copy'
+import { DepthPanel } from './DepthPanel'
 import { ListTabs, type TabsAsk } from './ListTabs'
 import { PANEL_GAP, TILE_GAP, WATCHLIST_ROWS, watchlistLayout } from './layout'
 import {
@@ -85,6 +90,30 @@ type Ask =
   | null
 
 const listId = (l: WebList) => l.id
+
+/**
+ * The screen's ticker, alive while the effect that owns it is set up: `dispose` ends the ticker it
+ * holds, and `revive` (the setup) makes a new one in the same place, so the hooks that schedule on
+ * it keep working after a cleanup and a setup again on the same screen.
+ */
+function screenTicker(everyMs: number): QuoteTicker & { revive(): void } {
+  let inner = createQuoteTicker(everyMs)
+  let gone = false
+  return {
+    schedule: (notify) => inner.schedule(notify),
+    cancel: (notify) => inner.cancel(notify),
+    dispose() {
+      gone = true
+      inner.dispose()
+    },
+    revive() {
+      if (!gone) return
+      gone = false
+      inner = createQuoteTicker(everyMs)
+    },
+  }
+}
+
 const shownOf = (view: WatchlistsView, shown: string | null): WebList | null => {
   if (view.kind !== 'lists') return null
   // the controller gives one empty list for an account with none; never a screen with no tab
@@ -117,10 +146,12 @@ export function WatchlistScreen() {
   const router = useRouter()
   const w = useWatchlists()
   const active = useScreenActive()
-  const { c } = useTheme()
   useKeepAwake(WATCHLIST_KEEP_AWAKE_TAG, active)
-  const [ticker] = useState(() => createQuoteTicker(LIVE_EVERY_MS))
-  useEffect(() => () => ticker.dispose(), [ticker])
+  const [ticker] = useState(() => screenTicker(LIVE_EVERY_MS))
+  useEffect(() => {
+    ticker.revive()
+    return () => ticker.dispose()
+  }, [ticker])
 
   const view = w.view
   const lists =
@@ -360,9 +391,14 @@ export function WatchlistScreen() {
     [rows, tileAsk, tileOpen, onTileFocus, onTilePress],
   )
 
+  // The depth panel's symbol: the focused tile's, once the focus has rested on it.
+  const focusedItem = spot === 'tile' && anchorAt !== undefined ? (items[anchorAt] ?? null) : null
+  const restedItem = useRested(focusedItem, DEPTH_REST_MS, itemKey)
+
   const line = listLine(view)
   const focusedRow = anchorAt === undefined ? 0 : Math.floor(anchorAt / TILE_COLUMNS)
-  const tabList = tab ?? shown
+  // the focused tab's list as the lists are now (a refresh may have filled or emptied it)
+  const tabList = (tab === null ? null : (lists.find((l) => l.id === tab.id) ?? tab)) ?? shown
   const hint =
     spot === 'loading'
       ? tabsHint({ lists: 1, empty: true, retry: false })
@@ -394,26 +430,26 @@ export function WatchlistScreen() {
             {line ?? ''}
           </Text>
         </View>
-        <View style={styles.grid}>
-          <View style={styles.tiles}>
-            {view.kind === 'loading' ? (
-              <View style={styles.frames}>
-                {FRAME_ROWS.map((r) => (
-                  <View key={r} style={styles.frameRow}>
-                    {FRAME_ROWS.map((col) => (
-                      <TileFrame key={col} testID={`wl-frame-${r * TILE_COLUMNS + col}`} />
-                    ))}
-                  </View>
-                ))}
-              </View>
-            ) : items.length === 0 ? (
-              <View style={styles.empty}>
-                <Text testID="wl-empty" tone="muted">
-                  {WATCHLIST_COPY.empty}
-                </Text>
-              </View>
-            ) : (
-              <QuoteTickerContext.Provider value={ticker}>
+        <QuoteTickerContext.Provider value={ticker}>
+          <View style={styles.grid}>
+            <View style={styles.tiles}>
+              {view.kind === 'loading' ? (
+                <View style={styles.frames}>
+                  {FRAME_ROWS.map((r) => (
+                    <View key={r} style={styles.frameRow}>
+                      {FRAME_ROWS.map((col) => (
+                        <TileFrame key={col} testID={`wl-frame-${r * TILE_COLUMNS + col}`} />
+                      ))}
+                    </View>
+                  ))}
+                </View>
+              ) : items.length === 0 ? (
+                <View style={styles.empty}>
+                  <Text testID="wl-empty" tone="muted">
+                    {WATCHLIST_COPY.empty}
+                  </Text>
+                </View>
+              ) : (
                 <WindowedRows
                   testID="wl-grid"
                   rowCount={rows.length}
@@ -425,11 +461,16 @@ export function WatchlistScreen() {
                   rowKey={rowKey}
                   renderRow={renderRow}
                 />
-              </QuoteTickerContext.Provider>
-            )}
+              )}
+            </View>
+            <View style={styles.panel}>
+              <DepthPanel
+                item={view.kind === 'loading' ? null : restedItem}
+                idle={view.kind === 'loading' || focusedItem !== null ? 'frame' : 'none'}
+              />
+            </View>
           </View>
-          <View testID="wl-panel" style={[styles.panel, { backgroundColor: c.card }]} />
-        </View>
+        </QuoteTickerContext.Provider>
         <View style={styles.hintRow}>
           <Text testID="wl-hint" variant="caption" tone="muted" numberOfLines={1}>
             {hint}
@@ -453,6 +494,6 @@ const styles = StyleSheet.create({
   frames: { flex: 1, paddingHorizontal: INSET.x, paddingVertical: INSET.y, gap: TILE_GAP },
   frameRow: { height: LAYOUT.tile.height, flexDirection: 'row', gap: TILE_GAP },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  panel: { flex: 1, borderRadius: 8 },
+  panel: { flex: 1 },
   hintRow: { height: WATCHLIST_ROWS.hint, justifyContent: 'center', paddingHorizontal: INSET.x },
 })

@@ -6,9 +6,13 @@
 // - The tiles take two thirds of the width after a 16 dp gap, the panel one third. Three rows of
 //   three tiles, 8 dp apart, inside the window's inset (a focused tile's grow is never cut): a tile
 //   is about 180 x 116 dp, its inside about 166 x 102 dp within the 3 dp ring and 4 dp padding.
+// - The depth panel (task 6), inside its 8 dp padding, about 267 x 354 dp: the header, the status
+//   line, the ladder (its head and 5 levels), the totals with the ratio bar, three rows of stats
+//   and the circuit line, 2 dp between them, all at type.caption.
 import { densePill, focus, spacing, type } from '~/ui/tokens'
-import { type Box, CONTENT } from '~/ui/tv/box'
+import { type Box, CONTENT, lineOf } from '~/ui/tv/box'
 import { windowInset } from '~/ui/tv/WindowedRows'
+import { DEPTH_LEVELS } from './depth'
 import { TILE_COLUMNS, TILE_ROWS_SHOWN } from './model'
 
 /** The screen's rows, in dp, and the gap between them. */
@@ -33,8 +37,58 @@ export const TILE_PADDING = spacing.xs
 export const TILE_EDGE = 1
 /** The day's range bar under a tile's lines. */
 export const RANGE_BAR_HEIGHT = 4
-/** Inside the panel's frame. */
+/** Inside the panel's frame: its edge and the space inside it, together. */
 export const PANEL_PADDING = spacing.sm
+/** The panel's edge, drawn in the 8 dp of its padding (so its inside is the same with it). */
+export const PANEL_EDGE = 1
+
+/** The depth panel's words, every one at the hint line's size (design 5.2). */
+export const DEPTH_TEXT = type.caption
+const DEPTH_LINE = lineOf(DEPTH_TEXT)
+/** The depth panel's rows, in dp, top to bottom. */
+export const DEPTH_ROWS = {
+  /** The name and the contract, bold. */
+  header: DEPTH_LINE,
+  /** The sentence on the left, the time of the last update on the right. */
+  status: DEPTH_LINE,
+  /** Qty, Bid | Ask, Qty over the levels. */
+  head: DEPTH_LINE,
+  /** A level: its line, with its quantity bar 1 dp in from its top and bottom. */
+  level: DEPTH_LINE + 2,
+  /** Buy and its total on the left, Sell and its total on the right. */
+  totals: DEPTH_LINE,
+  /** Buy's share of the two totals, under them. */
+  ratio: 6,
+  /** A row of two stats cells, each a label over its value. */
+  stats: 2 * DEPTH_LINE,
+  circuit: DEPTH_LINE,
+} as const
+/** Between the panel's blocks. */
+export const DEPTH_GAP = 2
+/** The ladder: its head and its levels; a sentence that replaces the levels takes this place. */
+export const LADDER_HEIGHT = DEPTH_ROWS.head + DEPTH_LEVELS * DEPTH_ROWS.level
+/** Between a level row's four columns. */
+export const DEPTH_COLUMN_GAP = spacing.xs
+/** A level row's columns, as weights: bid quantity, bid price | ask price, ask quantity. */
+export const DEPTH_COLUMNS = [1, 2, 2, 1] as const
+/** Rows of stats: Open and High, Low and Prev close, Volume and ATP. */
+export const STATS_ROWS = 3
+/** Between the two cells of a stats row. */
+export const STATS_GAP = spacing.sm
+/** Between Buy's total and Sell's, at least. */
+export const TOTALS_GAP = spacing.sm
+
+/** The four columns' widths in a row `width` wide, `DEPTH_COLUMN_GAP` apart. */
+export function depthColumns(width: number): number[] {
+  const room = width - (DEPTH_COLUMNS.length - 1) * DEPTH_COLUMN_GAP
+  const weights = DEPTH_COLUMNS.reduce((a, b) => a + b, 0)
+  return DEPTH_COLUMNS.map((w) => (room * w) / weights)
+}
+
+/** A stats cell's width in a row `width` wide: half, less half the gap. */
+export function statsCell(width: number): number {
+  return (width - STATS_GAP) / 2
+}
 
 /** A tile's four lines: the name, the detail, the live price large, the change. */
 export const TILE_TEXT = {
