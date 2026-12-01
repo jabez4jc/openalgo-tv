@@ -160,6 +160,9 @@ export const footerLine = (rows: readonly ChainRow[], updatedAt: number): string
 
 // --- The TV's poll and focus ----------------------------------------------------------------------
 
+/** The option chain's keep-awake tag (design 5.3.1): its own, so another screen's never lets go. */
+export const OPTION_CHAIN_KEEP_AWAKE_TAG = 'openalgo-tv-option-chain'
+
 /**
  * How often the shown chain is read again (TV design 5.4): every CHAIN_REFRESH_LIVE_MS while the
  * feed is live (the legs' LTPs come from it), at the polling rate otherwise (5,000 ms home, 10,000

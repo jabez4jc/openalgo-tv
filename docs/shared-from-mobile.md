@@ -795,7 +795,7 @@ unchanged or partial, and the test helper's `greeks` reply is the TV's, since th
 | `src/market/options/expiry.ts` | `77b8a83` | `src/market/options/expiry.ts` | Unchanged (`EXPIRY_CUTOFF_IST`, `toDdmmmyy`, `toDashed`, `expiryInstantMs`, `serverYears`, `parseOptionSymbol`, `optionsExchangeOf`). |
 | `src/market/options/expiry.test.ts` | `77b8a83` | `src/market/options/expiry.test.ts` | Partial copy, with a header (kept, unchanged: "cut-offs: NFO 15:30, CDS 12:30, MCX 23:30 IST", "an expiry that is not a calendar date has no instant", "expiries convert between DD-MMM-YY and DDMMMYY", "symbols parse: NIFTY28NOV2424000CE, USDINR28NOV2483.50CE, M&M28NOV241500PE, BAJAJ-AUTO…", "what parse_option_symbol refuses does not parse", "the options exchange of an underlying, as the services derive it", "serverYears floors at 1e-4 before the cut-off and is 0 after it"; left out with its `black76` and `test/helpers/golden` imports: "expiry day after the cut-off: every spot leg is null and withGreeksChain is all null (RF 1)"). |
 | `src/market/options/live.ts` | `77b8a83` | `src/market/options/live.ts` | Partial copy (`STRIKE_COUNTS`, `StrikeCount`, `DEFAULT_STRIKE_COUNT`, `CHAIN_REFRESH_LIVE_MS`, `QuoteOf`, `mergeLeg`, `mergeRow`, `underlyingOf`, `needsFutures`, with the private `roundToTick`, `legKey` and exchange sets), word for word; the header says what is left out, and the `./expiry` import names `toDdmmmyy` alone. Left out: `livePricing`, `priceRow`, `liveChain`, `chainExpiryTs`, `FORWARD_THROTTLE_MS`, `ChainPricing`, `LiveOptions`, the rate and the `@/lib/optionGreeks` import. |
-| `src/market/options/live.test.ts` | `77b8a83` | `src/market/options/live.test.ts` | Partial copy, with a header (kept: the three `underlyingOf` cases unchanged; "the strike counts, the refresh and the throttle are the web page’s" without the throttle line, renamed "the strike counts and the refresh are the web page’s"; "a tick replaces the LTP and the top of the book, rounded to the tick" under `describe('mergeRow')`, merging the ATM row through `mergeRow` (the call's tick, the put's leg kept as it is), its `mergeLeg` lines for a quote without depth and no quote unchanged. Left out with the repricing: the `chainExpiryTs` cases, "Greeks per leg from the mid, the forward from the ATM pair, t from the expiry", "a clock 3 minutes behind the server shortens t by those minutes", "each row priced alone equals the chain priced at once" and "an expired chain keeps the server's Greeks and forward; nothing is clamped"). |
+| `src/market/options/live.test.ts` | `77b8a83` | `src/market/options/live.test.ts` | Partial copy, with a header (kept: the three `underlyingOf` cases unchanged; "the strike counts, the refresh and the throttle are the web page’s" without the throttle line, under the phone's name (task 8 restored it; task 7 had renamed it); "a tick replaces the LTP and the top of the book, rounded to the tick" under `describe('mergeRow')`, merging the ATM row through `mergeRow` (the call's tick, the put's leg kept as it is), its `mergeLeg` lines for a quote without depth and no quote unchanged. Left out with the repricing: the `chainExpiryTs` cases, "Greeks per leg from the mid, the forward from the ATM pair, t from the expiry", "a clock 3 minutes behind the server shortens t by those minutes", "each row priced alone equals the chain priced at once" and "an expired chain keeps the server's Greeks and forward; nothing is clamped"). |
 | `test/helpers/chains.ts` | `77b8a83` | `test/helpers/chains.ts` | Changed: `chainReply(s: ChainSpec & { greeks?: boolean })`. `greeks: true` gives every leg an `implied_volatility`, `delta`, `gamma`, `theta` and `vega`, smooth in the strike and rounded as the server rounds them (IV 2 dp, delta 4, gamma 6, theta 4, vega 4), and sets `greeks_included: true`. The phone does not need it: it computes its Greeks itself. |
 | `src/features/optionchain/model.ts` | `77b8a83` | `src/features/optionchain/model.ts` | Partial copy (`LadderRow`, `LadderItem`, `ladderItems`, `strikeId`, `maxOi`, `changePct`, `GREEKS`, `Greek`, `GREEK_LABEL`, `GREEK_DP`, `greekOf`, `expiryLabel`, `daysTo`, `expiryChip`, `refreshFailed`, `noStrikes`, `noExpiries`, `chainTotals`, `footerLine`), word for word, with `istTime` imported from `src/ui/clock.ts` (task 3b). New, the TV's: `chainEveryMs(live, network, open)` (30,000 ms live, `POLL_RATES.optionchain` otherwise, null while the options exchange is closed), `nearestStrike(strikes, strike)` (the first of two as near), and `EXPIRY_EMPTY_RECHECK_MS` (30,000 ms) and `expiriesStaleAt(list, at)` (task 7 fix round 1, see the `data.ts` row). |
 | `src/market/options/data.ts` | `77b8a83` | `src/features/optionchain/model.ts` | Partial copy (task 7 fix round 1): `EXPIRY_FRESH_MS` and its comment, word for word. `expiriesStaleAt(list, at)` is the file's `expiriesQuery` `staleTime` rule as the time a list is read again: an empty list after the TV's `EXPIRY_EMPTY_RECHECK_MS` (30,000 ms; the phone's is "at once", on its next trigger), any other after `EXPIRY_FRESH_MS` or at the next IST midnight, whichever is first. The phone's day is the server's (`ServerClock`); the TV has no server clock and takes the device's, the 15 minutes bounding any skew. The rest of the file (`createOptionsData`, `futuresPrice`, `chain`) is not copied. |
@@ -823,3 +823,47 @@ Not copied, on purpose: the Black-76 engine (`black76.ts`, `engine.ts`, `greeksC
 and the web's `optionGreeks.ts`) and repricing (`livePricing`, `priceRow`, `liveChain`); the phone's chain screen and
 its components (Task 8 writes the TV's); the rest of the phone's `model.ts` (the order ticket's `legTicket`,
 `ticketPrice` and `ticketCaption` are never copied).
+
+## The option chain screen at TV size, from the bottom row (milestone 3, task 8; nothing copied)
+
+The option chain screen, `/optionchain`, reached from the chart's bottom row (ruling M3-R1): the header, the expiry
+row, the ladder of 21 strikes with the spot's row windowed 7 rows at a time, the footer, the hint line, and the
+underlying picker. OK on a leg opens it in the chart's active pane, the grid kept (ruling M3-R2). Nothing was copied
+from the phone in this task: the screen and its parts are written for the TV over task 7's copies (the model, the
+schemas, the leg merge). The phone needs none of it.
+
+Written for the TV (not a copy):
+
+- `src/features/optionchain/OptionChainScreen.tsx` (the phone's `src/features/optionchain/screens/OptionChainScreen.tsx`
+  and `components/ChainHeader.tsx`): the header with the live spot (mode 2 on `underlyingOf`), the column head, the
+  windowed ladder whose focus is kept as a strike and a side through refreshes, the one-button problems, the footer,
+  Back (the picker first) and keep-awake (`openalgo-tv-option-chain`).
+- `src/features/optionchain/StrikeRow.tsx` (the phone's `components/StrikeRow.tsx`): a call half, the strike and a
+  put half, each half holding its leg's mode-1 quote with no polling consumer and merging its tick (`mergeLeg`) only
+  while the feed is live; `memo`'d on plain props. Also the spot's row and the loading frames.
+- `src/features/optionchain/ExpiryRow.tsx` (the phone's `components/ExpiryPicker.tsx`): the expiries as dense pills
+  with the phone's `expiryChip`, in a focus guide whose destination is the shown expiry.
+- `src/features/optionchain/UnderlyingPicker.tsx` (the phone's `components/UnderlyingPicker.tsx`): a side panel that
+  keeps the focus while open, a framed search field over a windowed list of at most 50 rows (the index underlyings,
+  then the shown web watchlist's), searching as the symbol search does.
+- `src/market/instruments/useSymbolSearch.ts` and its test: moved out of the TV's own `SearchScreen.tsx` (400 ms after
+  the last change, the search before aborted, at most 50 distinct rows), which now uses it with no change to what it
+  shows; the phone's searches are its screens' own.
+- `src/features/optionchain/copy.ts`, `layout.ts`, `cells.ts` and the tests `layout.test.ts` and
+  `optionchain.test.tsx`; the route `src/app/(app)/optionchain.tsx`; `src/features/chart/away.ts` (the routes the
+  chart opens over itself); `src/ui/tv/rowWindow.ts`'s `firstShownAround` (a heading or the spot's row beside the
+  focused row is shown with it, so Up or Down at the window's edge reaches the next row).
+- TV files changed: `src/features/chart/ChartScreen.tsx` (Option chain on the bottom row; Settings through `openAway`
+  and its guard; the row's hint offers Left/Right only while another button can take the focus), `copy.ts`
+  (`CHART_COPY.optionChain`, `toolHint`, the grid's "Down: watchlist and tools", the pane's hint in the app's own form),
+  `SearchScreen.tsx` (on `useSymbolSearch`), `scripts/no-orders.test.mjs` (`src/features/optionchain` scanned; the
+  option and GTT order routes added), and `src/features/optionchain/useOptionChain.ts` (from task 7's review: a read
+  that is out survives a change of the poll's rate, superseded reads are aborted, a failing refresh logs its first
+  failure and its recovery, the poll registered again reads at once when its last read is stale, and a re-read during
+  the server's morning rebuild keeps the shown list). The phone's hooks run on TanStack Query, which aborts and keeps
+  as it should; its list re-read could meet the morning rebuild too, which this task leaves to the phone's own
+  review.
+
+Not copied, on purpose: the phone's `components/LegSheet.tsx` and the ticket parts of its `model.ts` (the TV places no
+order), and `components/ChainSkeleton.tsx` (the TV shows its real layout while it loads instead).
+

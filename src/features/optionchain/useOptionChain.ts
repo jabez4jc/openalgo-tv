@@ -12,6 +12,19 @@
 // exchange opens, and behind the chain on Try again. The list and the chain stay on screen
 // meanwhile; a new nearest expiry then shows as any switch of expiry does.
 //
+// Milestone 3, task 8 (from task 7's review), so the reads keep the screen's pace on a 32-bit TV:
+// - Every read of a chain belongs to its key (exchange, underlying, expiry) and lands while that
+//   key shows: a change of the poll's rate (the feed to polling, the market closing) never throws
+//   away a reply that is out. A key no longer shown, an underlying no longer shown and the screen
+//   going abort what is out, so a dropped reply is never parsed and holds no read-lane slot.
+// - A refresh that keeps failing logs its first failure and its recovery, not one line a poll.
+// - The poll registered again (the screen shown again, the market's open, the feed's change) reads
+//   at once when the last good read is older than its interval, unless a read is out.
+// - A re-read of the list during the server's morning rebuild that lists none, or drops the
+//   expiry shown while it is still to come (and its chain still reads), keeps the shown list and
+//   reads it again EXPIRY_EMPTY_RECHECK_MS later: only a list that keeps it, or a chain that no
+//   longer reads, replaces it.
+//
 // Written for the TV: it stands for the phone's hooks/useOptionChain.ts, hooks/useChainFeed.ts and
 // market/options/data.ts (openalgo-mobile 77b8a83), which read through TanStack Query.
 import {
@@ -31,11 +44,11 @@ import { useScreenActive } from '~/core/realtime/useScreenActive'
 import { useConnection } from '~/core/services/connection'
 import { useServices } from '~/core/services/services'
 import { useMarketOpen } from '~/market/chart/marketOpen'
-import { toDdmmmyy } from '~/market/options/expiry'
+import { expiryInstantMs, toDdmmmyy } from '~/market/options/expiry'
 import { DEFAULT_STRIKE_COUNT } from '~/market/options/live'
 import { ExpirySchema, type OptionChain, OptionChainSchema } from '~/market/options/schemas'
 import type { ChainTarget } from '~/market/options/target'
-import { chainEveryMs, expiriesStaleAt } from './model'
+import { chainEveryMs, EXPIRY_EMPTY_RECHECK_MS, expiriesStaleAt } from './model'
 
 const TAG = 'optionchain'
 
@@ -69,6 +82,7 @@ export type OptionChainView = {
 const LOADING: { kind: 'loading' } = { kind: 'loading' }
 
 const messageOf = (e: unknown): string => (e instanceof ApiError ? userMessage(e) : READ_FAILED)
+const isAbort = (e: unknown) => e instanceof Error && e.name === 'AbortError'
 /** What a log line may say of a failure: its kind, never its text. */
 const kindOf = (e: unknown): string =>
   e instanceof ApiError ? e.kind : e instanceof Error ? e.name : 'error'
@@ -96,18 +110,27 @@ type ChainReads = {
   shown: () => Held<ChainRead> | null
   /** Each read's number, and the newest one shown: an older reply never replaces a newer one. */
   seq: { sent: number; shown: number }
+  /** The reads out now, by key: a poll registered again reads nothing more while one is out. */
+  out: Map<string, number>
+  /** The key whose refresh is failing: its first failure and its recovery are logged, once. */
+  failing: { key: string | null }
 }
 
-/** One read of the chain `key` names; its reply is dropped once `current()` is false. */
+/**
+ * One read of the chain `key` names, aborted with `signal` (the key no longer shown, the screen
+ * gone); its reply is dropped once `current()` is false.
+ */
 async function readChain(
   d: ChainReads,
   key: string,
   target: ChainTarget,
   code: string,
   current: () => boolean,
+  signal: AbortSignal | undefined,
 ): Promise<void> {
   d.seq.sent += 1
   const n = d.seq.sent
+  d.out.set(key, (d.out.get(key) ?? 0) + 1)
   try {
     const chain = await d.api.call(
       'optionchain',
@@ -119,22 +142,55 @@ async function readChain(
         with_greeks: true,
       },
       OptionChainSchema,
+      { signal },
     )
     if (!current() || n < d.seq.shown) return
     d.seq.shown = n
+    if (d.failing.key === key) {
+      d.failing.key = null
+      log.info(TAG, 'chain refresh recovered')
+    }
     d.set({ key, value: { kind: 'ready', chain, at: Date.now(), refreshFailedAt: null } })
   } catch (e) {
-    if (!current() || n < d.seq.shown) return
+    if (!current() || n < d.seq.shown || isAbort(e)) return
     const at = Date.now()
     const prev = d.shown()
     const refresh = prev?.key === key && prev.value.kind === 'ready'
-    log.info(TAG, `chain ${refresh ? 'refresh' : 'read'} failed: ${kindOf(e)}`)
+    // a refresh that keeps failing says so once, not every poll (the log keeps 500 lines)
+    if (!refresh) log.info(TAG, `chain read failed: ${kindOf(e)}`)
+    else if (d.failing.key !== key) {
+      d.failing.key = key
+      log.info(TAG, `chain refresh failed: ${kindOf(e)}`)
+    }
     d.set((p) =>
       p?.key === key && p.value.kind === 'ready'
         ? { key, value: { ...p.value, refreshFailedAt: at } }
         : { key, value: { kind: 'failed', message: messageOf(e) } },
     )
+  } finally {
+    const left = (d.out.get(key) ?? 1) - 1
+    if (left > 0) d.out.set(key, left)
+    else d.out.delete(key)
   }
+}
+
+/**
+ * Whether a re-read `list` is a glimpse of the server's morning rebuild, to be read again rather
+ * than shown: while the expiry `shown` is still to come, a list without any expiry, or one without
+ * `shown` while its chain still reads. An expiry whose cut-off has passed is let go.
+ */
+function partialList(
+  list: readonly string[],
+  shown: string,
+  optionsExchange: string,
+  chainReads: boolean,
+  now: number,
+): boolean {
+  const code = toDdmmmyy(shown)
+  const until = code === null ? null : expiryInstantMs(code, optionsExchange)
+  if (until === null || until <= now) return false
+  if (list.length === 0) return true
+  return chainReads && !list.some((e) => toDdmmmyy(e) === code)
 }
 
 /**
@@ -159,23 +215,43 @@ export function useOptionChain(target: ChainTarget, asked: string | null): Optio
     heldList.current = ex
   }, [ex])
   const expiriesKey = `${optionsExchange}:${underlying}`
+  /** The expiry on screen and whether its chain reads, for a re-read of the list. */
+  const onScreen = useRef<{ expiry: string | null; chainReads: boolean }>({
+    expiry: null,
+    chainReads: true,
+  })
   // biome-ignore lint/correctness/useExhaustiveDependencies: `expiryReads` is a read again
   useEffect(() => {
     let current = true
+    const ctl = new AbortController()
     const key = `${optionsExchange}:${underlying}`
     const body = { symbol: underlying, exchange: optionsExchange, instrumenttype: 'options' }
-    s.api.call('expiry', body, ExpirySchema).then(
+    s.api.call('expiry', body, ExpirySchema, { signal: ctl.signal }).then(
       (list) => {
         if (!current) return
-        const staleAt = expiriesStaleAt(list, Date.now())
-        setEx((p) =>
-          p?.key === key && p.value.kind === 'ready' && sameList(p.value.list, list)
-            ? { key, value: p.value, staleAt }
+        const now = Date.now()
+        const p = heldList.current
+        const kept = p?.key === key && p.value.kind === 'ready' ? p.value : null
+        const shown = onScreen.current
+        if (
+          kept !== null &&
+          kept.list.length > 0 &&
+          shown.expiry !== null &&
+          partialList(list, shown.expiry, optionsExchange, shown.chainReads, now)
+        ) {
+          // the server's morning rebuild: the list on screen stays, and is read again soon
+          setEx({ key, value: kept, staleAt: now + EXPIRY_EMPTY_RECHECK_MS })
+          return
+        }
+        const staleAt = expiriesStaleAt(list, now)
+        setEx((was) =>
+          was?.key === key && was.value.kind === 'ready' && sameList(was.value.list, list)
+            ? { key, value: was.value, staleAt }
             : { key, value: { kind: 'ready', list }, staleAt },
         )
       },
       (e: unknown) => {
-        if (!current) return
+        if (!current || isAbort(e)) return
         const p = heldList.current
         const kept = p?.key === key && p.value.kind === 'ready' ? p.value : null
         log.info(TAG, `expiries ${kept ? 'refresh' : 'read'} failed: ${kindOf(e)}`)
@@ -187,7 +263,9 @@ export function useOptionChain(target: ChainTarget, asked: string | null): Optio
       },
     )
     return () => {
+      // another underlying, a read again, or the screen gone: what is out is no one's
       current = false
+      ctl.abort()
     }
   }, [s, optionsExchange, underlying, expiryReads])
   const expiries = ex?.key === expiriesKey ? ex.value : LOADING
@@ -228,40 +306,81 @@ export function useOptionChain(target: ChainTarget, asked: string | null): Optio
     held.current = ch
   }, [ch])
   const seq = useRef({ sent: 0, shown: 0 }).current
+  const out = useRef(new Map<string, number>()).current
+  const failing = useRef<{ key: string | null }>({ key: null }).current
   const reads = useMemo<ChainReads>(
-    () => ({ api: s.api, set: setCh, shown: () => held.current, seq }),
-    [s, seq],
+    () => ({ api: s.api, set: setCh, shown: () => held.current, seq, out, failing }),
+    [s, seq, out, failing],
+  )
+  /** The key shown now, and the mount: a reply lands while its key shows on a mounted screen. */
+  const keyNow = useRef(chainKey)
+  keyNow.current = chainKey
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  const currentFor = useCallback(
+    (key: string) => () => mounted.current && keyNow.current === key,
+    [],
+  )
+  /** The reads of the key shown, aborted together once it no longer shows or the screen goes. */
+  const abortFor = useRef<{ key: string; ctl: AbortController } | null>(null)
+  useEffect(() => {
+    if (chainKey === null) return
+    const ctl = new AbortController()
+    abortFor.current = { key: chainKey, ctl }
+    return () => {
+      ctl.abort()
+      if (abortFor.current?.ctl === ctl) abortFor.current = null
+    }
+  }, [chainKey])
+  const signalFor = useCallback(
+    (key: string) => (abortFor.current?.key === key ? abortFor.current.ctl.signal : undefined),
+    [],
   )
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `chainReads` is a retry, which reads again
   useEffect(() => {
     if (chainKey === null || code === null) return
-    let current = true
-    void readChain(reads, chainKey, { optionsExchange, underlying }, code, () => current)
-    return () => {
-      current = false
-    }
-  }, [reads, chainKey, code, optionsExchange, underlying, chainReads])
+    const t = { optionsExchange, underlying }
+    void readChain(reads, chainKey, t, code, currentFor(chainKey), signalFor(chainKey))
+  }, [reads, chainKey, code, optionsExchange, underlying, chainReads, currentFor, signalFor])
 
   const chain = chainKey !== null && ch?.key === chainKey ? ch.value : LOADING
   const ready = chain.kind === 'ready'
+  onScreen.current = {
+    expiry,
+    chainReads: !(chain.kind === 'failed' || (ready && chain.refreshFailedAt !== null)),
+  }
   useEffect(() => {
     if (!active || everyMs === null || !ready || chainKey === null || code === null) return
-    let current = true
     const t = { optionsExchange, underlying }
-    const unregister = s.polling.register(
-      {
-        kind: 'custom',
-        intervalMs: () => everyMs,
-        run: () => readChain(reads, chainKey, t, code, () => current),
-      },
-      true,
-    )
-    return () => {
-      current = false
-      unregister()
-    }
-  }, [s, reads, active, everyMs, ready, chainKey, code, optionsExchange, underlying])
+    const run = () => readChain(reads, chainKey, t, code, currentFor(chainKey), signalFor(chainKey))
+    const unregister = s.polling.register({ kind: 'custom', intervalMs: () => everyMs, run }, true)
+    // registered again (shown again, the market's open, the feed's change): a read at once when
+    // the last good one is older than the interval, and none is out
+    const last = held.current
+    const lastAt = last?.key === chainKey && last.value.kind === 'ready' ? last.value.at : null
+    if (lastAt !== null && Date.now() - lastAt >= everyMs && !out.has(chainKey)) void run()
+    // a read that is out stays this key's: a new rate never costs its reply
+    return unregister
+  }, [
+    s,
+    reads,
+    active,
+    everyMs,
+    ready,
+    chainKey,
+    code,
+    optionsExchange,
+    underlying,
+    currentFor,
+    signalFor,
+    out,
+  ])
 
   const noList = expiries.kind !== 'ready' || expiries.list.length === 0
   const chainFailed = chain.kind === 'failed'

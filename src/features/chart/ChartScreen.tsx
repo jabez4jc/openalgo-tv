@@ -71,6 +71,17 @@
 //   change once shown (ruling M3-R2, as ruling M2-R22 for the search).
 // - The hint line is true on the row: "OK: open" on Watchlist, "OK: apply" on the tools, both with
 //   Left/Right; and in the top bar "OK: open" on Layout and Settings, "OK: change" on the rest.
+//
+// Milestone 3, task 8 (rulings M3-R1, M3-R2; TV design 5.4):
+// - Option chain sits beside Watchlist on the bottom row. It opens `/optionchain` for the active
+//   pane's instrument (away.ts), through `openAway`; Back from it with no pick gives it the focus,
+//   and a leg picked there goes into the active pane by the same path, the grid kept.
+// - Settings is opened through `openAway` too (from task 5's review: a quick double OK pushed two),
+//   so every screen the chart opens has the guard; Back from it with no change gives the top bar's
+//   Settings the focus.
+// - The row's hint offers Left/Right only while another button in the row can take the focus (the
+//   tools are passed by while the chart loads); the grid's says Down reaches Watchlist and the
+//   tools; inside a pane the hint is in the app's own form (from the owner's TV).
 import { type Href, useRouter } from 'expo-router'
 import { type JSX, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -89,10 +100,11 @@ import { useTheme } from '~/ui/theme'
 import { spacing } from '~/ui/tokens'
 import { Screen } from '~/ui/tv/Screen'
 import { TvButton } from '~/ui/tv/TvButton'
+import { optionChainHref, settingsHref, watchlistHref } from './away'
 import { ChartToolbar, type OpenButton, type ToolItem, type ToolOpen } from './ChartToolbar'
 import { whenShown } from './changes'
 import { type GridControls, GridControlsContext } from './controls'
-import { CHART_COPY, gridHint, HINT_COPY, REFUSED_COPY, TIMEOUT_COPY, TOOL_HINT } from './copy'
+import { CHART_COPY, gridHint, HINT_COPY, REFUSED_COPY, TIMEOUT_COPY, toolHint } from './copy'
 import { GridDom } from './entry'
 import { type GridState, homePane, targetPane, useGridStore } from './gridStore'
 import { LayoutMenu } from './LayoutMenu'
@@ -143,15 +155,12 @@ export const REFUSED_MS = 4_000
  */
 export const SEARCH_OPEN_GUARD_MS = 1_000
 
-/** The watchlist's route (Milestone 3, task 4). */
-const WATCHLIST_HREF = '/watchlist' as Href
-
 /**
  * Where a screen over the chart was opened from: the focus goes back there when it closes with no
  * pick. The symbol search from the top bar's symbol or a pane's menu; the watchlist and the option
- * chain from their buttons on the bottom row (ruling M3-R1).
+ * chain from their buttons on the bottom row (ruling M3-R1); Settings from the top bar's.
  */
-type AwayFrom = 'symbol' | 'pane' | ToolOpen
+type AwayFrom = 'symbol' | 'pane' | 'settings' | ToolOpen
 
 /**
  * Where the focus is, besides what the remote tracks: the hint line says what each one does.
@@ -319,7 +328,20 @@ export function ChartScreen(): JSX.Element {
         item: 'watchlist',
         testID: 'tool-watchlist',
         label: CHART_COPY.watchlist,
-        onPress: () => openAway(WATCHLIST_HREF, 'watchlist'),
+        onPress: () => openAway(watchlistHref, 'watchlist'),
+      },
+      {
+        item: 'optionChain',
+        testID: 'tool-optionchain',
+        label: CHART_COPY.optionChain,
+        // the active pane's instrument as the chart knows it now (none before the chart is ready)
+        onPress: () => {
+          const s = useGridStore.getState()
+          const id = targetPane(s)
+          const p = id === null ? undefined : s.panes[id]
+          const inst = p === undefined ? null : { exchange: p.exchange, symbol: p.symbol }
+          openAway(optionChainHref(inst), 'optionChain')
+        },
       },
     ],
     [openAway],
@@ -362,6 +384,7 @@ export function ChartScreen(): JSX.Element {
     awayFrom.current = null
     if (from === null || useGridStore.getState().pick !== null) return
     if (from === 'symbol') focusTop('symbol')
+    else if (from === 'settings') focusTop('settings')
     else if (from === 'pane') paneFocusBack()
     else if (shownRef.current) focusTool(from)
     else setReloadFocus((n) => n + 1)
@@ -506,8 +529,12 @@ export function ChartScreen(): JSX.Element {
     }
     if (spot === 'cover' || spot === 'reload' || spot === 'syncNow') return HINT_COPY[spot]
     if (mode.kind === 'grid') return gridHint(row)
-    // a button that opens something: the row's Watchlist, the top bar's Layout and Settings
-    if (spot === 'open' && mode.kind === 'toolbar') return TOOL_HINT.open
+    // the bottom row: OK opens a screen or applies a tool, and Left/Right only while another of
+    // its buttons can take the focus (the tools are passed by until the chart is ready)
+    if (mode.kind === 'toolbar') {
+      return toolHint({ open: spot === 'open', others: opens.length + (ready ? 4 : 0) > 1 })
+    }
+    // a button that opens something: the top bar's Layout and Settings
     if (spot === 'open' && mode.kind === 'topBar') return HINT_COPY.topBarOpen
     return HINT_COPY[mode.kind]
   })()
@@ -525,7 +552,7 @@ export function ChartScreen(): JSX.Element {
               setMenu({ kind: 'pane', pane, start, from, n: ++opened.current })
             }
             onLayout={openLayout}
-            onSettings={() => router.push('/settings')}
+            onSettings={() => openAway(settingsHref, 'settings')}
           />
           <View testID="chart-area" style={styles.chart} onLayout={onArea}>
             {shown ? (

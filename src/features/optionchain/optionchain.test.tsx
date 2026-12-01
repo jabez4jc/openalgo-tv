@@ -1,0 +1,1084 @@
+// The option chain at TV size (Milestone 3, task 8; TV design 5.4, the UX bar 5.0; Review Focus 1
+// and 5): `/optionchain`, pushed over the chart from the bottom row's Option chain. The header (the
+// underlying, the live spot, the view), the expiry row, the ladder of 21 strikes with the spot row,
+// windowed 7 rows at a time, the footer and the hint line. OK on a leg opens it in the chart's
+// active pane. It runs over the real services container (its feed, polling and tick store) on a
+// fake OpenAlgo and a fake socket; the web's lists come from the screens' fake. Every case pins the
+// clock (Global Constraints): no result depends on the hour CI runs at.
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native'
+import { AppState, BackHandler, StyleSheet } from 'react-native'
+import OptionChainRoute from '~/app/(app)/optionchain'
+import { ApiError, userMessage } from '~/core/http/errors'
+import type { PollConsumer } from '~/core/realtime/polling'
+import type { SubRequest } from '~/core/realtime/subscriptions'
+import { useConnection } from '~/core/services/connection'
+import {
+  createServices,
+  disposeServices,
+  type Services,
+  ServicesProvider,
+} from '~/core/services/services'
+import {
+  type WatchItem,
+  WatchlistsContext,
+  type WatchlistsView,
+  type WebList,
+} from '~/core/watchlists/contract'
+import { pickForChart } from '~/features/chart'
+import { type ChainLeg, OptionChainSchema } from '~/market/options/schemas'
+import { fmtOi, fmtPrice, fmtSigned } from '~/ui/format'
+import { chainReply } from '../../../test/helpers/chains'
+import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
+import type { Route, ScriptedReply, ScriptedRequest } from '../../../test/helpers/fakeFetch'
+import { AUTH_OK, type FakeSocket, PONG } from '../../../test/helpers/fakeSocket'
+import { type FakeWatchlists, fakeWatchlists } from '../../../test/helpers/fakeWatchlists'
+import { seedSignedIn } from '../../../test/helpers/signedIn'
+import * as cells from './cells'
+import { CHAIN_COPY, CHAIN_HINT } from './copy'
+import { LADDER_ROWS_SHOWN } from './layout'
+import { GREEK_DP, OPTION_CHAIN_KEEP_AWAKE_TAG } from './model'
+
+jest.mock('~/features/chart', () => ({ pickForChart: jest.fn() }))
+
+const mockRouter = {
+  push: jest.fn(),
+  replace: jest.fn(),
+  back: jest.fn(),
+  canGoBack: jest.fn(() => true),
+}
+const mockParams: { current: Record<string, string | undefined> } = { current: {} }
+const mockFocus = { on: true, subs: new Set<() => void>() }
+jest.mock('expo-router', () => {
+  const { useSyncExternalStore } = require('react')
+  return {
+    useRouter: () => mockRouter,
+    useLocalSearchParams: () => mockParams.current,
+    useIsFocused: (): boolean =>
+      useSyncExternalStore(
+        (fn: () => void) => {
+          mockFocus.subs.add(fn)
+          return () => {
+            mockFocus.subs.delete(fn)
+          }
+        },
+        () => mockFocus.on,
+      ),
+  }
+})
+const mockAwake = { on: new Set<string>() }
+jest.mock('expo-keep-awake', () => ({
+  activateKeepAwakeAsync: async (tag: string) => {
+    mockAwake.on.add(tag)
+  },
+  deactivateKeepAwake: async (tag: string) => {
+    mockAwake.on.delete(tag)
+  },
+}))
+
+/** Tuesday 2026-12-01 10:42:13 IST, NSE open (the plan's clock). */
+const NOW = Date.UTC(2026, 11, 1, 5, 12, 13)
+const WS_URL = 'ws://192.168.1.6:8765'
+const EXPIRIES = ['02-DEC-26', '09-DEC-26', '30-DEC-26']
+/** The chain's spot: the ATM strike is 24550, with the spot's row just above 24600. */
+const SPOT = 24567.8
+
+const at = (exchange: string, symbol: string): WatchItem => ({ exchange, symbol })
+const list = (id: string, name: string, items: WatchItem[]): WebList => ({ id, name, items })
+const web = (lists: WebList[]): WatchlistsView => ({
+  kind: 'lists',
+  source: 'web',
+  lists,
+  note: null,
+})
+const MINE = list('mine', 'Mine', [
+  at('NSE', 'HDFCBANK'),
+  at('NFO', 'NIFTY02DEC2626000CE'),
+  at('MCX', 'CRUDEOIL19DEC26FUT'),
+  at('CRYPTO', 'BTCUSD'),
+  at('NFO', 'HDFCBANK30DEC26FUT'),
+])
+
+const ok = (body: unknown): ScriptedReply => ({ status: 200, body })
+const success = (data: unknown) => ok({ status: 'success', data })
+const serverError: ScriptedReply = { status: 500, body: { status: 'error', message: 'boom' } }
+const searchRow = (symbol: string, exchange: string) => ({
+  symbol,
+  exchange,
+  name: symbol,
+  token: '1',
+  instrumenttype: 'EQ',
+})
+
+/** The fake OpenAlgo's option routes, as the case sets them. */
+const oa = {
+  expiries: {} as Record<string, string[] | 'fail' | 'hold'>,
+  /** The spot every chain read is built around: a move of 50 shifts the strikes by one. */
+  spot: SPOT,
+  chain: 'ok' as 'ok' | 'fail',
+  search: {} as Record<string, unknown[] | 'fail'>,
+  /** Each chain read's LTPs are bumped by its count, so two reads tell apart. */
+  reads: 0,
+  held: [] as (() => void)[],
+}
+
+const ROUTES: Record<string, Route> = {
+  // the chart's sources useMarketOpen reads: no rows, so the server's default hours
+  'POST /api/v1/intervals': success({ minutes: ['1m'] }),
+  'POST /api/v1/market/holidays': success([]),
+  'POST /api/v1/market/timings': success([]),
+  'POST /api/v1/expiry': async (req) => {
+    const symbol = String((req.body as { symbol: string }).symbol)
+    const l = oa.expiries[symbol] ?? []
+    if (l === 'fail') return serverError
+    if (l === 'hold') {
+      await new Promise<void>((release) => oa.held.push(release))
+      return success(EXPIRIES)
+    }
+    return success(l)
+  },
+  'POST /api/v1/optionchain': (req) => {
+    const b = req.body as { underlying: string; expiry_date: string }
+    if (oa.chain === 'fail') return serverError
+    return ok(
+      chainReply({
+        underlying: b.underlying,
+        expiry: b.expiry_date,
+        spot: oa.spot,
+        bump: oa.reads++,
+        greeks: true,
+      }),
+    )
+  },
+  'POST /api/v1/search': (req) => {
+    const found = oa.search[String((req.body as { query: string }).query)] ?? []
+    return found === 'fail' ? serverError : success(found)
+  },
+  'POST /api/v1/multiquotes': (req) => {
+    const symbols = (req.body as { symbols: { symbol: string; exchange: string }[] }).symbols
+    return ok({
+      status: 'success',
+      results: symbols.map((s) => ({ ...s, data: { ltp: SPOT, prev_close: SPOT - 120 } })),
+    })
+  },
+}
+
+let services: Services | null = null
+let calls: ScriptedRequest[] = []
+let sock: FakeSocket | null = null
+let backs: Array<() => boolean | null | undefined> = []
+let fake: FakeWatchlists
+/** The quotes held now, `EX:SYM` by mode, with how many holds each. */
+let held = new Map<string, number>()
+/** The most mode-1 quotes held at any moment. */
+let mostLegs = 0
+/** Each polling consumer registered: its kind, and its keys for a quotes one. */
+let registered: string[] = []
+
+const pass = (ms: number) =>
+  act(async () => {
+    await jest.advanceTimersByTimeAsync(ms)
+  })
+/** A request goes out and its reply lands (the read lane may wait a moment for its bucket). */
+const answered = () => pass(1_000)
+const legsHeld = () => [...held.keys()].filter((k) => k.startsWith('1:'))
+
+async function open(
+  o: {
+    params?: Record<string, string>
+    live?: boolean
+    view?: WatchlistsView
+    shown?: string | null
+    at?: number
+  } = {},
+) {
+  if (o.at !== undefined) jest.setSystemTime(o.at)
+  const live = o.live ?? true
+  const s = await seedSignedIn({ routes: ROUTES, ...(live ? { wsUrl: WS_URL } : {}) })
+  calls = s.fake.fetch.calls
+  const svc = createServices(s.profile, { ...s.platform, onSignedOut: () => {} })
+  services = svc
+  const started = svc.lifecycle.coldStart()
+  await pass(10)
+  await started
+  if (live) {
+    const ws = s.ws.last()
+    sock = ws
+    ws.serverOpen()
+    ws.serverSend(AUTH_OK)
+    // the server answers the feed's pings, so a case can let minutes pass on a live feed
+    const send = ws.send.bind(ws)
+    ws.send = (data: string) => {
+      send(data)
+      if ((JSON.parse(data) as { action?: string }).action === 'ping') {
+        queueMicrotask(() => ws.serverSend(PONG))
+      }
+    }
+    await pass(0)
+  }
+  const acquire = svc.realtime.acquire
+  jest.spyOn(svc.realtime, 'acquire').mockImplementation((r: SubRequest) => {
+    const k = `${r.mode}:${r.exchange}:${r.symbol}`
+    held.set(k, (held.get(k) ?? 0) + 1)
+    mostLegs = Math.max(mostLegs, legsHeld().length)
+    const release = acquire(r)
+    let done = false
+    return () => {
+      if (done) return
+      done = true
+      const n = (held.get(k) ?? 1) - 1
+      if (n === 0) held.delete(k)
+      else held.set(k, n)
+      release()
+    }
+  })
+  const register = svc.polling.register
+  jest.spyOn(svc.polling, 'register').mockImplementation((c: PollConsumer, active) => {
+    registered.push(c.kind === 'quotes' ? `quotes:${c.keys().join(',')}` : c.kind)
+    return register(c, active)
+  })
+  mockParams.current = o.params ?? { exchange: 'NSE_INDEX', symbol: 'NIFTY' }
+  fake = fakeWatchlists(o.view ?? web([MINE]), o.shown ?? 'mine')
+  const view = await render(
+    <ServicesProvider value={svc}>
+      <WatchlistsContext.Provider value={fake}>
+        <OptionChainRoute />
+      </WatchlistsContext.Provider>
+    </ServicesProvider>,
+  )
+  await answered()
+  return { s, svc, view }
+}
+
+const textOf = (n: unknown): string =>
+  typeof n === 'string' ? n : ((n as { children?: unknown[] }).children ?? []).map(textOf).join('')
+const text = (id: string) => textOf(screen.getByTestId(id))
+const flat = (id: string) =>
+  StyleSheet.flatten(screen.getByTestId(id).props.style) as Record<string, unknown>
+const preferred = (id: string) => screen.getByTestId(id).props.hasTVPreferredFocus === true
+const preferredNow = () =>
+  screen.queryAllByTestId(/^oc-/).filter((n) => n.props.hasTVPreferredFocus === true)
+/**
+ * Every element made with the TV's preferred focus, as testIDs. On the TV each one asks for the
+ * focus as it is made; an element asked for keeps its flag until it is made again.
+ */
+const preferredIds = () => preferredNow().map((n) => String(n.props.testID))
+/** The elements made preferred since `before` was taken: what asked for the focus meanwhile. */
+const askedSince = (before: Set<unknown>) =>
+  preferredNow()
+    .filter((n) => !before.has(n))
+    .map((n) => String(n.props.testID))
+const focusOn = async (id: string) => {
+  await fireEvent(screen.getByTestId(id), 'focus')
+  await pass(20)
+}
+const press = async (id: string) => {
+  await fireEvent.press(screen.getByTestId(id))
+  await pass(20)
+}
+const pressBack = () =>
+  act(() => {
+    for (const back of [...backs].reverse()) if (back()) break
+  })
+const hint = () => text('oc-hint')
+/** The legs mounted, as their testIDs. */
+const legs = () =>
+  screen.queryAllByTestId(/^oc-(ce|pe)-\d+(_\d+)?$/).map((n) => String(n.props.testID))
+/** The ladder rows mounted, by item index. */
+const mountedRows = () =>
+  screen
+    .queryAllByTestId(/^oc-ladder-row-\d+$/)
+    .map((n) => Number(String(n.props.testID).replace('oc-ladder-row-', '')))
+    .sort((a, b) => a - b)
+/** The ladder rows inside the clip view: those the trader sees. */
+const shownRows = () => {
+  const clip = flat('oc-ladder')
+  return mountedRows().filter((r) => {
+    const top = flat(`oc-ladder-row-${r}`).top as number
+    return top >= 0 && top < (clip.height as number)
+  })
+}
+/** The item index of the ladder row holding `id`. */
+type El = ReturnType<typeof screen.getByTestId>
+/** The index in `pattern` of the row of a windowed list holding `id`. */
+const rowIn = (id: string, pattern: RegExp): number => {
+  let n: El | null = screen.getByTestId(id)
+  while (n !== null) {
+    const m = pattern.exec(String(n.props.testID ?? ''))
+    if (m) return Number(m[1])
+    n = n.parent
+  }
+  throw new Error(`${id} is in no row of ${pattern}`)
+}
+const rowOf = (id: string): number => rowIn(id, /^oc-ladder-row-(\d+)$/)
+const chainCalls = () => calls.filter((c) => c.url.endsWith('/api/v1/optionchain'))
+const expiryCalls = () => calls.filter((c) => c.url.endsWith('/api/v1/expiry'))
+/** The reply the fake sends for NIFTY `expiry` around `spot`, as the app parses it. */
+const replyOf = (o: { expiry?: string; spot?: number; bump?: number } = {}) =>
+  OptionChainSchema.parse(
+    chainReply({
+      underlying: 'NIFTY',
+      expiry: o.expiry ?? '02DEC26',
+      spot: o.spot ?? SPOT,
+      bump: o.bump ?? 0,
+      greeks: true,
+    }),
+  )
+const legOf = (strike: number, side: 'ce' | 'pe', o: Parameters<typeof replyOf>[0] = {}) => {
+  const leg = replyOf(o).chain.find((r) => r.strike === strike)?.[side]
+  if (!leg) throw new Error(`no ${side} at ${strike}`)
+  return leg as ChainLeg
+}
+
+/** The lines every case makes: each request's and the feed's. */
+const HARNESS_LOGS = {
+  info: / INFO \[(http\] [\w/]+ (\d{3}|failed|timeout) \d+ms|ws\] (state \w+|closed \d+))$/,
+  debug: / DEBUG \[ws\] /,
+}
+
+/** jest's React Native preset never says the app is active: the test does, as the TV would. */
+const realCurrentState = Object.getOwnPropertyDescriptor(AppState, 'currentState')
+
+beforeEach(() => {
+  jest.useFakeTimers({ now: NOW })
+  Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true })
+  keepExpectedLogs(HARNESS_LOGS)
+  useConnection.getState().reset()
+  for (const fn of [mockRouter.back, mockRouter.push, mockRouter.replace]) fn.mockClear()
+  mockRouter.canGoBack.mockClear()
+  mockRouter.canGoBack.mockImplementation(() => true)
+  ;(pickForChart as jest.Mock).mockClear()
+  mockFocus.on = true
+  mockAwake.on.clear()
+  oa.expiries = { NIFTY: EXPIRIES, RELIANCE: EXPIRIES, HDFCBANK: EXPIRIES, CRUDEOIL: EXPIRIES }
+  oa.spot = SPOT
+  oa.chain = 'ok'
+  oa.search = {}
+  oa.reads = 0
+  oa.held = []
+  held = new Map()
+  mostLegs = 0
+  registered = []
+  sock = null
+  backs = []
+  jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_e, h) => {
+    const back = h as () => boolean
+    backs.push(back)
+    return {
+      remove: () => {
+        const i = backs.indexOf(back)
+        if (i !== -1) backs.splice(i, 1)
+      },
+    }
+  })
+})
+afterEach(async () => {
+  // Device sign-in (design 9): every request the server got carried the device token, never a key.
+  for (const c of calls) {
+    expect(c.url).not.toMatch(/api_?key/i)
+    expect(JSON.stringify(c.body ?? null)).not.toMatch(/api_?key/i)
+    if (c.url.includes('/api/v1/')) expect(c.headers.authorization).toMatch(/^Bearer /)
+  }
+  calls = []
+  await cleanup()
+  if (services) disposeServices(services)
+  services = null
+  jest.restoreAllMocks()
+  jest.useRealTimers()
+  if (realCurrentState) Object.defineProperty(AppState, 'currentState', realCurrentState)
+})
+
+describe('the chain', () => {
+  test('from NSE_INDEX:NIFTY: NIFTY on NFO, the nearest expiry, 21 strikes with the spot row, the ATM row centred, and the ATM call focused', async () => {
+    await open({ params: { exchange: 'NSE_INDEX', symbol: 'NIFTY' } })
+    expect(screen.getByTestId('oc-screen')).toBeTruthy()
+    expect(text('oc-underlying')).toBe('Underlying: NIFTY')
+    expect(expiryCalls().map((c) => c.body)).toEqual([
+      { symbol: 'NIFTY', exchange: 'NFO', instrumenttype: 'options' },
+    ])
+    expect(chainCalls().map((c) => c.body)).toEqual([
+      {
+        underlying: 'NIFTY',
+        exchange: 'NFO',
+        expiry_date: '02DEC26',
+        strike_count: 10,
+        with_greeks: true,
+      },
+    ])
+    // the expiry row, nearest first, the shown one marked
+    const pills = screen.queryAllByTestId(/^oc-expiry-\d\d[A-Z]{3}\d\d$/)
+    expect(pills.map((n) => String(n.props.testID))).toEqual([
+      'oc-expiry-02DEC26',
+      'oc-expiry-09DEC26',
+      'oc-expiry-30DEC26',
+    ])
+    expect(text('oc-expiry-02DEC26')).toBe('02 Dec · 1d')
+    expect(text('oc-expiry-30DEC26')).toBe('30 Dec · 29d')
+    // 21 strikes and the spot's row: 22 items; the ATM row (24550, item 10) in the middle of 7
+    expect(LADDER_ROWS_SHOWN).toBe(7)
+    expect(shownRows()).toEqual([7, 8, 9, 10, 11, 12, 13])
+    expect(rowOf('oc-ce-24550')).toBe(10)
+    expect(rowOf('oc-spot-row')).toBe(11)
+    expect(text('oc-spot-row')).toContain(fmtPrice(SPOT))
+    expect(screen.queryAllByTestId(/^oc-atm-/).map((n) => String(n.props.testID))).toEqual([
+      'oc-atm-24550',
+    ])
+    // the rows shown and one either side are mounted
+    expect(mountedRows()).toEqual([6, 7, 8, 9, 10, 11, 12, 13, 14])
+    // the ATM call has the first focus, and nothing else asks for it
+    expect(preferredIds()).toEqual(['oc-ce-24550'])
+    await focusOn('oc-ce-24550')
+    expect(hint()).toBe(CHAIN_HINT.leg)
+    // down to the last strike, a row at a time: 21 strikes, the last at item 21, nothing after it
+    for (let strike = 24600; strike <= 25050; strike += 50) await focusOn(`oc-ce-${strike}`)
+    expect(rowOf('oc-ce-25050')).toBe(21)
+    expect(shownRows()).toEqual([15, 16, 17, 18, 19, 20, 21])
+    expect(mountedRows()).toEqual([14, 15, 16, 17, 18, 19, 20, 21])
+    // and up to the first
+    for (let strike = 25000; strike >= 24050; strike -= 50) await focusOn(`oc-pe-${strike}`)
+    expect(rowOf('oc-pe-24050')).toBe(0)
+    expect(shownRows()).toEqual([0, 1, 2, 3, 4, 5, 6])
+  })
+
+  test('the header names the underlying, its live spot and the view; the footer says PCR, the OI and the time read', async () => {
+    await open()
+    expect(text('oc-view')).toBe('View: Prices')
+    expect(text('oc-spot')).toBe(fmtPrice(SPOT))
+    const r = replyOf()
+    const ce = r.chain.reduce((sum, row) => sum + (row.ce?.oi ?? 0), 0)
+    const pe = r.chain.reduce((sum, row) => sum + (row.pe?.oi ?? 0), 0)
+    expect(text('oc-footer')).toBe(
+      `PCR ${fmtPrice(pe / ce)} · CE OI ${fmtOi(ce)} · PE OI ${fmtOi(pe)} · Updated 10:42:13`,
+    )
+  })
+
+  test("feed live: only mounted rows' legs hold mode-1 quotes (at most 18), and leaving releases all and stops the poll", async () => {
+    const { svc, view } = await open()
+    // 9 rows mounted, one of them the spot's: 8 strikes, 16 legs, each held once at mode 1
+    const mounted = legs()
+    expect(mounted).toHaveLength(16)
+    expect(legsHeld().sort()).toEqual(
+      mounted
+        .map((id) => {
+          const [, side, strike] = /^oc-(ce|pe)-(\d+)$/.exec(id) as RegExpExecArray
+          return `1:NFO:NIFTY02DEC26${strike}${side?.toUpperCase()}`
+        })
+        .sort(),
+    )
+    // the spot is live at mode 2 on the underlying the chain names
+    expect(held.get('2:NSE_INDEX:NIFTY')).toBe(1)
+    // the legs hold no polling consumer of their own: the chain's poll and the spot's quote only
+    expect(registered.sort()).toEqual(['custom', 'quotes:NSE_INDEX:NIFTY'])
+    // a tick on a leg: its LTP and its change follow it
+    const leg = legOf(24550, 'ce')
+    await act(() => {
+      sock?.serverSend({
+        type: 'market_data',
+        symbol: leg.symbol,
+        exchange: 'NFO',
+        mode: 1,
+        data: { ltp: 199.95 },
+      })
+    })
+    await pass(300)
+    expect(text('oc-ce-24550-ltp')).toBe('199.95')
+    expect(text('oc-ce-24550-change')).toBe(fmtSigned(199.95 - leg.prev_close))
+    // the feed not live: the legs show the chain's values, never a tick from before
+    await act(() => useConnection.getState().set({ feed: 'reconnecting' }))
+    await pass(20)
+    expect(text('oc-ce-24550-ltp')).toBe(fmtPrice(leg.ltp))
+    await act(() => useConnection.getState().set({ feed: 'live' }))
+    await pass(20)
+    expect(text('oc-ce-24550-ltp')).toBe('199.95')
+    // down through the strikes: the window moves, never more than 18 legs held
+    for (let strike = 24600; strike <= 25050; strike += 50) await focusOn(`oc-ce-${strike}`)
+    expect(mostLegs).toBeLessThanOrEqual(18)
+    expect(legsHeld().length).toBe(legs().length)
+    // the chain is read every 30,000 ms while live
+    const reads = chainCalls().length
+    await pass(30_000)
+    expect(chainCalls().length).toBe(reads + 1)
+    // leaving: every quote released, and the poll stops
+    await view.unmount()
+    expect(held.size).toBe(0)
+    expect(svc.polling.stats().consumers).toBe(0)
+    await pass(60_000)
+    expect(chainCalls().length).toBe(reads + 1)
+  })
+
+  test("feed polling: the legs register no polling consumer and show the chain poll's LTP", async () => {
+    await open({ live: false })
+    expect(useConnection.getState().feed).not.toBe('live')
+    // the chain's poll and the spot's quote only
+    expect(registered.sort()).toEqual(['custom', 'quotes:NSE_INDEX:NIFTY'])
+    expect(text('oc-ce-24550-ltp')).toBe(fmtPrice(legOf(24550, 'ce').ltp))
+    // the poll at the home rate: 5,000 ms, and the legs show its LTP
+    await pass(5_000)
+    expect(chainCalls()).toHaveLength(2)
+    expect(text('oc-ce-24550-ltp')).toBe(fmtPrice(legOf(24550, 'ce', { bump: 1 }).ltp))
+    expect(registered.sort()).toEqual(['custom', 'quotes:NSE_INDEX:NIFTY'])
+  })
+
+  test('OK on a call: pickForChart({exchange: NFO, symbol: <its symbol>}) and router.back() once', async () => {
+    await open()
+    await focusOn('oc-ce-24550')
+    await fireEvent.press(screen.getByTestId('oc-ce-24550'))
+    await fireEvent.press(screen.getByTestId('oc-ce-24550'))
+    await pass(20)
+    expect(pickForChart).toHaveBeenCalledTimes(1)
+    expect(pickForChart).toHaveBeenCalledWith({ exchange: 'NFO', symbol: 'NIFTY02DEC2624550CE' })
+    expect(mockRouter.back).toHaveBeenCalledTimes(1)
+    // a put the same way
+    await cleanup()
+    if (services) disposeServices(services)
+    ;(pickForChart as jest.Mock).mockClear()
+    mockRouter.back.mockClear()
+    await open()
+    await press('oc-pe-24600')
+    expect(pickForChart).toHaveBeenCalledWith({ exchange: 'NFO', symbol: 'NIFTY02DEC2624600PE' })
+    expect(mockRouter.back).toHaveBeenCalledTimes(1)
+  })
+
+  test("View: Prices shows OI, IV, Change and LTP each side with the reply's IV; View: Greeks shows the reply's Delta, Gamma, Theta and Vega at GREEK_DP", async () => {
+    await open()
+    // outer to inner on the call's side, inner to outer on the put's
+    expect(text('oc-head')).toBe('OIIVChangeLTPStrikeLTPChangeIVOI')
+    for (const side of ['ce', 'pe'] as const) {
+      const leg = legOf(24550, side)
+      const id = `oc-${side}-24550`
+      expect([side, text(`${id}-oi`)]).toEqual([side, fmtOi(leg.oi)])
+      expect([side, text(`${id}-iv`)]).toEqual([side, fmtPrice(leg.implied_volatility)])
+      expect([side, text(`${id}-change`)]).toEqual([side, fmtSigned(leg.ltp - leg.prev_close)])
+      expect([side, text(`${id}-ltp`)]).toEqual([side, fmtPrice(leg.ltp)])
+    }
+    expect(text('oc-strike-24550')).toBe('24,550')
+    await focusOn('oc-view')
+    expect(hint()).toBe(CHAIN_HINT.view.price)
+    await press('oc-view')
+    expect(text('oc-view')).toBe('View: Greeks')
+    expect(text('oc-head')).toBe('VegaThetaGammaDeltaStrikeDeltaGammaThetaVega')
+    for (const side of ['ce', 'pe'] as const) {
+      const leg = legOf(24550, side)
+      const id = `oc-${side}-24550`
+      for (const g of ['delta', 'gamma', 'theta', 'vega'] as const) {
+        expect([side, g, text(`${id}-${g}`)]).toEqual([side, g, fmtPrice(leg[g], GREEK_DP[g])])
+      }
+    }
+    expect(text('oc-ce-24550-delta')).toMatch(/^0\.\d{4}$/)
+    expect(text('oc-pe-24550-delta')).toMatch(/^-0\.\d{4}$/)
+    // the view stays as the focus moves, and OK goes back to prices
+    expect(hint()).toBe(CHAIN_HINT.view.greeks)
+    await press('oc-view')
+    expect(text('oc-view')).toBe('View: Prices')
+  })
+
+  test('moving the focus along the ladder renders no strike row, nor a leg, while the window stays', async () => {
+    await open()
+    const legCells = jest.spyOn(cells, 'legCells')
+    const strikeText = jest.spyOn(cells, 'strikeText')
+    // the first focus spends the ATM call's ask: its row alone is told so
+    await focusOn('oc-ce-24550')
+    expect(strikeText.mock.calls.map(([strike]) => strike)).toEqual([24550])
+    strikeText.mockClear()
+    legCells.mockClear()
+    for (const id of ['oc-pe-24550', 'oc-pe-24500', 'oc-ce-24500', 'oc-ce-24600', 'oc-pe-24650']) {
+      await focusOn(id)
+    }
+    expect(shownRows()).toEqual([7, 8, 9, 10, 11, 12, 13])
+    expect(strikeText).not.toHaveBeenCalled()
+    expect(legCells).not.toHaveBeenCalled()
+    expect(hint()).toBe(CHAIN_HINT.leg)
+  })
+
+  test('a spot tick re-renders no StrikeRow; the ladder spot row and ATM follow the next chain read', async () => {
+    const legCells = jest.spyOn(cells, 'legCells')
+    const strikeText = jest.spyOn(cells, 'strikeText')
+    await open()
+    expect(legCells).toHaveBeenCalled()
+    legCells.mockClear()
+    strikeText.mockClear()
+    // the underlying ticks: the header's spot follows it, and no strike row renders
+    await act(() => {
+      sock?.serverSend({
+        type: 'market_data',
+        symbol: 'NIFTY',
+        exchange: 'NSE_INDEX',
+        mode: 2,
+        data: { ltp: 24612.4 },
+      })
+    })
+    await pass(300)
+    expect(text('oc-spot')).toBe(fmtPrice(24612.4))
+    expect(legCells).not.toHaveBeenCalled()
+    expect(strikeText).not.toHaveBeenCalled()
+    // the ladder's spot row and ATM are the chain's until its next read
+    expect(text('oc-spot-row')).toContain(fmtPrice(SPOT))
+    expect(screen.queryAllByTestId(/^oc-atm-/).map((n) => String(n.props.testID))).toEqual([
+      'oc-atm-24550',
+    ])
+    oa.spot = 24612.4
+    await pass(30_000)
+    expect(text('oc-spot-row')).toContain(fmtPrice(24612.4))
+    expect(screen.queryAllByTestId(/^oc-atm-/).map((n) => String(n.props.testID))).toEqual([
+      'oc-atm-24600',
+    ])
+  })
+})
+
+describe('the focus when things change under it (Review Focus 5)', () => {
+  test("an expiry pill shows its chain, and the new chain's ATM call has the focus", async () => {
+    await open()
+    await focusOn('oc-expiry-09DEC26')
+    expect(hint()).toBe(CHAIN_HINT.expiry)
+    const before = screen.getByTestId('oc-ce-24550')
+    await press('oc-expiry-09DEC26')
+    await answered()
+    expect(chainCalls().at(-1)?.body).toMatchObject({ expiry_date: '09DEC26' })
+    // the new chain's legs, the ATM call made again to take the focus, the ATM row centred
+    expect(legs()).toContain('oc-ce-24550')
+    expect(screen.getByTestId('oc-ce-24550')).not.toBe(before)
+    expect(preferredIds()).toEqual(['oc-ce-24550'])
+    expect(shownRows()).toEqual([7, 8, 9, 10, 11, 12, 13])
+    expect(text('oc-ce-24550-ltp')).toBe(
+      fmtPrice(legOf(24550, 'ce', { expiry: '09DEC26', bump: 1 }).ltp),
+    )
+  })
+
+  test('a refresh that shifts the strikes by one keeps the focus on the same leg, still shown', async () => {
+    await open()
+    // the last row shown: 24650, item 13
+    await focusOn('oc-ce-24650')
+    expect(rowOf('oc-ce-24650')).toBe(13)
+    const el = screen.getByTestId('oc-ce-24650')
+    const before = new Set(preferredNow())
+    // the spot falls 50: one strike more below, one fewer above
+    oa.spot = SPOT - 50
+    await pass(30_000)
+    expect(rowOf('oc-ce-24650')).toBe(14)
+    // the same view, never made again: the focus stays on it
+    expect(screen.getByTestId('oc-ce-24650')).toBe(el)
+    expect(askedSince(before)).toEqual([])
+    expect(shownRows()).toContain(14)
+    expect(shownRows()).toEqual([8, 9, 10, 11, 12, 13, 14])
+    // and the other way
+    oa.spot = SPOT + 50
+    await pass(30_000)
+    expect(rowOf('oc-ce-24650')).toBe(12)
+    expect(screen.getByTestId('oc-ce-24650')).toBe(el)
+    expect(shownRows()).toContain(12)
+  })
+
+  test("a refresh without the focused strike focuses the nearest strike's same side", async () => {
+    await open()
+    for (let strike = 24500; strike >= 24050; strike -= 50) await focusOn(`oc-pe-${strike}`)
+    expect(shownRows()).toEqual([0, 1, 2, 3, 4, 5, 6])
+    // the spot rises 100: 24050 and 24100 are no longer listed
+    oa.spot = SPOT + 100
+    await pass(30_000)
+    expect(legs()).not.toContain('oc-pe-24050')
+    expect(preferredIds()).toEqual(['oc-pe-24150'])
+    expect(shownRows()).toContain(rowOf('oc-pe-24150'))
+    await focusOn('oc-pe-24150')
+    expect(hint()).toBe(CHAIN_HINT.leg)
+  })
+
+  test('the spot row crossing a strike keeps the focused leg shown', async () => {
+    await open()
+    await focusOn('oc-pe-24550')
+    const el = screen.getByTestId('oc-pe-24550')
+    const before = new Set(preferredNow())
+    expect(rowOf('oc-pe-24550')).toBe(10)
+    // the spot falls below 24550 (still its nearest strike): the spot's row moves above it
+    oa.spot = 24540
+    await pass(30_000)
+    expect(rowOf('oc-spot-row')).toBe(10)
+    expect(rowOf('oc-pe-24550')).toBe(11)
+    expect(screen.getByTestId('oc-pe-24550')).toBe(el)
+    expect(shownRows()).toContain(11)
+    // nothing asked for the focus: it stays where the remote left it
+    expect(askedSince(before)).toEqual([])
+  })
+})
+
+describe('problems and loading (design 5.0 item 7)', () => {
+  test("no expiries: 'No option expiries for RELIANCE.' with Change underlying focused, and OK on it opens the picker", async () => {
+    oa.expiries.RELIANCE = []
+    await open({ params: { exchange: 'NSE', symbol: 'RELIANCE' } })
+    expect(text('oc-underlying')).toBe('Underlying: RELIANCE')
+    expect(text('oc-error')).toBe('No option expiries for RELIANCE.')
+    expect(text('oc-change-underlying')).toBe(CHAIN_COPY.changeUnderlying)
+    expect(preferredIds()).toEqual(['oc-change-underlying'])
+    expect(chainCalls()).toHaveLength(0)
+    await focusOn('oc-change-underlying')
+    expect(hint()).toBe(CHAIN_HINT.changeUnderlying)
+    await press('oc-change-underlying')
+    expect(screen.getByTestId('oc-picker')).toBeTruthy()
+    expect(preferred('oc-picker-field')).toBe(true)
+  })
+
+  test("a failed read: its sentence with Try again focused; a failed refresh keeps the rows and the footer says 'Couldn't refresh at 10:42:13. Retrying.'", async () => {
+    oa.chain = 'fail'
+    const lines = expectLog('info', /\[optionchain\] chain (read|refresh) failed: Server$/)
+    const recovered = expectLog('info', /\[optionchain\] chain refresh recovered$/)
+    await open()
+    const down = new ApiError({ kind: 'Server', status: 500, endpoint: 'optionchain' })
+    expect(text('oc-error')).toBe(userMessage(down))
+    expect(text('oc-retry')).toBe('Try again')
+    expect(preferredIds()).toEqual(['oc-retry'])
+    expect(legs()).toEqual([])
+    await focusOn('oc-retry')
+    expect(hint()).toBe(CHAIN_HINT.retry)
+    // Try again reads it again; the ATM call then has the focus
+    oa.chain = 'ok'
+    await press('oc-retry')
+    await answered()
+    expect(screen.queryByTestId('oc-error')).toBeNull()
+    expect(preferredIds()).toEqual(['oc-ce-24550'])
+    await cleanup()
+    if (services) disposeServices(services)
+
+    // a refresh that fails at 10:42:13: the rows stay, and the footer says so. Opened at
+    // 10:41:42, the poll's first read, 30 s after the chain's, answers within the next second
+    // (the read lane's bucket, shared with the calendars), at 10:42:13.
+    oa.chain = 'ok'
+    await open({ at: NOW - 31_000 })
+    expect(text('oc-footer')).toMatch(/· Updated 10:41:42$/)
+    const rows = legs()
+    oa.chain = 'fail'
+    await pass(30_000)
+    expect(legs()).toEqual(rows)
+    expect(text('oc-footer')).toBe("Couldn't refresh at 10:42:13. Retrying.")
+    expect(lines).toHaveLength(2)
+    // the next good read says when it was read
+    oa.chain = 'ok'
+    await pass(30_000)
+    expect(text('oc-footer')).toMatch(/· Updated 10:42:43$/)
+    expect(screen.queryByTestId('oc-error')).toBeNull()
+    expect(recovered).toHaveLength(1)
+  })
+
+  test('a failed expiry read: its sentence with Try again, which reads the expiries again', async () => {
+    oa.expiries.NIFTY = 'fail'
+    expectLog('info', /\[optionchain\] expiries read failed: Server$/)
+    await open()
+    expect(text('oc-error')).toBe(
+      userMessage(new ApiError({ kind: 'Server', status: 500, endpoint: 'expiry' })),
+    )
+    expect(preferredIds()).toEqual(['oc-retry'])
+    oa.expiries.NIFTY = EXPIRIES
+    await press('oc-retry')
+    await answered()
+    expect(expiryCalls()).toHaveLength(2)
+    expect(preferredIds()).toEqual(['oc-ce-24550'])
+  })
+
+  test("while the first reads are out, the header, the expiry row and empty ladder rows show (the screen's layout, no spinner)", async () => {
+    oa.expiries.NIFTY = 'hold'
+    await open()
+    expect(text('oc-underlying')).toBe('Underlying: NIFTY')
+    expect(text('oc-view')).toBe('View: Prices')
+    expect(text('oc-spot')).toBe('--')
+    expect(screen.queryAllByTestId(/^oc-expiry-frame-\d+$/).length).toBeGreaterThan(0)
+    expect(screen.queryAllByTestId(/^oc-frame-\d+$/)).toHaveLength(LADDER_ROWS_SHOWN)
+    expect(text('oc-head')).toBe('OIIVChangeLTPStrikeLTPChangeIVOI')
+    expect(
+      screen.getByTestId('oc-screen').queryAll((n) => String(n.type).includes('ActivityIndicator')),
+    ).toEqual([])
+    expect(text('oc-footer')).toBe('')
+    // the first focus is Underlying, and its hint says so
+    expect(preferredIds()).toEqual(['oc-underlying'])
+    await focusOn('oc-underlying')
+    expect(hint()).toBe(CHAIN_HINT.underlying)
+    // the reads land: the frames give way to the chain, and the ATM call takes the focus
+    oa.held[0]?.()
+    await answered()
+    expect(screen.queryAllByTestId(/^oc-frame-\d+$/)).toHaveLength(0)
+    expect(preferredIds()).toEqual(['oc-ce-24550'])
+  })
+
+  test('the option chain keep-awake tag is active while the chain shows, and released while the first read has failed', async () => {
+    expect(OPTION_CHAIN_KEEP_AWAKE_TAG).toBe('openalgo-tv-option-chain')
+    await open()
+    expect(mockAwake.on.has(OPTION_CHAIN_KEEP_AWAKE_TAG)).toBe(true)
+    // not in front: released
+    await act(async () => {
+      mockFocus.on = false
+      for (const fn of Array.from(mockFocus.subs)) fn()
+    })
+    await pass(20)
+    expect(mockAwake.on.has(OPTION_CHAIN_KEEP_AWAKE_TAG)).toBe(false)
+    await cleanup()
+    if (services) disposeServices(services)
+    mockFocus.on = true
+
+    oa.chain = 'fail'
+    expectLog('info', /\[optionchain\] chain read failed: Server$/)
+    await open()
+    expect(screen.getByTestId('oc-retry')).toBeTruthy()
+    expect(mockAwake.on.has(OPTION_CHAIN_KEEP_AWAKE_TAG)).toBe(false)
+    oa.chain = 'ok'
+    await press('oc-retry')
+    await answered()
+    expect(mockAwake.on.has(OPTION_CHAIN_KEEP_AWAKE_TAG)).toBe(true)
+  })
+})
+
+describe('the underlying picker', () => {
+  const pickerIds = () =>
+    screen
+      .queryAllByTestId(/^oc-picker-row-\d+$/)
+      .map((n) => Number(String(n.props.testID).replace('oc-picker-row-', '')))
+  /** The picker's rows as they read, walking the focus down until no new row mounts. */
+  async function pickerRows(): Promise<string[]> {
+    const seen = new Map<number, string>()
+    const collect = () => {
+      for (const i of pickerIds()) seen.set(i, text(`oc-picker-row-${i}`))
+    }
+    collect()
+    for (let last = -1; ; ) {
+      const ids = pickerIds()
+      if (ids.length === 0) break
+      const max = Math.max(...ids)
+      if (max === last) break
+      last = max
+      await focusOn(`oc-picker-row-${max}`)
+      collect()
+    }
+    return [...seen.entries()].sort((x, y) => x[0] - y[0]).map(([, t]) => t)
+  }
+  /** The item index of the picker's list row holding `id`. */
+  const itemOf = (id: string): number => rowIn(id, /^oc-picker-list-row-(\d+)$/)
+  const pickerShown = (item: number) => {
+    const clip = flat('oc-picker-list')
+    const top = flat(`oc-picker-list-row-${item}`).top as number
+    return top >= 0 && top < (clip.height as number)
+  }
+  const typeIn = async (words: string) => {
+    await fireEvent.changeText(screen.getByTestId('oc-picker-field-input'), words)
+    await pass(20)
+  }
+
+  test("the picker lists the field, then NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, NIFTYNXT50, SENSEX, BANKEX, SENSEX50, then the shown list's underlyings; typing RELI lists NSE:RELIANCE, whose chain opens on NFO; Back closes the picker and Underlying has the focus", async () => {
+    oa.search.RELI = [
+      searchRow('RELIANCE', 'NSE'),
+      searchRow('RELIANCE', 'BSE'),
+      searchRow('RELIANCE30DEC26FUT', 'NFO'),
+    ]
+    await open()
+    await focusOn('oc-underlying')
+    await press('oc-underlying')
+    expect(screen.getByTestId('oc-picker')).toBeTruthy()
+    // a focus guide that keeps the focus in it while it is open
+    expect(screen.getByTestId('oc-picker').props).toMatchObject({
+      trapFocusUp: true,
+      trapFocusDown: true,
+      trapFocusLeft: true,
+      trapFocusRight: true,
+    })
+    // the field first, with the focus
+    expect(preferred('oc-picker-field')).toBe(true)
+    await focusOn('oc-picker-field')
+    expect(hint()).toBe(CHAIN_HINT.pickerField)
+    expect(text('oc-picker-heading-indices')).toBe(CHAIN_COPY.indices)
+    await focusOn('oc-picker-row-1')
+    expect(hint()).toBe(CHAIN_HINT.picker)
+    expect(await pickerRows()).toEqual([
+      'NIFTY · NFO',
+      'BANKNIFTY · NFO',
+      'FINNIFTY · NFO',
+      'MIDCPNIFTY · NFO',
+      'NIFTYNXT50 · NFO',
+      'SENSEX · BFO',
+      'BANKEX · BFO',
+      'SENSEX50 · BFO',
+      // the shown list's: each underlying once, none listed above it, none without options
+      'HDFCBANK · NFO',
+      'CRUDEOIL · MCX',
+    ])
+    expect(text('oc-picker-heading-watchlist')).toBe(CHAIN_COPY.fromWatchlist)
+    // typing searches as the symbol search does
+    await focusOn('oc-picker-field')
+    await typeIn('RELI')
+    await pass(400)
+    await answered()
+    expect(calls.filter((c) => c.url.endsWith('/api/v1/search')).map((c) => c.body)).toEqual([
+      { query: 'RELI' },
+    ])
+    expect(await pickerRows()).toEqual(['RELIANCE · NFO'])
+    expect(screen.queryByTestId('oc-picker-heading-indices')).toBeNull()
+    await press('oc-picker-row-0')
+    await answered()
+    // the picker closes, RELIANCE's chain opens on NFO, and its ATM call takes the focus
+    expect(screen.queryByTestId('oc-picker')).toBeNull()
+    expect(text('oc-underlying')).toBe('Underlying: RELIANCE')
+    expect(expiryCalls().at(-1)?.body).toEqual({
+      symbol: 'RELIANCE',
+      exchange: 'NFO',
+      instrumenttype: 'options',
+    })
+    expect(chainCalls().at(-1)?.body).toMatchObject({ underlying: 'RELIANCE', exchange: 'NFO' })
+    expect(preferredIds()).toEqual(['oc-ce-24550'])
+    // the picker again, then Back: closed, and Underlying has the focus
+    const underlying = screen.getByTestId('oc-underlying')
+    await press('oc-underlying')
+    expect(screen.getByTestId('oc-picker')).toBeTruthy()
+    await pressBack()
+    await pass(20)
+    expect(screen.queryByTestId('oc-picker')).toBeNull()
+    expect(screen.getByTestId('oc-underlying')).not.toBe(underlying)
+    expect(preferredIds()).toEqual(['oc-underlying'])
+    // Back went one step only: the screen is still here
+    expect(mockRouter.back).not.toHaveBeenCalled()
+  })
+
+  test('a picker built from a 250-item list mounts at most 50 rows, and moving down 20 rows keeps the focused row shown', async () => {
+    const many = Array.from({ length: 250 }, (_, i) => at('NSE', `S${String(i).padStart(3, '0')}`))
+    await open({ view: web([list('big', 'All', many)]), shown: 'big' })
+    await press('oc-underlying')
+    // the list is windowed: never more rows mounted than shown and one either side
+    for (let i = 0; i <= 20; i++) {
+      await focusOn(`oc-picker-row-${i}`)
+      expect([i, pickerShown(itemOf(`oc-picker-row-${i}`))]).toEqual([i, true])
+      expect(pickerIds().length).toBeLessThanOrEqual(12)
+      if (i === 8) expect(text('oc-picker-row-8')).toBe('S000 · NFO')
+    }
+    // on to the end: the eight indices and the list's first 42, 50 rows
+    await pickerRows()
+    expect(Math.max(...pickerIds())).toBe(49)
+    expect(text('oc-picker-row-49')).toBe('S041 · NFO')
+    expect(screen.queryByTestId('oc-picker-row-50')).toBeNull()
+  })
+
+  test("the picker's search finds nothing: 'No underlyings match XYZ'; it fails: its sentence with Retry, and Retry searches again", async () => {
+    oa.search.XYZ = []
+    oa.search.BAD = 'fail'
+    await open()
+    await press('oc-underlying')
+    await typeIn('XYZ')
+    await pass(400)
+    await answered()
+    expect(text('oc-picker-line')).toBe('No underlyings match XYZ')
+    expect(screen.queryAllByTestId(/^oc-picker-row-\d+$/)).toEqual([])
+    await typeIn('BAD')
+    await pass(400)
+    await answered()
+    expect(text('oc-picker-line')).toBe(
+      userMessage(new ApiError({ kind: 'Server', status: 500, endpoint: 'search' })),
+    )
+    expect(text('oc-picker-retry')).toBe(CHAIN_COPY.pickerRetry)
+    await focusOn('oc-picker-retry')
+    expect(hint()).toBe(CHAIN_HINT.pickerRetry)
+    oa.search.BAD = [searchRow('BAD', 'NSE')]
+    const before = calls.filter((c) => c.url.endsWith('/api/v1/search')).length
+    await press('oc-picker-retry')
+    await answered()
+    expect(calls.filter((c) => c.url.endsWith('/api/v1/search'))).toHaveLength(before + 1)
+    expect(screen.queryByTestId('oc-picker-retry')).toBeNull()
+    expect(await pickerRows()).toEqual(['BAD · NFO'])
+  })
+
+  test('picking the underlying already shown reads its chain again (Try again), and closes the picker', async () => {
+    await open()
+    const expiries = expiryCalls().length
+    const chains = chainCalls().length
+    await press('oc-underlying')
+    await press('oc-picker-row-0')
+    await answered()
+    expect(screen.queryByTestId('oc-picker')).toBeNull()
+    expect(text('oc-underlying')).toBe('Underlying: NIFTY')
+    expect(expiryCalls()).toHaveLength(expiries + 1)
+    expect(chainCalls()).toHaveLength(chains + 1)
+  })
+})
+
+describe('the remote', () => {
+  test('hints: a leg, an expiry, Underlying, View in Prices and in Greeks, the picker field and rows, Try again and Change underlying, as CHAIN_HINT words them', async () => {
+    expect(CHAIN_HINT).toEqual({
+      leg: 'OK: open chart · Up/Down: strikes · Left/Right: call or put · Back: return to chart',
+      expiry: 'OK: show this expiry · Left/Right: move · Down: strikes · Back: return to chart',
+      underlying:
+        'OK: change underlying · Left/Right: move · Down: expiries · Back: return to chart',
+      view: {
+        price: 'OK: show Greeks · Left/Right: move · Down: expiries · Back: return to chart',
+        greeks: 'OK: show prices · Left/Right: move · Down: expiries · Back: return to chart',
+      },
+      pickerField: 'Type an underlying · Down: results · Back: close',
+      pickerFieldEmpty: 'Type an underlying · Back: close',
+      picker: 'OK: show its option chain · Back: close',
+      pickerRetry: 'OK: try again · Back: close',
+      retry: 'OK: try again · Back: return to chart',
+      changeUnderlying: 'OK: change underlying · Back: return to chart',
+    })
+    await open()
+    const cases: [string, string][] = [
+      ['oc-ce-24550', CHAIN_HINT.leg],
+      ['oc-pe-24600', CHAIN_HINT.leg],
+      ['oc-expiry-30DEC26', CHAIN_HINT.expiry],
+      ['oc-underlying', CHAIN_HINT.underlying],
+      ['oc-view', CHAIN_HINT.view.price],
+    ]
+    for (const [id, words] of cases) {
+      await focusOn(id)
+      expect([id, hint()]).toEqual([id, words])
+    }
+    await press('oc-view')
+    expect(hint()).toBe(CHAIN_HINT.view.greeks)
+    await focusOn('oc-underlying')
+    await press('oc-underlying')
+    await focusOn('oc-picker-field')
+    expect(hint()).toBe(CHAIN_HINT.pickerField)
+    await focusOn('oc-picker-row-0')
+    expect(hint()).toBe(CHAIN_HINT.picker)
+    // nothing found: Down reaches nothing, and the field's hint says no more than is true
+    oa.search.QQQ = []
+    await focusOn('oc-picker-field')
+    await fireEvent.changeText(screen.getByTestId('oc-picker-field-input'), 'QQQ')
+    await pass(400)
+    await answered()
+    expect(hint()).toBe(CHAIN_HINT.pickerFieldEmpty)
+    // every hint is words: no glyphs or emojis (design 5.0)
+    for (const words of [
+      ...Object.values(CHAIN_HINT).flatMap((h) => (typeof h === 'string' ? [h] : Object.values(h))),
+    ]) {
+      expect(words).toMatch(/^[A-Za-z :/·.]+$/)
+    }
+  })
+
+  test('Back with no picker open: router.back() and no pick', async () => {
+    await open()
+    await focusOn('oc-ce-24550')
+    await pressBack()
+    await pass(20)
+    expect(mockRouter.back).toHaveBeenCalledTimes(1)
+    expect(pickForChart).not.toHaveBeenCalled()
+    // a second Back while it goes is the screen's: it goes once
+    await pressBack()
+    expect(mockRouter.back).toHaveBeenCalledTimes(1)
+    // with nothing beneath (a cold start onto the link), the chart's route replaces it
+    await cleanup()
+    if (services) disposeServices(services)
+    mockRouter.back.mockClear()
+    mockRouter.canGoBack.mockImplementation(() => false)
+    await open()
+    await pressBack()
+    expect(mockRouter.back).not.toHaveBeenCalled()
+    expect(mockRouter.replace).toHaveBeenCalledWith('/')
+  })
+
+  test('no focusable element names Buy, Sell or an order, and there is no ticket', async () => {
+    await open()
+    await press('oc-underlying')
+    const focusables = screen
+      .queryAllByTestId(/./)
+      .filter((n) => typeof n.props.onPress === 'function' || n.props.focusable === true)
+    expect(focusables.length).toBeGreaterThan(20)
+    for (const n of focusables) {
+      expect([n.props.testID, textOf(n)]).toEqual([
+        n.props.testID,
+        expect.not.stringMatching(/\b(buy|sell|order|ticket)\b/i),
+      ])
+    }
+    expect(screen.queryAllByTestId(/ticket|order|buy|sell/i)).toEqual([])
+    // every word on screen
+    expect(textOf(screen.getByTestId('oc-screen'))).not.toMatch(/\b(buy|sell|order|ticket)\b/i)
+  })
+})

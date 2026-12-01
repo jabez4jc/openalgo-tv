@@ -1,0 +1,670 @@
+// The option chain (Milestone 3, task 8; TV design 5.4, the UX bar 5.0; written for the TV, it
+// stands for the phone's screens/OptionChainScreen.tsx): `/optionchain`, pushed over the chart from
+// the bottom row's Option chain, on the active pane's underlying (else NIFTY on NFO).
+// - Top to bottom inside the safe area: the header (Underlying, the live spot, the view), the
+//   expiry row, the column head, the ladder of 21 strikes with the spot's row, 7 rows on screen,
+//   the footer (PCR, the OI, when it was read), and the hint line.
+// - The ladder is windowed by hand, a row at a time: only the rows on screen and one either side are
+//   mounted, so only their legs hold quotes (at most 18). Its items are `ladderItems` of the chain's
+//   own spot, so the spot's row and the ATM follow the chain's reads and a tick of the underlying
+//   (the header's spot, live at mode 2) renders no strike row.
+// - The focus on the ladder is kept as a strike and a side. After each chain read the window is
+//   placed from that strike's new row, moving the least; a strike no longer listed gives the focus
+//   to the nearest strike's same side. A new chain (the first, another expiry or underlying, Try
+//   again) gives it to the ATM call, its row in the middle. A problem's one button takes it. A
+//   focus is moved by making its element again, preferred (the watchlist's pattern); an ask is
+//   spent once the focus has moved after its element was made, so an element made again later
+//   (its row scrolled back) never pulls the focus from where the remote left it.
+// - Loading shows the screen's layout (the header, empty pills, empty rows), never a spinner. A
+//   problem is one sentence and one button: no expiries, Change underlying; a failed read or no
+//   strikes, Try again. A refresh that fails keeps the rows and the footer says so.
+// - OK on a leg opens it in the chart's active pane (pickForChart, the grid kept: ruling M3-R2) and
+//   goes back, once; Back closes the picker when it is open, else goes back with no pick.
+// - The screen keeps the TV awake (its own tag) while a chain shows or is read, not over a problem.
+// - Charting only: no Buy, no Sell, no ticket, nothing that could place an order.
+import { useRouter } from 'expo-router'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { BackHandler, type HostInstance, StyleSheet, TVFocusGuideView, View } from 'react-native'
+import { LIVE_EVERY_MS, useLiveQuote } from '~/core/realtime/useLive'
+import { useScreenActive } from '~/core/realtime/useScreenActive'
+import { useWatchlists, type WatchlistsState, type WebList } from '~/core/watchlists/contract'
+import type { Inst } from '~/dom/bridge/protocol'
+import { pickForChart } from '~/features/chart'
+import { underlyingOf } from '~/market/options/live'
+import type { ChainLeg, OptionChain } from '~/market/options/schemas'
+import {
+  type ChainTarget,
+  chainTargetOf,
+  DEFAULT_TARGET,
+  INDEX_OPTION_UNDERLYINGS,
+  pickerTargets,
+} from '~/market/options/target'
+import { fmtPct, fmtPrice, fmtSigned, signOf } from '~/ui/format'
+import { Text } from '~/ui/Text'
+import { focus, spacing } from '~/ui/tokens'
+import { centredFirstRow, firstShownAround } from '~/ui/tv/rowWindow'
+import { Screen } from '~/ui/tv/Screen'
+import { TvButton } from '~/ui/tv/TvButton'
+import { useKeepAwake } from '~/ui/tv/useKeepAwake'
+import { WindowedRows } from '~/ui/tv/WindowedRows'
+import { CHAIN_COPY, CHAIN_HINT, LADDER_HEAD, type LadderView, STRIKE_HEAD } from './copy'
+import { ExpiryRow, expiryCode } from './ExpiryRow'
+import {
+  CHAIN_ROWS,
+  CHAIN_TEXT,
+  chainLayout,
+  HALF_PADDING,
+  LADDER_COL_GAP,
+  LADDER_COLS,
+  LADDER_INSET,
+  LADDER_ROW_GAP,
+  LADDER_ROW_H,
+  LADDER_ROWS_SHOWN,
+  STRIKE_COL,
+} from './layout'
+import {
+  footerLine,
+  type LadderItem,
+  ladderItems,
+  nearestStrike,
+  noExpiries,
+  noStrikes,
+  OPTION_CHAIN_KEEP_AWAKE_TAG,
+  refreshFailed,
+  strikeId,
+} from './model'
+import { type LegFocus, type RowAsk, RowFrame, type Side, SpotRow, StrikeRow } from './StrikeRow'
+import { targetKey, UnderlyingPicker } from './UnderlyingPicker'
+import { useOptionChain } from './useOptionChain'
+
+const LAYOUT = chainLayout()
+const NO_ITEMS: readonly LadderItem[] = []
+const NO_ASK: RowAsk = { askSide: null, askN: 0, askOpen: false }
+const FRAMES = Array.from({ length: LADDER_ROWS_SHOWN }, (_, i) => i)
+const HEAD_OUTER_TO_INNER = LADDER_COLS
+const HEAD_INNER_TO_OUTER = [...LADDER_COLS].reverse()
+
+/** The index underlyings, in the phone's order: NSE's on NFO, then BSE's on BFO. */
+const INDEX_TARGETS: readonly ChainTarget[] = (
+  Object.entries(INDEX_OPTION_UNDERLYINGS) as [string, readonly string[]][]
+).flatMap(([ex, list]) =>
+  list.flatMap((u) => {
+    const t = chainTargetOf(ex, u)
+    return t === null ? [] : [t]
+  }),
+)
+const INDEX_KEYS = new Set(INDEX_TARGETS.map(targetKey))
+
+/** Where the focus is, for the hint line. */
+type Spot = 'underlying' | 'view' | 'expiry' | 'leg' | 'retry' | 'change'
+/** The element made again, preferred, to take the focus; each ask has a new, larger `n`. */
+type Ask =
+  | { kind: 'leg'; id: string; side: Side; n: number }
+  | { kind: 'underlying'; n: number }
+  | { kind: 'problem'; n: number }
+/** The focused leg: its strike and side, and the first row shown when it took the focus. */
+type Anchor = { id: string; strike: number; side: Side; firstRow: number }
+/** A problem: its sentence and its one button. */
+type Problem = { message: string; button: 'retry' | 'change' }
+
+/** The web watchlist the trader last showed, else the first; null while the lists load. */
+function shownList({ view, shown }: WatchlistsState): WebList | null {
+  if (view.kind !== 'lists') return null
+  return view.lists.find((l) => l.id === shown) ?? view.lists[0] ?? null
+}
+
+export function OptionChainScreen({ from }: { from: Inst | null }) {
+  const router = useRouter()
+  const active = useScreenActive()
+  const watchlists = useWatchlists()
+
+  const [target, setTarget] = useState<ChainTarget>(
+    () => (from && chainTargetOf(from.exchange, from.symbol)) ?? DEFAULT_TARGET,
+  )
+  const [asked, setAsked] = useState<string | null>(null)
+  const [view, setView] = useState<LadderView>('price')
+  const [picker, setPicker] = useState(false)
+  const [pickerHint, setPickerHint] = useState<string>(CHAIN_HINT.pickerField)
+  const v = useOptionChain(target, asked)
+  const { optionsExchange, underlying } = target
+
+  const chain = v.chain.kind === 'ready' ? v.chain.chain : null
+  const ladder = useMemo(
+    () => (chain === null ? null : ladderItems(chain.chain, chain.underlying_ltp)),
+    [chain],
+  )
+  const items = ladder?.items ?? NO_ITEMS
+  const index = useMemo(() => {
+    const m = new Map<string, number>()
+    items.forEach((it, i) => {
+      if (it.kind === 'row') m.set(strikeId(it.row.strike), i)
+    })
+    return m
+  }, [items])
+
+  const problem: Problem | null =
+    v.expiries.kind === 'failed'
+      ? { message: v.expiries.message, button: 'retry' }
+      : v.expiries.kind === 'ready' && v.expiries.list.length === 0
+        ? { message: noExpiries(underlying), button: 'change' }
+        : v.chain.kind === 'failed'
+          ? { message: v.chain.message, button: 'retry' }
+          : chain !== null && chain.chain.length === 0 && v.expiry !== null
+            ? { message: noStrikes(underlying, v.expiry), button: 'retry' }
+            : null
+  // a TV left on all day: awake while a chain shows or is read, never over a problem
+  useKeepAwake(OPTION_CHAIN_KEEP_AWAKE_TAG, active && problem === null)
+
+  // ── the focus ──
+  const [ask, setAsk] = useState<Ask>({ kind: 'underlying', n: 1 })
+  /** The `n` of the last ask whose element has been made. */
+  const made = useRef(0)
+  useLayoutEffect(() => {
+    made.current = ask.n
+  }, [ask])
+  /** Every ask up to this `n` is spent: an element of it made from now on is not preferred. */
+  const [spent, setSpent] = useState(0)
+  const spend = useCallback(() => {
+    const n = made.current
+    setSpent((s) => Math.max(s, n))
+  }, [])
+  const open = ask.n > spent
+  const [spot, setSpot] = useState<Spot>('underlying')
+  const spotRef = useRef(spot)
+  spotRef.current = spot
+  const [anchor, setAnchor] = useState<Anchor | null>(null)
+  /** The focused leg's view: the ladder's focus destination, so Down from the expiries lands on it. */
+  const [legView, setLegView] = useState<HostInstance | null>(null)
+  /** The next chain gives the ATM call the focus (the first, a new expiry or underlying, a retry). */
+  const atmNext = useRef(true)
+
+  // The window follows the focused leg's strike, or the nearest one when its strike is gone; a
+  // chain with no leg focused yet shows its ATM row in the middle.
+  const strikes = useMemo(
+    () => items.flatMap((it) => (it.kind === 'row' ? [it.row.strike] : [])),
+    [items],
+  )
+  const focusStrike =
+    anchor === null
+      ? null
+      : index.has(anchor.id)
+        ? anchor.strike
+        : nearestStrike(strikes, anchor.strike)
+  const focusAt = focusStrike === null ? undefined : index.get(strikeId(focusStrike))
+  // the spot's row beside the focused leg is shown with it, so Up or Down reaches the strike past it
+  const isSpot = useCallback((r: number) => items[r]?.kind === 'spot', [items])
+  const firstRow =
+    anchor !== null && focusAt !== undefined
+      ? firstShownAround(focusAt, anchor.firstRow, LADDER_ROWS_SHOWN, items.length, isSpot)
+      : ladder !== null
+        ? centredFirstRow(Math.max(0, ladder.atmIndex), LADDER_ROWS_SHOWN, items.length)
+        : 0
+
+  // What the stable handlers read: this render's ladder and window.
+  const now = useRef({ index, firstRow, count: items.length, optionsExchange, isSpot })
+  now.current = { index, firstRow, count: items.length, optionsExchange, isSpot }
+
+  /** The leg `id`'s `side` takes the focus, its row placed from `first`. */
+  const focusLeg = useCallback((id: string, strike: number, side: Side, first: number) => {
+    setAnchor({ id, strike, side, firstRow: first })
+    setAsk((a) => ({ kind: 'leg', id, side, n: a.n + 1 }))
+  }, [])
+  const focusUnderlying = useCallback(() => {
+    setAsk((a) => ({ kind: 'underlying', n: a.n + 1 }))
+  }, [])
+
+  // Each chain read: a new chain's ATM call takes the focus; a refresh keeps the focused leg, or
+  // gives its side of the nearest strike the focus when its strike is gone.
+  const anchorRef = useRef(anchor)
+  anchorRef.current = anchor
+  useEffect(() => {
+    if (ladder === null) return
+    const count = ladder.items.length
+    if (atmNext.current) {
+      const atm = ladder.items[ladder.atmIndex]
+      if (atm?.kind !== 'row') return
+      atmNext.current = false
+      const side: Side = atm.row.ce !== null ? 'ce' : 'pe'
+      const first = centredFirstRow(ladder.atmIndex, LADDER_ROWS_SHOWN, count)
+      focusLeg(strikeId(atm.row.strike), atm.row.strike, side, first)
+      return
+    }
+    const a = anchorRef.current
+    if (a === null) return
+    const at = index.get(a.id)
+    if (at !== undefined) {
+      // the same leg: the window placed from its new row, kept for the next read
+      const first = firstShownAround(at, a.firstRow, LADDER_ROWS_SHOWN, count, isSpot)
+      if (first !== a.firstRow) setAnchor({ ...a, firstRow: first })
+      return
+    }
+    const near = nearestStrike(strikes, a.strike)
+    if (near === null) return
+    const nearAt = index.get(strikeId(near)) ?? 0
+    const first = firstShownAround(nearAt, a.firstRow, LADDER_ROWS_SHOWN, count, isSpot)
+    if (spotRef.current === 'leg') focusLeg(strikeId(near), near, a.side, first)
+    else setAnchor({ id: strikeId(near), strike: near, side: a.side, firstRow: first })
+  }, [ladder, index, strikes, isSpot, focusLeg])
+
+  // The chain leaves the screen (another expiry or underlying): its legs go with it, so the next
+  // chain's ATM call takes the focus if a leg had it.
+  const chainShown = chain !== null
+  useEffect(() => {
+    if (!chainShown && spotRef.current === 'leg') atmNext.current = true
+  }, [chainShown])
+
+  // A problem's one button takes the focus as it comes.
+  const problemKey = problem === null ? null : `${problem.button}:${problem.message}`
+  useEffect(() => {
+    if (problemKey === null) return
+    setAsk((a) => ({ kind: 'problem', n: a.n + 1 }))
+  }, [problemKey])
+
+  // ── leaving ──
+  const routerRef = useRef(router)
+  routerRef.current = router
+  /** OK on a leg or Back was pressed: the screen is on its way back, once. */
+  const leaving = useRef(false)
+  const leave = useCallback(() => {
+    const r = routerRef.current
+    if (r.canGoBack()) r.back()
+    else r.replace('/')
+  }, [])
+  const pickerRef = useRef(picker)
+  pickerRef.current = picker
+  const closePicker = useCallback(() => {
+    setPicker(false)
+    focusUnderlying()
+  }, [focusUnderlying])
+  // Back, only while the screen is in front: the picker first, then the chart.
+  useEffect(() => {
+    if (!active) return
+    leaving.current = false
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (pickerRef.current) {
+        closePicker()
+        return true
+      }
+      if (!leaving.current) {
+        leaving.current = true
+        leave()
+      }
+      // a second Back while it goes would leave the app: it is this screen's
+      return true
+    })
+    return () => sub.remove()
+  }, [active, leave, closePicker])
+
+  // ── the handlers ──
+  const onLegFocus = useCallback<LegFocus>(
+    (id, side, strike, el) => {
+      spend()
+      const s = now.current
+      const at = s.index.get(id)
+      setSpot('leg')
+      setLegView(el)
+      if (at === undefined) return
+      setAnchor({
+        id,
+        strike,
+        side,
+        firstRow: firstShownAround(at, s.firstRow, LADDER_ROWS_SHOWN, s.count, s.isSpot),
+      })
+    },
+    [spend],
+  )
+  const onLegPress = useCallback(
+    (leg: ChainLeg) => {
+      if (leaving.current) return
+      leaving.current = true
+      pickForChart({ exchange: now.current.optionsExchange, symbol: leg.symbol })
+      leave()
+    },
+    [leave],
+  )
+  const onExpiryFocus = useCallback(() => {
+    spend()
+    setSpot('expiry')
+  }, [spend])
+  const shownCode = v.expiry === null ? null : expiryCode(v.expiry)
+  const onExpiryPress = useCallback(
+    (e: string) => {
+      if (expiryCode(e) === shownCode && ladder !== null) {
+        // the expiry shown: its ATM call
+        const atm = ladder.items[ladder.atmIndex]
+        if (atm?.kind === 'row') {
+          const first = centredFirstRow(ladder.atmIndex, LADDER_ROWS_SHOWN, ladder.items.length)
+          focusLeg(strikeId(atm.row.strike), atm.row.strike, 'ce', first)
+        }
+        return
+      }
+      atmNext.current = true
+      setAnchor(null)
+      setAsked(e)
+    },
+    [shownCode, ladder, focusLeg],
+  )
+  const onPick = useCallback(
+    (t: ChainTarget) => {
+      setPicker(false)
+      focusUnderlying()
+      atmNext.current = true
+      setAnchor(null)
+      if (targetKey(t) === targetKey(target)) {
+        // the chain shown: read again (Try again), as a new open would
+        v.retry()
+        return
+      }
+      setAsked(null)
+      setTarget(t)
+    },
+    [target, v, focusUnderlying],
+  )
+  const onRetry = useCallback(() => {
+    atmNext.current = true
+    setAnchor(null)
+    v.retry()
+  }, [v])
+
+  // The picker's rows: the indices, then the shown watchlist's underlyings not among them.
+  const list = shownList(watchlists)
+  const watchTargets = useMemo(
+    () => pickerTargets(list?.items ?? []).filter((t) => !INDEX_KEYS.has(targetKey(t))),
+    [list],
+  )
+
+  // ── the ladder's rows ──
+  const legAsk = ask.kind === 'leg' ? ask : null
+  const renderRow = useCallback(
+    (r: number) => {
+      const it = items[r]
+      if (it === undefined) return null
+      if (it.kind === 'spot') return <SpotRow words={CHAIN_COPY.spot(fmtPrice(it.spot))} />
+      const id = strikeId(it.row.strike)
+      const rowAsk: RowAsk =
+        legAsk !== null && legAsk.id === id
+          ? { askSide: legAsk.side, askN: legAsk.n, askOpen: legAsk.n > spent }
+          : NO_ASK
+      return (
+        <StrikeRow
+          item={it}
+          optionsExchange={optionsExchange}
+          view={view}
+          {...rowAsk}
+          onFocus={onLegFocus}
+          onPress={onLegPress}
+        />
+      )
+    },
+    [items, legAsk, spent, optionsExchange, view, onLegFocus, onLegPress],
+  )
+  const rowKey = useCallback(
+    (r: number) => {
+      const it = items[r]
+      return it === undefined ? `gone-${r}` : it.kind === 'spot' ? 'spot' : strikeId(it.row.strike)
+    },
+    [items],
+  )
+
+  const expiriesLoading = v.expiries.kind === 'loading'
+  const expiryList = v.expiries.kind === 'ready' ? v.expiries.list : []
+  const footer =
+    v.chain.kind === 'ready' && chain !== null
+      ? v.chain.refreshFailedAt !== null
+        ? refreshFailed(v.chain.refreshFailedAt)
+        : footerLine(chain.chain, v.chain.at)
+      : ''
+  const hint = picker
+    ? pickerHint
+    : spot === 'leg'
+      ? CHAIN_HINT.leg
+      : spot === 'expiry'
+        ? CHAIN_HINT.expiry
+        : spot === 'view'
+          ? CHAIN_HINT.view[view]
+          : spot === 'retry'
+            ? CHAIN_HINT.retry
+            : spot === 'change'
+              ? CHAIN_HINT.changeUnderlying
+              : CHAIN_HINT.underlying
+  const underlyingAsked = ask.kind === 'underlying'
+  const problemAsked = ask.kind === 'problem'
+
+  return (
+    <Screen>
+      <View testID="oc-screen" style={styles.column}>
+        <View style={styles.header}>
+          <TvButton
+            key={underlyingAsked ? `underlying#${ask.n}` : 'underlying'}
+            testID="oc-underlying"
+            label={CHAIN_COPY.underlying(underlying)}
+            preferred={underlyingAsked && open && !picker}
+            onFocus={() => {
+              spend()
+              setSpot('underlying')
+            }}
+            onPress={() => setPicker(true)}
+          />
+          <HeaderSpot target={target} chain={chain} />
+          <View style={styles.space} />
+          <TvButton
+            testID="oc-view"
+            label={CHAIN_COPY.view[view]}
+            onFocus={() => {
+              spend()
+              setSpot('view')
+            }}
+            onPress={() => setView((w) => (w === 'price' ? 'greeks' : 'price'))}
+          />
+        </View>
+        <ExpiryRow
+          loading={expiriesLoading}
+          expiries={expiryList}
+          shown={v.expiry}
+          onFocus={onExpiryFocus}
+          onPress={onExpiryPress}
+        />
+        <ColumnHead view={view} />
+        <View style={styles.ladder}>
+          {problem !== null ? (
+            <View style={styles.problem}>
+              <Text
+                testID="oc-error"
+                accessibilityRole="alert"
+                numberOfLines={2}
+                style={styles.sentence}
+              >
+                {problem.message}
+              </Text>
+              <TvButton
+                key={problemAsked ? `problem#${ask.n}` : 'problem'}
+                testID={problem.button === 'retry' ? 'oc-retry' : 'oc-change-underlying'}
+                label={problem.button === 'retry' ? CHAIN_COPY.retry : CHAIN_COPY.changeUnderlying}
+                preferred={problemAsked && open && !picker}
+                onFocus={() => {
+                  spend()
+                  setSpot(problem.button)
+                }}
+                onPress={problem.button === 'retry' ? onRetry : () => setPicker(true)}
+              />
+            </View>
+          ) : ladder === null ? (
+            <View style={styles.frames}>
+              {FRAMES.map((i) => (
+                <View key={i} style={styles.frameRow}>
+                  <RowFrame testID={`oc-frame-${i}`} />
+                </View>
+              ))}
+            </View>
+          ) : (
+            <TVFocusGuideView
+              destinations={legView === null ? undefined : [legView]}
+              style={styles.guide}
+            >
+              <WindowedRows
+                testID="oc-ladder"
+                rowCount={items.length}
+                rowsShown={LADDER_ROWS_SHOWN}
+                firstRow={firstRow}
+                rowHeight={LADDER_ROW_H}
+                itemWidth={LAYOUT.half.width}
+                gap={LADDER_ROW_GAP}
+                rowKey={rowKey}
+                renderRow={renderRow}
+              />
+            </TVFocusGuideView>
+          )}
+        </View>
+        <View style={styles.footerRow}>
+          <Text
+            testID="oc-footer"
+            variant="caption"
+            tone="muted"
+            numberOfLines={1}
+            style={styles.footer}
+          >
+            {footer}
+          </Text>
+        </View>
+        <View style={styles.hintRow}>
+          <Text testID="oc-hint" variant="caption" tone="muted" numberOfLines={1}>
+            {hint}
+          </Text>
+        </View>
+        {picker ? (
+          <View style={styles.pickerPlace}>
+            <UnderlyingPicker
+              indices={INDEX_TARGETS}
+              watchlist={watchTargets}
+              onPick={onPick}
+              onHint={setPickerHint}
+            />
+          </View>
+        ) : null}
+      </View>
+    </Screen>
+  )
+}
+
+/** The header's spot: live at mode 2 on the underlying the chain names, else the chain's own. */
+function HeaderSpot({ target, chain }: { target: ChainTarget; chain: OptionChain | null }) {
+  const inst =
+    chain === null ? null : underlyingOf(target.underlying, target.optionsExchange, chain, [])
+  if (chain === null) return <SpotWords ltp={undefined} prev={undefined} />
+  if (inst === null) {
+    return <SpotWords ltp={chain.underlying_ltp} prev={chain.underlying_prev_close} />
+  }
+  return (
+    <LiveSpot
+      exchange={inst.exchange}
+      symbol={inst.symbol}
+      ltp={chain.underlying_ltp}
+      prev={chain.underlying_prev_close}
+    />
+  )
+}
+
+function LiveSpot(p: { exchange: string; symbol: string; ltp: number; prev: number }) {
+  const q = useLiveQuote(p.exchange, p.symbol, 2, LIVE_EVERY_MS)
+  return <SpotWords ltp={q?.ltp ?? p.ltp} prev={p.prev} />
+}
+
+/** The spot's price, and its change on the day (from the chain's previous close) in its colour. */
+function SpotWords({ ltp, prev }: { ltp: number | undefined; prev: number | undefined }) {
+  const change = ltp !== undefined && prev !== undefined && prev > 0 ? ltp - prev : undefined
+  const pct = change !== undefined && prev !== undefined ? (change / prev) * 100 : undefined
+  const dir = signOf(change)
+  return (
+    <View style={styles.spot}>
+      <Text testID="oc-spot" numberOfLines={1} style={styles.spotPrice}>
+        {fmtPrice(ltp)}
+      </Text>
+      {change === undefined ? null : (
+        <Text
+          testID="oc-spot-change"
+          numberOfLines={1}
+          tone={dir > 0 ? 'profit' : dir < 0 ? 'loss' : 'muted'}
+        >
+          {`${fmtSigned(change)} (${fmtPct(pct)})`}
+        </Text>
+      )}
+    </View>
+  )
+}
+
+/** The columns' names over the ladder, in its columns' places. */
+function ColumnHead({ view }: { view: LadderView }) {
+  const words = LADDER_HEAD[view]
+  const cell = (w: string, width: number, align: 'right' | 'left' | 'center') => (
+    <Text
+      key={w}
+      variant="caption"
+      tone="muted"
+      numberOfLines={1}
+      style={[styles.headCell, { width, textAlign: align }]}
+    >
+      {w}
+    </Text>
+  )
+  return (
+    <View testID="oc-head" style={styles.head}>
+      <View style={styles.headHalf}>
+        {words.map((w, i) => cell(w, HEAD_OUTER_TO_INNER[i] as number, 'right'))}
+      </View>
+      {cell(STRIKE_HEAD, STRIKE_COL, 'center')}
+      <View style={styles.headHalf}>
+        {[...words].reverse().map((w, i) => cell(w, HEAD_INNER_TO_OUTER[i] as number, 'left'))}
+      </View>
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  column: { flex: 1, gap: CHAIN_ROWS.gap },
+  header: {
+    height: CHAIN_ROWS.header,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: LADDER_INSET.x,
+  },
+  space: { flex: 1 },
+  spot: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
+  spotPrice: { fontSize: CHAIN_TEXT.header, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  head: {
+    height: CHAIN_ROWS.head,
+    width: LAYOUT.used.width,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    paddingHorizontal: LADDER_INSET.x,
+  },
+  headHalf: {
+    flex: 1,
+    flexBasis: 0,
+    flexDirection: 'row',
+    gap: LADDER_COL_GAP,
+    paddingHorizontal: HALF_PADDING.x + focus.ringWidth,
+  },
+  headCell: { fontSize: CHAIN_TEXT.head },
+  ladder: { height: CHAIN_ROWS.ladder, width: LAYOUT.used.width, alignSelf: 'center' },
+  guide: { flex: 1 },
+  frames: {
+    flex: 1,
+    paddingHorizontal: LADDER_INSET.x,
+    paddingVertical: LADDER_INSET.y,
+    gap: LADDER_ROW_GAP,
+  },
+  frameRow: { height: LADDER_ROW_H },
+  problem: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg },
+  sentence: { textAlign: 'center' },
+  footerRow: { height: CHAIN_ROWS.footer, justifyContent: 'center' },
+  footer: { paddingHorizontal: LADDER_INSET.x },
+  hintRow: { height: CHAIN_ROWS.hint, justifyContent: 'center' },
+  pickerPlace: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: CHAIN_ROWS.hint + CHAIN_ROWS.gap,
+    left: 0,
+  },
+})

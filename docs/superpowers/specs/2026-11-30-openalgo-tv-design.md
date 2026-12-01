@@ -262,7 +262,8 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   the chart loads or cannot be shown, the value buttons are dimmed and the focus passes them by (so are the chart
   tools); Layout and Settings work all the time, as the bottom row's Watchlist does. Its hint: "OK: change ·
   Left/Right: move · Down: chart"; on Layout and Settings "OK: open · Left/Right: move · Down: chart" (Claude's call,
-  Milestone 3 plan; task 5). Milestone 3 leaves the
+  Milestone 3 plan; task 5). Settings opens as every screen over the chart does (Milestone 3, task 8, from task 5's
+  review): a quick double press opens one, and Back from it with no change gives Settings the focus. Milestone 3 leaves the
   top bar as it is: its 20 sp pills, chart controls only (the symbol, the interval, the chart type, Indicators,
   Layout, Settings); Watchlist and Option chain are on the chart's bottom row (ruling M3-R1, below).
 - **Watchlist and Option chain** (owner, 2026-12-01, ruling M3-R1: "Bottom row, left", which replaces the Milestone 3
@@ -270,8 +271,11 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   Reset view and Grid lines, pills like the chart tools'. The top bar does not shrink anywhere: it keeps its 20 sp
   pills and stays the active pane's chart controls. On Watchlist and Option chain the hint line reads "OK: open ·
   Left/Right: move · Up: back to the chart"; the tools say "OK: apply · Left/Right: move · Up: back to the chart"
-  (task 5: Left and Right move along the row, so every hint in it says so). Down from a bottom-row pane enters the
-  row at Watchlist, its first and most used button (task 5; section 5.0, "the most used first"). Back from the
+  (task 5: Left and Right move along the row, so every hint in it says so; task 8: only while another button of the
+  row can take the focus, which while the chart loads, with the tools dimmed, is the other open button). Down from a
+  bottom-row pane enters the row at Watchlist, its first and most used button (task 5; section 5.0, "the most used
+  first"). Option chain (task 8) opens `/optionchain?exchange=<EX>&symbol=<SYM>` for the active pane's instrument
+  (each part encoded; `/optionchain` before the chart is ready), once on a quick double press. Back from the
   watchlist or the option chain with no pick returns the focus to its own button. Measured in Roboto, the fullest row
   (Watchlist, Option chain, Zoom in, Zoom out, Reset view, Grid lines: Off, with their padding, ring, the focus grow
   and the gaps) fits in 864 dp. The TV check confirms the bottom row's words read from 3 m (Milestone 3, task 9).
@@ -394,23 +398,28 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   with the theme's soft fill and edge, so they read as buttons before they have the focus (Task 8 fix round 1, from
   the owner's TV).
 - **The hint line** under the tools (ruling M2-R16), true for where the focus is (task 9a): in the grid of one row "OK:
-  open chart · Down: chart tools · Up: top bar" (a top-row pane of two rows says "Down: move", a bottom-row pane "Up:
-  move"); on the loading cover "The chart is loading · Up: top bar"; on a pane notice's Reload "OK: reload · Up: top
-  bar · Down: chart"; on a page that cannot be shown "OK: reload · Up: top bar" (from its top bar, Back returns to
-  Reload); inside a pane "Left and Right scroll, Up and Down zoom, Select for the menu, Back to leave"; on the tools
+  open chart · Down: watchlist and tools · Up: top bar" (Milestone 3, task 8: Down lands on Watchlist; it said "Down:
+  chart tools"; a top-row pane of two rows says "Down: move", a bottom-row pane "Up: move"); on the loading cover "The
+  chart is loading · Up: top bar"; on a pane notice's Reload "OK: reload · Up: top bar · Down: chart"; on a page that
+  cannot be shown "OK: reload · Up: top bar" (from its top bar, Back returns to Reload); inside a pane "OK: menu ·
+  Left/Right: scroll · Up/Down: zoom · Back: grid" (Milestone 3, task 8, from the owner's TV on 2026-12-02: the only
+  hint not in the app's own form, and the only one saying "Select"; in 1 x 1 too, where Back leaves the pane for the
+  grid's one pane); on the tools
   "OK: apply · Left/Right: move · Up: back to the chart"; on Watchlist and Option chain "OK: open · Left/Right: move ·
   Up: back to the chart" (ruling M3-R1, Milestone 3 task 5); in the pane menu what OK, Left/Right and Back do there. A
   pane the remote is inside has a thicker ring in an accent blue, so entering it shows.
 - Changes made on the TV stay on the TV across app opens until Sync now (rulings M2-R12, M2-R13, task 11b; section
   5.3.1). The phone differs: its changes last until the app is opened again.
-- **Where a picked symbol opens** (Claude's call; ruling M2-R22, task 11c; ruling M3-R2, Milestone 3 task 5): there
+- **Where a picked symbol opens** (Claude's call; ruling M2-R22, task 11c; ruling M3-R2, Claude's, Milestone 3 tasks 5
+  and 8): there
   is one chart surface, the layout. Select on a watchlist row or an option leg puts that symbol into the **active
   pane** (the pane last focused; the first pane before any focus) and switches to Chart. In a layout of more than one
   pane the grid stays as it was and the focus goes to that pane, in the grid, as a symbol search pick does since task
   11b (the owner sets up a 2 x 2 with the remote and stays in the grid; this line said the pick maximized the pane
-  until task 11c). Ruling M3-R2 (Claude, from the owner's 2026-12-01 22:15 complaint that a pick maximized the pane):
-  watchlist rows and option legs keep the grid, as a search pick does; the pick is the TV's change once the page shows
-  it. In a 1 x 1 layout that one pane shows it, as before. One WebView, so a 2 GB device never holds two chart pages.
+  until task 11c). Ruling M3-R2 is Claude's, not the owner's: it follows the owner's complaint behind ruling M2-R22
+  (2026-12-01, that a pick maximized the pane, when the owner sets up a 2 x 2 with the remote and stays in the grid),
+  and applies it to watchlist rows and option legs: they keep the grid, as a search pick does; the pick is the TV's
+  change once the page shows it. In a 1 x 1 layout that one pane shows it, as before. One WebView, so a 2 GB device never holds two chart pages.
 
 ### 5.3.1 A TV left on all day, and the TV's own changes (Claude's call; owner 2026-12-01)
 
@@ -421,7 +430,8 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   overnight over it still sleeps. Keep-awake needs no setting. Milestone 3 adds Watchlist and Option chain to the
   screens that keep it. Each screen has its own tag (Claude's call, Milestone 3 plan): `openalgo-tv-chart`
   (unchanged), `openalgo-tv-watchlist` and `openalgo-tv-option-chain`. The option chain releases its tag while its
-  chain cannot be shown (a failed first read), as the chart does.
+  chain cannot be shown (a failed read, an underlying with no expiries, an expiry with no strikes: Milestone 3, task 8),
+  as the chart does; while it loads it keeps it, as the chart's loading cover does.
 - **The TV keeps its changes** (owner, 2026-12-01: "Keep on the TV"; rulings M2-R12, M2-R13). What the trader changes on
   the TV (a symbol, an interval, a chart type, a study and its settings, a layout and the panes it filled) is kept on
   the TV for the signed-in profile, as its **desk**: the grid's workspace as the page last sent it (2 s after each change,
@@ -484,7 +494,11 @@ bottom row (ruling M3-R1, section 5.3).
   in-the-money shading follow the latest chain read, so a tick never re-renders a strike row. The two can differ by up
   to one poll; this is deliberate.
 - **Focus after a refresh.** The focus is kept as a strike and a side. After each chain read the window is recomputed
-  from that strike's new place. If the strike is gone, the nearest strike's same side takes the focus.
+  from that strike's new place. If the strike is gone, the nearest strike's same side takes the focus. A new chain
+  (the first, another expiry or underlying, Try again) gives the focus to its ATM call, its row in the middle; a
+  problem gives it to its one button (task 8). The spot's row next to the focused leg is shown with it, so Up or Down
+  at the window's edge always reaches the strike past it (task 8: only the rows shown and one either side are
+  mounted, and the spot's row is not focusable).
 - **Where it opens.** On the active pane's underlying (`chainTargetOf`, which accepts only underlyings matching the
   phone's `/^[A-Z0-9&-]{1,40}$/`), else NIFTY on NFO. The first focus is the ATM call.
 - **The underlying picker.** Not a menu: a side panel with a search field over a windowed list, like the search's rows,
@@ -492,7 +506,29 @@ bottom row (ruling M3-R1, section 5.3).
   NIFTYNXT50, SENSEX, BANKEX, SENSEX50), then the shown watchlist's underlyings. Typing searches as the symbol search
   does. A search that finds nothing says "No underlyings match <words>"; one that fails says the search's sentence with
   Retry. Back closes the picker.
+  Task 8: the panel (360 dp at the screen's right) keeps the focus while it is open; its field (`Search for an
+  underlying`) has the first focus. Its rows read `NIFTY · NFO`, `SENSEX · BFO`, `CRUDEOIL · MCX`, under the headings
+  `Indices` and `From your watchlist`, each underlying once (a watchlist's NIFTY option is the NIFTY above; a symbol
+  with no options, such as `CRYPTO:BTCUSD`, is left out). A search lists the chains its rows open, each once.
+  Picking the underlying already shown reads its chain again, as Try again does. Back closes the picker and gives
+  Underlying the focus.
 - **No expiries.** "No option expiries for <underlying>." with one button, `Change underlying`, which opens the picker.
+- **Other problems** (task 8). A failed read, or an expiry with no strikes ("No strikes for NIFTY 02 Dec."), is its
+  sentence with `Try again`. While the first reads are out the header, empty pills and empty rows show, never a
+  spinner. A refresh that fails keeps the rows, and the footer says "Couldn't refresh at 10:42:13. Retrying."
+- **Hints** (task 8), each true for where the focus is: on a leg "OK: open chart · Up/Down: strikes · Left/Right: call
+  or put · Back: return to chart"; on an expiry "OK: show this expiry · Left/Right: move · Down: strikes · Back:
+  return to chart"; on Underlying "OK: change underlying · Left/Right: move · Down: expiries · Back: return to chart";
+  on the view "OK: show Greeks" (or "show prices") with the same moves; in the picker "Type an underlying · Down:
+  results · Back: close" (with no row, "Type an underlying · Back: close"), on a row "OK: show its option chain ·
+  Back: close", on Retry "OK: try again · Back: close"; on Try again and Change underlying, what OK does there and
+  "Back: return to chart".
+- **The reads at the screen's pace** (task 8, from task 7's review). A chain read that is out when the poll's rate
+  changes still shows; reads of an expiry or an underlying no longer shown, and every read when the screen goes, are
+  aborted; a refresh that keeps failing logs its first failure and its recovery; the poll registered again (the screen
+  shown again, the market's open) reads at once when its last read is older than its interval. A re-read of the
+  expiries during the server's morning rebuild that lists none, or drops the expiry shown while it is still to come
+  and its chain still reads, keeps the list on screen and is read again 30 s later.
 
 ### 5.5 Settings
 
@@ -795,6 +831,6 @@ new TV key kept beside the phone's, outside every repository.
 14. 2026-12-01: one 0.1.0 release holds Milestones 2 and 3; the release is a later plan.
 15. 2026-12-01 (ruling M3-R1, "Bottom row, left"): Watchlist and Option chain sit at the left end of the chart's
     bottom row, before the chart tools; the top bar keeps its 20 sp pills and stays chart controls (section 5.3).
-16. 2026-12-01 ~22:15 (ruling M3-R2, Claude's, from the owner's complaint that a pick maximized the pane): a watchlist
-    row or an option leg picked keeps the grid and gives that pane the focus, as a search pick does (ruling M2-R22;
-    section 5.3, "Where a picked symbol opens").
+
+Ruling M3-R2 (a watchlist row or an option leg picked keeps the grid) is Claude's, not the owner's: it is recorded in
+section 5.3, "Where a picked symbol opens", with the owner's complaint behind ruling M2-R22 that it follows.

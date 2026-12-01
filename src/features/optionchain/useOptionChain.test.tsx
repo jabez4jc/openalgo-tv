@@ -37,7 +37,7 @@ const CRUDEOIL: ChainTarget = { optionsExchange: 'MCX', underlying: 'CRUDEOIL' }
 const RELIANCE: ChainTarget = { optionsExchange: 'NFO', underlying: 'RELIANCE' }
 const EXPIRIES = ['02-DEC-26', '09-DEC-26', '30-DEC-26']
 
-type Call = { id: string; body: Record<string, unknown> }
+type Call = { id: string; body: Record<string, unknown>; signal: AbortSignal | undefined }
 
 /**
  * The server behind the API: `/expiry` per underlying (an Error is thrown), `/optionchain` with
@@ -53,12 +53,18 @@ function fakeServer() {
     CRUDEOIL: ['16-DEC-26', '18-JAN-27'],
     RELIANCE: EXPIRIES,
   }
-  const o = { hold: false, chainError: null as unknown, gone: [] as string[] }
+  const o = { hold: false, holdExpiry: false, chainError: null as unknown, gone: [] as string[] }
   const held: (() => void)[] = []
+  const heldExpiry: (() => void)[] = []
   let chainCalls = 0
   const api = {
-    async call<T>(id: string, body: Record<string, unknown>, schema: z.ZodType<T>): Promise<T> {
-      calls.push({ id, body })
+    async call<T>(
+      id: string,
+      body: Record<string, unknown>,
+      schema: z.ZodType<T>,
+      opts?: { signal?: AbortSignal },
+    ): Promise<T> {
+      calls.push({ id, body, signal: opts?.signal })
       switch (id) {
         case 'intervals':
           return schema.parse({ status: 'success', data: { minutes: ['1m'] } })
@@ -66,6 +72,7 @@ function fakeServer() {
         case 'market/timings':
           return schema.parse({ status: 'success', data: [] })
         case 'expiry': {
+          if (o.holdExpiry) await new Promise<void>((release) => heldExpiry.push(release))
           const list = expiries[String(body.symbol)] ?? []
           if (list instanceof Error) throw list
           return schema.parse({ status: 'success', data: list })
@@ -87,7 +94,7 @@ function fakeServer() {
     },
   }
   const of = (...ids: string[]) => calls.filter((c) => ids.includes(c.id))
-  return { api, expiries, o, held, of }
+  return { api, expiries, o, held, heldExpiry, of }
 }
 
 type Props = { target: ChainTarget; expiry: string | null }
@@ -550,15 +557,19 @@ describe('the list of expiries stays current while the screen is open', () => {
     expect(h.result.current.expiries).toBe(first)
     expect(shown(h.result.current).chain.expiry_date).toBe('02DEC26')
     expect(failed).toHaveLength(1)
-    // the next read lists the expiry after it, which then shows
-    h.server.expiries.NIFTY = ['09-DEC-26', '30-DEC-26']
+    // the next read lists one more expiry, and that list then shows, the shown expiry kept
+    h.server.expiries.NIFTY = ['02-DEC-26', '09-DEC-26', '16-DEC-26', '30-DEC-26']
     await advance(EXPIRY_FRESH_MS - 1)
     expect(h.server.of('expiry')).toHaveLength(2)
     await advance(1)
     await settle()
     expect(h.server.of('expiry')).toHaveLength(3)
-    expect(h.result.current.expiry).toBe('09-DEC-26')
-    expect(shown(h.result.current).chain.expiry_date).toBe('09DEC26')
+    expect(h.result.current.expiries).toEqual({
+      kind: 'ready',
+      list: ['02-DEC-26', '09-DEC-26', '16-DEC-26', '30-DEC-26'],
+    })
+    expect(h.result.current.expiry).toBe('02-DEC-26')
+    expect(shown(h.result.current).chain.expiry_date).toBe('02DEC26')
   })
 
   test("the market's open reads the list again, so a list read during the morning's reload is not kept for the session", async () => {
@@ -599,5 +610,214 @@ describe('the list of expiries stays current while the screen is open', () => {
     expect(s.refreshFailedAt).toBeNull()
     // the list stayed on screen while it was read again
     expect(h.views.slice(from).map((v) => v.expiries.kind)).not.toContain('loading')
+  })
+})
+
+describe("the reads at the screen's pace (Milestone 3, task 8, from task 7's review)", () => {
+  /** Tuesday 2026-12-01 15:39:00 IST, a minute before NFO closes (its timings end at 15:40). */
+  const BEFORE_CLOSE = Date.UTC(2026, 11, 1, 10, 9)
+  /** Wednesday 2026-12-02 09:14:00 IST, a minute before NFO opens. */
+  const BEFORE_OPEN = Date.UTC(2026, 11, 2, 3, 44)
+  const ltpOf = (v: OptionChainView) => shown(v).chain.chain[0]?.ce?.ltp
+
+  test('a chain read out when the poll rate changes lands and shows: a rate change never costs a reply', async () => {
+    const server = fakeServer()
+    const h = await setup({ server })
+    await settle()
+    expect(h.chains()).toBe(1)
+    const first = ltpOf(h.result.current)
+    // the 30,000 ms poll's read is out when the feed drops to polling
+    server.o.hold = true
+    await advance(30_000)
+    expect(h.chains()).toBe(2)
+    await setFeed('polling')
+    // one read out already: the poll registered again reads nothing more at once
+    expect(h.chains()).toBe(2)
+    expect(h.consumers()).toBe(1)
+    server.o.hold = false
+    server.held[0]?.()
+    await settle()
+    // the reply that was out is shown, as read when it landed
+    expect(ltpOf(h.result.current)).not.toBe(first)
+    expect(shown(h.result.current).at).toBe(NOW + 30_000)
+    expect(server.of('optionchain')[1]?.signal?.aborted).toBe(false)
+    // and the new rate runs from the change
+    await advance(5_000)
+    expect(h.chains()).toBe(3)
+  })
+
+  test('superseded reads are aborted: a chain of an expiry no longer shown, expiries of an underlying no longer shown, and every read when the screen goes', async () => {
+    const server = fakeServer()
+    server.o.hold = true
+    const h = await setup({ server })
+    await settle()
+    const nearest = server.of('optionchain')[0]
+    expect(nearest?.body.expiry_date).toBe('02DEC26')
+    expect(nearest?.signal?.aborted).toBe(false)
+    // another expiry: the read of the one before is aborted, the new one is not
+    await h.rerender({ target: NIFTY, expiry: '09-DEC-26' })
+    await settle()
+    const next = server.of('optionchain')[1]
+    expect(next?.body.expiry_date).toBe('09DEC26')
+    expect(nearest?.signal?.aborted).toBe(true)
+    expect(next?.signal?.aborted).toBe(false)
+    // another underlying while its expiries are out: that read is aborted when it changes again
+    server.o.holdExpiry = true
+    await h.rerender({ target: RELIANCE, expiry: null })
+    await settle()
+    expect(next?.signal?.aborted).toBe(true)
+    const reliance = server.of('expiry').at(-1)
+    expect(reliance?.body.symbol).toBe('RELIANCE')
+    expect(reliance?.signal?.aborted).toBe(false)
+    await h.rerender({ target: CRUDEOIL, expiry: null })
+    await settle()
+    expect(reliance?.signal?.aborted).toBe(true)
+    const crude = server.of('expiry').at(-1)
+    expect(crude?.signal?.aborted).toBe(false)
+    // the screen goes: what is out is aborted
+    await h.unmount()
+    expect(crude?.signal?.aborted).toBe(true)
+    expect(server.of('expiry', 'optionchain').every((c) => c.signal !== undefined)).toBe(true)
+  })
+
+  test('a refresh that keeps failing logs its first failure and its recovery, never one line a poll', async () => {
+    const failed = expectLog('info', /\[optionchain\] chain refresh failed: Network$/)
+    const recovered = expectLog('info', /\[optionchain\] chain refresh recovered$/)
+    const h = await setup({ feed: 'polling' })
+    await settle()
+    h.server.o.chainError = new ApiError({ kind: 'Network', status: 0, endpoint: 'optionchain' })
+    // a minute of 5,000 ms polls, each failing
+    await advance(60_000)
+    expect(h.chains()).toBe(13)
+    expect(shown(h.result.current).refreshFailedAt).toBe(NOW + 60_000)
+    expect(failed).toHaveLength(1)
+    expect(recovered).toHaveLength(0)
+    h.server.o.chainError = null
+    await advance(5_000)
+    expect(shown(h.result.current).refreshFailedAt).toBeNull()
+    expect(recovered).toHaveLength(1)
+    // a new failure after the recovery is a new line
+    h.server.o.chainError = new ApiError({ kind: 'Network', status: 0, endpoint: 'optionchain' })
+    await advance(15_000)
+    expect(failed).toHaveLength(2)
+  })
+
+  test('the poll registered again reads at once when the last good read is older than its interval: the screen shown again', async () => {
+    const h = await setup()
+    await settle()
+    expect(h.chains()).toBe(1)
+    // hidden for two minutes: no read
+    jest.mocked(useScreenActive).mockReturnValue(false)
+    await h.rerender({ target: NIFTY, expiry: null })
+    await advance(120_000)
+    expect(h.chains()).toBe(1)
+    expect(h.consumers()).toBe(0)
+    // shown again: read at once, not a full 30,000 ms later
+    jest.mocked(useScreenActive).mockReturnValue(true)
+    await h.rerender({ target: NIFTY, expiry: null })
+    await settle()
+    expect(h.chains()).toBe(2)
+    expect(shown(h.result.current).at).toBe(NOW + 120_000)
+    // then every 30,000 ms from that read
+    await advance(30_000)
+    expect(h.chains()).toBe(3)
+    // shown again soon after a read: nothing at once
+    jest.mocked(useScreenActive).mockReturnValue(false)
+    await h.rerender({ target: NIFTY, expiry: null })
+    await advance(10_000)
+    jest.mocked(useScreenActive).mockReturnValue(true)
+    await h.rerender({ target: NIFTY, expiry: null })
+    await settle()
+    expect(h.chains()).toBe(3)
+  })
+
+  test("the poll registered again reads at once when the last good read is older than its interval: the market's 09:15 open", async () => {
+    jest.setSystemTime(BEFORE_OPEN)
+    const h = await setup()
+    await settle()
+    // NFO closed at 09:14: read once, no poll
+    expect(h.chains()).toBe(1)
+    expect(h.consumers()).toBe(0)
+    // 09:15: the minute's recheck finds NFO open; the read of 09:14 is a minute old
+    await advance(60_000)
+    await settle()
+    expect(h.consumers()).toBe(1)
+    const atOpen = h.server.of('optionchain').length
+    expect(atOpen).toBeGreaterThanOrEqual(2)
+    expect(shown(h.result.current).at).toBe(BEFORE_OPEN + 60_000)
+    // then the live rate
+    await advance(30_000)
+    expect(h.chains()).toBe(atOpen + 1)
+  })
+
+  test('the poll stops when the market closes while the screen is open (its minute recheck), and when the screen is hidden', async () => {
+    jest.setSystemTime(BEFORE_CLOSE)
+    const h = await setup()
+    await settle()
+    expect(h.consumers()).toBe(1)
+    await advance(30_000)
+    expect(h.chains()).toBe(2)
+    // 15:40:00 IST: the recheck finds NFO closed, and the poll stops
+    await advance(30_000)
+    await settle()
+    expect(h.consumers()).toBe(0)
+    const closed = h.chains()
+    await advance(300_000)
+    expect(h.chains()).toBe(closed)
+    // the rows stay as last read
+    expect(h.result.current.chain.kind).toBe('ready')
+    await h.unmount()
+
+    // hidden while open: the poll stops until it shows again
+    jest.setSystemTime(NOW)
+    const v = await setup()
+    await settle()
+    expect(v.consumers()).toBe(1)
+    jest.mocked(useScreenActive).mockReturnValue(false)
+    await v.rerender({ target: NIFTY, expiry: null })
+    expect(v.consumers()).toBe(0)
+    await advance(120_000)
+    expect(v.chains()).toBe(1)
+  })
+
+  test('a re-read during the morning rebuild that lists no expiries, or none of the expiry shown while it is still to come, keeps the list and the chain; it is read again 30,000 ms later, and a good list then shows', async () => {
+    const h = await setup()
+    await settle()
+    const first = h.result.current.expiries
+    const from = h.views.length
+    // the rebuild: an empty list at the 15 minutes' re-read
+    h.server.expiries.NIFTY = []
+    await advance(EXPIRY_FRESH_MS)
+    await settle()
+    expect(h.server.of('expiry')).toHaveLength(2)
+    expect(h.result.current.expiries).toBe(first)
+    expect(h.result.current.expiry).toBe('02-DEC-26')
+    expect(shown(h.result.current).chain.expiry_date).toBe('02DEC26')
+    // ... then some only, without the expiry shown, which is still to come
+    h.server.expiries.NIFTY = ['30-DEC-26']
+    await advance(EXPIRY_EMPTY_RECHECK_MS)
+    await settle()
+    expect(h.server.of('expiry')).toHaveLength(3)
+    expect(h.result.current.expiries).toBe(first)
+    expect(h.result.current.expiry).toBe('02-DEC-26')
+    // neither the list nor the chain left the screen meanwhile
+    expect(h.views.slice(from).map((v) => `${v.expiries.kind}/${v.chain.kind}`)).not.toContain(
+      'loading/loading',
+    )
+    expect(h.views.slice(from).every((v) => v.expiry === '02-DEC-26')).toBe(true)
+    // the rebuild done: the whole list again, read 30,000 ms later, shows
+    h.server.expiries.NIFTY = ['02-DEC-26', '09-DEC-26', '16-DEC-26']
+    await advance(EXPIRY_EMPTY_RECHECK_MS)
+    await settle()
+    expect(h.server.of('expiry')).toHaveLength(4)
+    expect(h.result.current.expiries).toEqual({
+      kind: 'ready',
+      list: ['02-DEC-26', '09-DEC-26', '16-DEC-26'],
+    })
+    // then the 15 minutes again
+    await advance(EXPIRY_FRESH_MS - 1)
+    expect(h.server.of('expiry')).toHaveLength(4)
+    await advance(1)
+    expect(h.server.of('expiry')).toHaveLength(5)
   })
 })

@@ -35,7 +35,7 @@ const NOW = Date.UTC(2026, 10, 30, 5, 0) // Mon 30 Nov 2026, 10:30 IST
 beforeEach(() => jest.spyOn(Date, 'now').mockReturnValue(NOW))
 afterEach(() => jest.restoreAllMocks())
 
-test('the strike counts and the refresh are the web page’s', () => {
+test('the strike counts, the refresh and the throttle are the web page’s', () => {
   expect(STRIKE_COUNTS).toEqual([5, 10, 15, 20, 25])
   expect(DEFAULT_STRIKE_COUNT).toBe(10)
   expect(CHAIN_REFRESH_LIVE_MS).toBe(30_000)
