@@ -1481,8 +1481,8 @@ test('before the open a pane polls nothing and nothing is wrong; a pre-open tick
   expect(page.paneEvents()).toEqual([])
   expect(page.errors()).toEqual([])
 
-  // 09:15:01 IST: the session is open; the pane refreshes once, from its last session candle, and
-  // polls again
+  // 09:15:01 IST with no tick yet (an instrument that has not traded): the page looks, the session
+  // is open, and the pane refreshes once, from its last session candle, and polls again
   setClock('2026-12-01T03:45:01Z')
   await waitFor(() => histories(page).length >= asked + 3)
   expect(bodyOf(histories(page)[asked] as DomToNative)).toMatchObject({
@@ -1599,4 +1599,77 @@ test("the widget's own toasts and status rows are never shown: their buttons are
       e !== null && (getComputedStyle(e).display === 'none' || hidden(e.parentElement))
     expect([el.className, hidden(el)]).toEqual([el.className, true])
   }
+})
+
+// ── fix round 1 (task 7b review) ───────────────────────────────────────────────────────────────
+
+/** 1 December's 5-minute candles, 09:15 to 15:25 IST. */
+const DEC1 = NOV30.map((r) => ({ ...r, timestamp: r.timestamp + 86_400 }))
+/** History as a broker keeps it: 30 November and 1 December by IST dates, closed candles only. */
+function dayHistory(m: DomToNative): DomReply | undefined {
+  if (!isHistory(m)) return undefined
+  const { start_date, end_date } = bodyOf(m)
+  const now = Date.now() / 1000
+  return ok(
+    [...NOV30, ...DEC1].filter(
+      (r) =>
+        istDate(r.timestamp) >= start_date &&
+        istDate(r.timestamp) <= end_date &&
+        r.timestamp + 300 <= now,
+    ),
+  )
+}
+
+test('a pane hidden in the session and shown again after the close refreshes once: its tail is filled', async () => {
+  const page = await mountGrid({ answer: dayHistory })
+  page.push(GRID_TOPICS.init, NIFTY_ONLY)
+  await waitFor(page.ready)
+  const controller = page.grid().cells()[0]?.widget.dataController
+  const last = () => controller?.bars().at(-1)?.time
+  // 10:30 IST: the last closed candle is 10:25
+  expect(last()).toBe(utc('2026-12-01T04:55:00Z'))
+  // Settings over the chart in the session; back at 16:00 IST, after the close
+  page.push(GRID_TOPICS.visible, false)
+  setClock('2026-12-01T10:30:00Z')
+  const asked = histories(page).length
+  page.push(GRID_TOPICS.visible, true)
+  await waitFor(() => last() === utc('2026-12-01T09:55:00Z'), 3000)
+  expect(histories(page)).toHaveLength(asked + 1)
+  // the market is closed: that one refresh, and no polls
+  await settle(300)
+  expect(histories(page)).toHaveLength(asked + 1)
+  expect(page.paneEvents()).toEqual([])
+})
+
+test('the first tick of the session, before the page looks, turns the pane on first: the gap repair reaches back to the last session, and no candle for today yet is no problem', async () => {
+  setClock(PRE_OPEN)
+  fastPolls()
+  // the page does not look again in this test: only the tick can turn the pane on
+  jest.spyOn(sessionsModule, 'nextLookMs').mockReturnValue(60_000)
+  // history has 30 November, and nothing for today while its first candle forms
+  const page = await mountGrid({ answer: sessionHistory })
+  page.push(GRID_TOPICS.init, NIFTY_ONLY)
+  await waitFor(page.ready)
+  const controller = page.grid().cells()[0]?.widget.dataController
+  const last = () => controller?.bars().at(-1)?.time
+  expect(last()).toBe(NOV30_1525)
+  const sid = await openSocket(page)
+
+  // 09:15:00.2 IST: the session's first tick
+  setClock('2026-12-01T03:45:00.200Z')
+  const asked = histories(page).length
+  page.socket(sid, tick(26160))
+  await waitFor(() => last() === utc('2026-12-01T03:45:00Z'), 3000)
+  await waitFor(() => histories(page).length >= asked + 4, 3000)
+  const starts = histories(page)
+    .slice(asked)
+    .map((m) => bodyOf(m).start_date)
+  // the pane's refresh and the library's gap repair, both from 30 November; then the tail polls
+  expect(starts.slice(0, 2)).toEqual(['2026-11-30', '2026-11-30'])
+  expect(starts.slice(2)).toContain('2026-12-01')
+  await settle(300)
+  // today's empty answers before its first candle closes are not a problem
+  expect(page.paneEvents()).toEqual([])
+  expect(page.errors()).toEqual([])
+  expect(last()).toBe(utc('2026-12-01T03:45:00Z'))
 })

@@ -124,17 +124,22 @@ test('forget lets a pane go for good: its subscriptions are released, nothing tu
 test("a live bar outside its pane's session never reaches the chart: a pre-open tick is not a candle", () => {
   const { live, shared } = source()
   const asked: Array<[BarsRequest, number]> = []
+  const seen: string[] = []
   const feeds = createPaneFeeds(shared, {
     inSession: (req, time) => {
       asked.push([req, time])
       return time !== 900
     },
+    // fix round 1: told before a bar in session reaches the chart, so the page can turn on a pane
+    // whose market it still had closed
+    onLiveBar: (id) => seen.push(`${id} before ${bars.length}`),
   })
   const bars: Bar[] = []
   feeds.forPane('p0').subscribeBars?.(REQ, (b) => bars.push(b))
   live[0]?.on({ time: 900, open: 2, high: 2, low: 2, close: 2 })
   live[0]?.on({ time: 1200, open: 3, high: 3, low: 3, close: 3 })
   expect(bars.map((b) => b.time)).toEqual([1200])
+  expect(seen).toEqual(['p0 before 0'])
   // asked with the pane's own request, for each bar's time
   expect(asked).toEqual([
     [REQ, 900],
@@ -142,23 +147,24 @@ test("a live bar outside its pane's session never reaches the chart: a pre-open 
   ])
 })
 
-test('a pane knows whether its last refresh or load came back empty; an older page does not count', async () => {
+test('a pane keeps the request of its last refresh or load that came back empty; an older page does not count', async () => {
   let reply: Bar[] = []
   const history: DataFeed = { getBars: async () => reply }
   const feeds = createPaneFeeds(new BarCache(history))
   const p0 = feeds.forPane('p0')
-  expect(feeds.emptyReply('p0')).toBe(false)
-  await p0.getBars({ ...REQ, noCache: true })
-  expect(feeds.emptyReply('p0')).toBe(true)
+  expect(feeds.emptyReply('p0')).toBeNull()
+  const tail = { ...REQ, noCache: true }
+  await p0.getBars(tail)
+  expect(feeds.emptyReply('p0')).toBe(tail)
   // another pane's reply is its own
-  expect(feeds.emptyReply('p1')).toBe(false)
+  expect(feeds.emptyReply('p1')).toBeNull()
   reply = [{ time: 300, open: 1, high: 2, low: 1, close: 2 }]
   await p0.getBars({ ...REQ, noCache: true })
-  expect(feeds.emptyReply('p0')).toBe(false)
+  expect(feeds.emptyReply('p0')).toBeNull()
   // an older page (no noCache) says nothing of the tail
   reply = []
   await p0.getBars({ ...REQ, from: 0, to: 299 })
-  expect(feeds.emptyReply('p0')).toBe(false)
+  expect(feeds.emptyReply('p0')).toBeNull()
   // a failed request is not an empty one
   const failing = createPaneFeeds(
     new BarCache({
@@ -168,5 +174,5 @@ test('a pane knows whether its last refresh or load came back empty; an older pa
     }),
   )
   await expect(failing.forPane('p0').getBars({ ...REQ, noCache: true })).rejects.toThrow('502')
-  expect(failing.emptyReply('p0')).toBe(false)
+  expect(failing.emptyReply('p0')).toBeNull()
 })

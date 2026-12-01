@@ -5,8 +5,10 @@
 // unsubscribed, until the pane is live again, when it subscribes once more as it was asked.
 //
 // Task 7b: a live bar outside the pane's session (a broker's pre-open snapshot, bucketed at the
-// clock) never reaches its chart, and each pane notes whether its last tail read came back empty,
-// which the page does not count as a problem while the market is closed.
+// clock) never reaches its chart, and each pane keeps its last tail read that came back empty,
+// which the page does not count as a problem while the market is closed or before the session's
+// first bar has closed. The page hears of a bar in session just before the chart does, so it can
+// turn on a pane whose market it still had closed (the first tick of the day).
 import type {
   Bar,
   BarCache,
@@ -23,10 +25,10 @@ export type PaneFeeds = {
   /** Every pane, and each pane made after: the chart screen shown or hidden. */
   setAllLive(on: boolean): void
   /**
-   * Whether the pane's last load or refresh (a `noCache` read: never an older page) came back
-   * with no bars. False before any, and after one that failed.
+   * The pane's last load or refresh (a `noCache` read: never an older page) when it came back with
+   * no bars, else null: before any, and after one that had bars or failed.
    */
-  emptyReply(id: string): boolean
+  emptyReply(id: string): Readonly<BarsRequest> | null
   /** A pane the grid no longer has: its subscriptions are released and its id is free again. */
   forget(id: string): void
   /** Releases every subscription for good. */
@@ -36,6 +38,8 @@ export type PaneFeeds = {
 export type PaneFeedOptions = {
   /** Whether a live bar of the pane's request, opening at `time` (UTC s), lies in a session. */
   inSession?: (req: BarsRequest, time: number) => boolean
+  /** A live bar in session is about to reach the pane's chart. */
+  onLiveBar?: (id: string) => void
 }
 
 /** A live bar's callback, as the chart gives it. */
@@ -43,7 +47,7 @@ type OnBar = (bar: Bar, meta?: LiveBarMeta) => void
 
 /** A subscription a pane's chart holds: what it asked, and the live one while the pane is live. */
 type Held = { start: () => UnsubscribeFn; off: UnsubscribeFn | null }
-type Pane = { live: boolean; held: Set<Held>; feed: DataFeed | null; empty: boolean }
+type Pane = { live: boolean; held: Set<Held>; feed: DataFeed | null; empty: BarsRequest | null }
 
 const release = (h: Held) => {
   const off = h.off
@@ -63,7 +67,7 @@ export function createPaneFeeds(shared: BarCache, o: PaneFeedOptions = {}): Pane
   const paneOf = (id: string): Pane => {
     let pane = panes.get(id)
     if (pane === undefined) {
-      pane = { live: all, held: new Set(), feed: null, empty: false }
+      pane = { live: all, held: new Set(), feed: null, empty: null }
       panes.set(id, pane)
     }
     return pane
@@ -100,9 +104,9 @@ export function createPaneFeeds(shared: BarCache, o: PaneFeedOptions = {}): Pane
       const feed: DataFeed = {
         getBars: async (req) => {
           if (req.noCache !== true) return shared.getBars(req)
-          pane.empty = false
+          pane.empty = null
           const bars = await shared.getBars(req)
-          pane.empty = bars.length === 0
+          pane.empty = bars.length === 0 ? req : null
           return bars
         },
         getCachedBars: (req) => shared.getCachedBars(req),
@@ -112,13 +116,15 @@ export function createPaneFeeds(shared: BarCache, o: PaneFeedOptions = {}): Pane
       if (shared.searchSymbols) feed.searchSymbols = shared.searchSymbols.bind(shared)
       const subscribeBars = shared.subscribeBars?.bind(shared)
       if (subscribeBars) {
-        const inSession = o.inSession
+        const { inSession, onLiveBar } = o
         feed.subscribeBars = holding(pane, (req: BarsRequest, onBar: OnBar, ...rest: unknown[]) =>
           subscribeBars(
             req,
-            inSession
+            inSession || onLiveBar
               ? (bar, meta) => {
-                  if (inSession(req, bar.time)) onBar(bar, meta)
+                  if (inSession && !inSession(req, bar.time)) return
+                  onLiveBar?.(id)
+                  onBar(bar, meta)
                 }
               : onBar,
             ...rest,
@@ -136,7 +142,7 @@ export function createPaneFeeds(shared: BarCache, o: PaneFeedOptions = {}): Pane
       all = on
       for (const id of panes.keys()) setLive(id, on)
     },
-    emptyReply: (id) => panes.get(id)?.empty === true,
+    emptyReply: (id) => panes.get(id)?.empty ?? null,
     forget(id) {
       const pane = panes.get(id)
       if (pane === undefined) return

@@ -72,6 +72,33 @@ export function barInSession(
 }
 
 /**
+ * Whether a tail read of `req` should have found candles: its window, up to now, holds a session bar
+ * that has closed. In the first bar of a session it does not, and a broker whose history holds
+ * only closed candles rightly answers with none (fix round 1). A window without both ends, an
+ * interval without a fixed length, an exchange without a calendar, or a calendar that cannot answer
+ * is taken to hold closed bars, as before.
+ */
+export function completedBarIn(
+  calendars: SessionCalendars | null,
+  req: Instrument & { readonly interval: string; readonly from?: number; readonly to?: number },
+  nowSec: number,
+): boolean {
+  const bucketing = tryResolveInterval(req.interval)?.bucketing
+  if (bucketing?.mode !== 'interval' || req.from === undefined || req.to === undefined) return true
+  const source = calendars?.(req) ?? null
+  if (source?.phaseSpans === undefined) return true
+  // a bar that opened at or before `last` has closed by now
+  const last = Math.min(req.to, nowSec) - bucketing.seconds
+  if (last < req.from) return false
+  try {
+    const spans = source.phaseSpans(req.from, last + 1)
+    return spans.length === 0 || spans.some((s) => s.phase === 'regular')
+  } catch {
+    return true
+  }
+}
+
+/**
  * How long until a page looks at its panes' sessions again: SESSION_SETTLE_MS after the soonest
  * change still ahead, and never longer than SESSION_LOOK_MAX_MS (a clock that jumps, a WebView
  * that slept).

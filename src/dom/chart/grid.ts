@@ -18,14 +18,17 @@
 // (another one maximized, or the chart screen off) gives up its live subscription and its polls.
 //
 // A quiet chart (task 7b): a pane polls history only while its market is in session by the
-// calendars native pushes (sessions.ts). The page looks again a little after each open and close:
-// at the open a shown pane refreshes once and polls again; at the close it refreshes once more for
-// the session's last candle, then stops. A live bar outside the session never reaches a chart
-// (paneFeeds.ts). A pane's problem reaches native as its `pane` event, once per change and never
-// once per poll: `error` (no candles, its load failed) or `stale` (its candles kept, a refresh
-// failed in session), with the reason. A refresh that came back empty while the market is closed
-// is nothing new. The widget's own toasts and status rows are hidden (GridDom.tsx): their buttons
-// sit in the WebView, where the remote never goes.
+// calendars native pushes (sessions.ts). The page looks again a little after each open and close,
+// and the session's first live bar turns a pane on before it reaches the chart, so the library's
+// gap repair reaches back to the last session: at the open a shown pane refreshes once and polls
+// again; at the close it refreshes once more for the session's last candle, then stops. A pane
+// shown again while its market is closed refreshes once, as it does in session. A live bar outside
+// the session never reaches a chart (paneFeeds.ts). A pane's problem reaches native as its `pane`
+// event, once per change and never once per poll: `error` (no candles, its load failed) or `stale`
+// (its candles kept, a refresh failed in session), with the reason. A refresh that came back
+// empty while the market is closed, or before a bar of the session has closed in its window, is
+// nothing new. The widget's own toasts and status rows are hidden (GridDom.tsx): their buttons sit
+// in the WebView, where the remote never goes.
 import { type DataFeed, type OpenAlgoLiveDataFeed, registeredIndicators } from 'openalgo-charts'
 import { type ChartGrid, type ChartGridCell, createChartGrid } from 'openalgo-charts/widget'
 import {
@@ -47,7 +50,7 @@ import { createChartFeeds } from './feeds'
 import { gridOptions } from './gridOptions'
 import { createFacts, registerScripts } from './openscript'
 import { createPaneFeeds, type PaneFeeds } from './paneFeeds'
-import { barInSession, nextLookMs, type SessionNow, sessionNow } from './sessions'
+import { barInSession, completedBarIn, nextLookMs, type SessionNow, sessionNow } from './sessions'
 import {
   applyPaneSettings,
   applyWithRetry,
@@ -187,7 +190,9 @@ export function openGridPage(
    * session; its polls stop when not (DataLoadingController.setVisible(false): its timer, its
    * repairs). A pane whose polls the page turns on refreshes once, even when something else
    * showed its controller meanwhile (setVisible refreshes only on a change): back on screen, and at
-   * the open. A shown pane whose session just closed refreshes once more, for the last candle.
+   * the open. A pane shown again while its market is closed refreshes once too (its stream was off
+   * while it was hidden), and a shown pane whose session just closed refreshes once more, for the
+   * last candle.
    */
   function applyLive() {
     if (feeds === null) return
@@ -207,9 +212,9 @@ export function openGridPage(
       const polled = was === undefined || (was.shown && was.open)
       if (!polls) {
         controller?.setVisible(false)
-        if (shown && was?.shown === true && was.open && !session.open) {
-          controller?.refresh().catch(ignore)
-        }
+        const shownAgain = shown && was !== undefined && !was.shown
+        const closing = shown && was?.shown === true && was.open && !session.open
+        if (shownAgain || closing) controller?.refresh().catch(ignore)
       } else if (!polled) {
         controller?.setVisible(false)
         controller?.setVisible(true)
@@ -260,8 +265,10 @@ export function openGridPage(
 
   /**
    * A pane's status from its chart's data event. A failure that left the pane its candles is
-   * stale; one that came back empty while its market is closed is nothing new (the library
-   * reports any empty refresh while it holds bars, data-controller.ts:317), so the pane is ready.
+   * stale. One that came back empty while its market is closed, or with no session bar closed in
+   * its window yet (the first bar of the day, from a broker whose history holds closed candles
+   * only), is nothing new (the library reports any empty refresh while it holds bars,
+   * data-controller.ts:317), so the pane is ready.
    */
   function statusFrom(cell: ChartGridCell, e: { bars: number; error?: string }): PaneStatus {
     if (e.error === undefined && !('error' in e)) return { status: e.bars > 0 ? 'ready' : 'empty' }
@@ -269,7 +276,13 @@ export function openGridPage(
     if (cell.widget.dataController?.getState().status !== 'stale') {
       return { status: 'error', message }
     }
-    if (feeds?.emptyReply(cell.id) && !sessionOf(cell, Date.now()).open) return { status: 'ready' }
+    const empty = feeds?.emptyReply(cell.id) ?? null
+    if (empty !== null) {
+      const nowMs = Date.now()
+      if (!sessionOf(cell, nowMs).open || !completedBarIn(calendars, empty, nowMs / 1000)) {
+        return { status: 'ready' }
+      }
+    }
     return { status: 'stale', message }
   }
 
@@ -376,9 +389,14 @@ export function openGridPage(
     if (disposed) return
     const shared = createChartFeeds(client)
     live = shared.live
-    // A live bar is checked against the calendars in force when it comes.
+    // A live bar is checked against the calendars in force when it comes. The session's first
+    // one turns its pane on before the chart has it: the library's gap repair then reaches back to
+    // the last session (it drops itself while the pane's polls are off).
     const paneFeeds = createPaneFeeds(shared.cached, {
       inSession: (req, time) => barInSession(calendars, req, time),
+      onLiveBar: (id) => {
+        if (runs.get(id)?.open === false) applyLive()
+      },
     })
     feeds = paneFeeds
     paneFeeds.setAllLive(visible)

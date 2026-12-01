@@ -22,7 +22,7 @@ import { type GridControls, GridControlsContext } from './controls'
 import { CHART_COPY, TIMEOUT_COPY } from './copy'
 import { GridDom } from './entry'
 import { LayoutMenu } from './LayoutMenu'
-import { PaneNotice } from './PaneNotice'
+import { PANE_NOTICE_HEIGHT, PaneNotice, usePaneProblem } from './PaneNotice'
 import { PaneOverlay } from './PaneOverlay'
 import { TopBar } from './TopBar'
 import { useGridPage } from './useGridPage'
@@ -44,6 +44,8 @@ export function ChartScreen(): JSX.Element {
   /** The pane notice went while its Reload had the focus: the active pane takes it back. */
   const [paneFocus, setPaneFocus] = useState(0)
   const paneFocusBack = useCallback(() => setPaneFocus((n) => n + 1), [])
+  /** The active pane's notice shows: the pane overlays start under it. */
+  const notice = usePaneProblem() !== null && page.phase === 'ready'
 
   useEffect(() => (sync ? sync.chartMounted() : undefined), [sync])
 
@@ -100,8 +102,12 @@ export function ChartScreen(): JSX.Element {
                     </Text>
                   </View>
                 ) : null}
-                <PaneOverlay host={host} focusKey={paneFocus} />
-                {page.phase === 'ready' ? <PaneNotice onLeave={paneFocusBack} /> : null}
+                <PaneOverlay
+                  host={host}
+                  focusKey={paneFocus}
+                  insetTop={notice ? PANE_NOTICE_HEIGHT : 0}
+                />
+                {notice ? <PaneNotice onLeave={paneFocusBack} /> : null}
               </>
             ) : (
               <View style={styles.failed}>

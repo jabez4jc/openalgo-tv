@@ -7,6 +7,9 @@
 // Overlays do not grow when focused (the ring stays on the cell's edge), and Select does nothing
 // yet (task 8 enters the pane). A new `focusKey` makes the overlays again, and the active pane's, as
 // the preferred one, takes the focus: the pane notice's Reload went while it had it (task 7b).
+// While the notice shows, `insetTop` (its height) starts the overlays under it: Android's focus
+// search takes a view as below another only if it lies lower, so an overlay that held Reload's
+// rect could not be reached from Reload with Down (task 7b, fix round 1).
 import { useEffect, useRef } from 'react'
 import { StyleSheet } from 'react-native'
 import { Focusable } from '~/ui/tv/Focusable'
@@ -19,9 +22,12 @@ const nothing = () => {}
 export function PaneOverlay({
   host,
   focusKey = 0,
+  insetTop = 0,
 }: {
   host: { width: number; height: number } | null
   focusKey?: number
+  /** The overlays start this far down (dp): the pane notice's height while it shows, else 0. */
+  insetTop?: number
 }) {
   const cells = useGridStore((s) => s.cells)
   const viewport = useGridStore((s) => s.viewport)
@@ -42,7 +48,7 @@ export function PaneOverlay({
         preferred
         grow={false}
         onPress={nothing}
-        style={styles.cover}
+        style={[styles.cover, { top: insetTop }]}
       >
         {null}
       </Focusable>
@@ -55,19 +61,24 @@ export function PaneOverlay({
   }
   return (
     <>
-      {rects.map((r) => (
-        <Focusable
-          key={`${r.id}:${focusKey}`}
-          testID={`pane-overlay-${r.id}`}
-          preferred={r.id === active}
-          grow={false}
-          onPress={nothing}
-          onFocus={() => onFocus(r.id)}
-          style={[styles.cell, { left: r.left, top: r.top, width: r.width, height: r.height }]}
-        >
-          {null}
-        </Focusable>
-      ))}
+      {rects.map((r) => {
+        // a cell under the notice starts below it
+        const top = Math.max(r.top, insetTop)
+        const height = Math.max(0, r.height - (top - r.top))
+        return (
+          <Focusable
+            key={`${r.id}:${focusKey}`}
+            testID={`pane-overlay-${r.id}`}
+            preferred={r.id === active}
+            grow={false}
+            onPress={nothing}
+            onFocus={() => onFocus(r.id)}
+            style={[styles.cell, { left: r.left, top, width: r.width, height }]}
+          >
+            {null}
+          </Focusable>
+        )
+      })}
     </>
   )
 }

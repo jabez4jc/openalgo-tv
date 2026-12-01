@@ -1116,6 +1116,73 @@ describe('a pane in trouble (task 7b)', () => {
     expect(pushes(GRID_TOPICS.redraw)).toEqual([{ pane: 'p1' }])
   })
 
+  // Fix round 1 (finding 1): Android's FocusFinder takes a view as below another only when its top
+  // is under the other's top, or its whole rect is under the other's bottom, and its bottom is
+  // lower (FocusFinder.isCandidate, FOCUS_DOWN). An overlay that covers the notice holds Reload's
+  // rect, so it is never below it, and the pane could not be reached from Reload.
+  type Band = { top: number; bottom: number }
+  const below = (src: Band, dest: Band) =>
+    (src.top < dest.top || src.bottom <= dest.top) && src.bottom < dest.bottom
+  const bandOf = (id: string): Band => {
+    const s = Object.assign({}, ...[screen.getByTestId(id).props.style].flat(9)) as {
+      top: number
+      height?: number
+      bottom?: number
+    }
+    return { top: s.top, bottom: s.height === undefined ? 442 - (s.bottom ?? 0) : s.top + s.height }
+  }
+  /** Reload's band: it sits in the notice, across the chart's top edge. */
+  const RELOAD: Band = { top: 0, bottom: PANE_NOTICE_HEIGHT }
+  const hostLaidOut = () =>
+    fireEvent(screen.getByTestId('chart-area'), 'layout', {
+      nativeEvent: { layout: { x: 0, y: 0, width: 864, height: 442 } },
+    })
+
+  test('with a notice up the overlays start under it, so Down from Reload reaches the pane: 1 x 1, the whole chart before the cells, and the top row of 2 x 2', async () => {
+    await setup()
+    await open()
+    await load()
+    await ready({ ...READY, panes: [ERROR] })
+    await hostLaidOut()
+    // before the page lays out its cells: the one overlay over the whole chart
+    expect(bandOf('pane-overlay')).toEqual({ top: PANE_NOTICE_HEIGHT, bottom: 442 })
+    expect(below(RELOAD, bandOf('pane-overlay'))).toBe(true)
+    // 1 x 1
+    const viewport = { w: 1728, h: 884 }
+    await event({
+      name: 'layout',
+      cells: [{ id: 'p0', x: 0, y: 0, w: 1728, h: 884 }],
+      maximized: null,
+      viewport,
+    })
+    expect(bandOf('pane-overlay-p0')).toEqual({ top: PANE_NOTICE_HEIGHT, bottom: 442 })
+    expect(below(RELOAD, bandOf('pane-overlay-p0'))).toBe(true)
+    // the pane is ready: its overlay covers its cell again
+    await event({ name: 'pane', pane: PANE })
+    expect(bandOf('pane-overlay-p0')).toEqual({ top: 0, bottom: 442 })
+
+    // 2 x 2 with p0 in error: the top row starts under the notice, the bottom row is as it was
+    await event({ name: 'pane', pane: ERROR })
+    await event({
+      name: 'layout',
+      cells: [
+        { id: 'p0', x: 0, y: 0, w: 862, h: 440 },
+        { id: 'p1', x: 866, y: 0, w: 862, h: 440 },
+        { id: 'p2', x: 0, y: 444, w: 862, h: 440 },
+        { id: 'p3', x: 866, y: 444, w: 862, h: 440 },
+      ],
+      maximized: null,
+      viewport,
+    })
+    expect(['p0', 'p1', 'p2', 'p3'].map((id) => bandOf(`pane-overlay-${id}`))).toEqual([
+      { top: PANE_NOTICE_HEIGHT, bottom: 220 },
+      { top: PANE_NOTICE_HEIGHT, bottom: 220 },
+      { top: 222, bottom: 442 },
+      { top: 222, bottom: 442 },
+    ])
+    for (const id of ['p0', 'p1']) expect(below(RELOAD, bandOf(`pane-overlay-${id}`))).toBe(true)
+  })
+
   test('OpenAlgo reachable again reloads the panes in trouble once; with none in trouble it redraws nothing', async () => {
     await setup()
     await open()

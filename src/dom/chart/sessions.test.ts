@@ -5,6 +5,7 @@
 import { sessionCalendarOf } from './calendars'
 import {
   barInSession,
+  completedBarIn,
   nextLookMs,
   SESSION_LOOK_MAX_MS,
   SESSION_SETTLE_MS,
@@ -85,4 +86,34 @@ test('a page looks at its sessions again a little after the soonest change, and 
   expect(nextLookMs([], now)).toBe(SESSION_LOOK_MAX_MS)
   // a change that is already due is looked at once history has had its moment
   expect(nextLookMs([TUE_0825 - 1], now)).toBe(SESSION_SETTLE_MS)
+})
+
+// Fix round 1 (finding 3): a broker whose history holds only completed candles answers a tail read
+// in the first bar of the session with nothing, and nothing is missing then.
+test('a tail window holds a completed session bar only once a bar of the session has closed in it', () => {
+  const at = (interval: string, from: number, to: number, now: number) =>
+    completedBarIn(calendars, { ...NIFTY, interval, from, to }, now)
+  const TUE_0850 = utc('2026-12-01T03:20:00Z')
+  const MON_1500 = utc('2026-11-30T09:30:00Z')
+  // 09:15:30, the stream's 09:15 bar held: the window from 08:50 holds no closed session bar
+  expect(at('5m', TUE_0850, TUE_0915 + 30, TUE_0915 + 30)).toBe(false)
+  expect(at('5m', TUE_0850, TUE_0915 + 299, TUE_0915 + 299)).toBe(false)
+  // 09:20:01: the 09:15 bar has closed
+  expect(at('5m', TUE_0850, TUE_0915 + 301, TUE_0915 + 301)).toBe(true)
+  // a 1-minute chart: 09:16:05 has the 09:15 bar closed, 09:15:30 has none
+  expect(at('1m', TUE_0915 - 240, TUE_0915 + 30, TUE_0915 + 30)).toBe(false)
+  expect(at('1m', TUE_0915 - 180, TUE_0915 + 65, TUE_0915 + 65)).toBe(true)
+  // a window reaching back into the last session holds its closed bars
+  expect(at('5m', MON_1500, TUE_0825, TUE_0825)).toBe(true)
+  // the request's end, when it is before now, bounds the window
+  expect(at('5m', TUE_0850, TUE_0915 + 30, TUE_1030)).toBe(false)
+})
+
+test('a window the page cannot judge is taken to hold closed bars, as before', () => {
+  const now = TUE_0915 + 30
+  const req = { ...NIFTY, interval: '5m', from: TUE_0900, to: now }
+  expect(completedBarIn(null, req, now)).toBe(true)
+  expect(completedBarIn(calendars, { ...req, exchange: 'MCX' }, now)).toBe(true)
+  expect(completedBarIn(calendars, { ...req, interval: 'M' }, now)).toBe(true)
+  expect(completedBarIn(calendars, { ...NIFTY, interval: '5m' }, now)).toBe(true)
 })

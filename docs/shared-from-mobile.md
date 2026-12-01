@@ -465,5 +465,8 @@ Written for the TV (not a copy):
   (`PaneOverlay`'s `focusKey`) so the active pane takes it back), `paneProblem` in `copy.ts`, `redraw` in
   `controls.ts` and `useGridPage.ts`, which also reloads the panes in trouble once when OpenAlgo is reachable again
   (`openAlgoReachable`), and `Focusable`'s `onBlur`.
+- Fix round 1: a pane shown again while closed refreshes once; the session's first live bar turns its pane on first
+  (`onLiveBar`), so the gap repair reaches back; an empty tail read with no closed session bar in its window is quiet
+  (`completedBarIn`, `emptyReply` keeps the request); the pane overlays start under the notice (`insetTop`).
 - Tests: `sessions.test.ts`, and the new cases in `paneFeeds.test.ts`, `grid.test.ts` (on a clock moved to 10:30 IST
   for every case, so the suite holds at any hour), `schemas.test.ts`, `screen.test.tsx` and `Focusable.test.tsx`.

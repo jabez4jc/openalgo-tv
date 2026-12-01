@@ -7,9 +7,11 @@
 // - Reload takes the focus when the notice comes, and asks the page to load that pane again
 //   (`grid.redraw` with its id). The notice goes when the pane is ready again; if Reload still had
 //   the focus then, `onLeave` hands it back (the screen remakes the active pane's overlay).
-// - It covers one line of the chart at most: PANE_NOTICE_HEIGHT.
+// - It covers one line of the chart at most: PANE_NOTICE_HEIGHT. While it shows, the pane overlays
+//   start under it (ChartScreen), so Down from Reload reaches the pane (fix round 1).
 import { useEffect, useRef } from 'react'
 import { StyleSheet, View } from 'react-native'
+import type { PaneInfo } from '~/dom/bridge/protocol'
 import { Text } from '~/ui/Text'
 import { useTheme } from '~/ui/theme'
 import { spacing } from '~/ui/tokens'
@@ -21,11 +23,17 @@ import { activePane, useGridStore } from './gridStore'
 /** The notice's height in dp: one line of text and the Reload button with its focus ring. */
 export const PANE_NOTICE_HEIGHT = 32
 
-export function PaneNotice({ onLeave }: { onLeave?: () => void }) {
+/** The active pane's problem as its notice says it, or null when it has none. */
+export function usePaneProblem(): { pane: PaneInfo; line: string } | null {
   const pane = useGridStore(activePane)
   const line = pane === null ? null : paneProblem(pane)
-  if (pane === null || line === null) return null
-  return <Notice pane={pane.id} line={line} onLeave={onLeave} />
+  return pane === null || line === null ? null : { pane, line }
+}
+
+export function PaneNotice({ onLeave }: { onLeave?: () => void }) {
+  const problem = usePaneProblem()
+  if (problem === null) return null
+  return <Notice pane={problem.pane.id} line={problem.line} onLeave={onLeave} />
 }
 
 function Notice({ pane, line, onLeave }: { pane: string; line: string; onLeave?: () => void }) {
