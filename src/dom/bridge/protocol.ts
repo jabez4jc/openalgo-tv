@@ -165,6 +165,9 @@ export type GridInit = {
   setup: ChartSetupInit | null
 }
 
+/** The most panes an event or a command names: the largest web grid (eight), whatever the TV's cap. */
+export const MAX_GRID_PANES = 8
+
 /**
  * The grid's own layouts the TV's Layout menu offers (TV design 5.3), by openalgo-charts' ids
  * (`CHART_GRID_LAYOUTS`): one chart, two side by side, two stacked, one large on the left with two

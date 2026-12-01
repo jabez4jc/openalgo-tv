@@ -131,7 +131,7 @@ test('frontMonth returns null for no MCX FUT rows', () => {
   ).toBeNull()
 })
 
-test("webLayoutOf: the web's panes in reading order, the first one's interval, and how many the web has", () => {
+test("webLayoutOf: the web's panes in reading order and the first one's interval", () => {
   const workspace = {
     layout: {
       rows: 2,
@@ -148,19 +148,12 @@ test("webLayoutOf: the web's panes in reading order, the first one's interval, a
       { id: 'p0', symbol: 'NIFTY', exchange: 'NSE_INDEX', interval: '5m' },
     ],
   }
-  expect(webLayoutOf(workspace, NIFTY, 8)).toEqual({
+  expect(webLayoutOf(workspace, NIFTY)).toEqual({
     panes: [NIFTY, INFY, inst('NSE', 'TCS')],
     interval: '5m',
-    total: 8,
   })
-  // the report's count is never below the panes on screen
-  expect(webLayoutOf(workspace, NIFTY, 0).total).toBe(3)
   // no web layout: the fallback pane is the layout
-  expect(webLayoutOf(null, NIFTY, 0)).toEqual({ panes: [NIFTY], interval: null, total: 1 })
+  expect(webLayoutOf(null, NIFTY)).toEqual({ panes: [NIFTY], interval: null })
   // a workspace it cannot read is none
-  expect(webLayoutOf({ layout: 1, panes: 'x' }, NIFTY, 0)).toEqual({
-    panes: [NIFTY],
-    interval: null,
-    total: 1,
-  })
+  expect(webLayoutOf({ layout: 1, panes: 'x' }, NIFTY)).toEqual({ panes: [NIFTY], interval: null })
 })

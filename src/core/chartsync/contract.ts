@@ -154,6 +154,12 @@ export type ChartSync = {
    * open.
    */
   markTvChange(): void
+  /**
+   * The grid shows the web's applied setup again with none of the TV's changes (the Layout menu's
+   * Web layout, an app open the epoch did not mark): a newer revision is applied again as if the TV
+   * had changed nothing.
+   */
+  clearTvChange(): void
   /** Settings' and the pane menu's Sync now: an open like a long one; resolves when it ends. */
   syncNow(): Promise<void>
   /**

@@ -9,7 +9,7 @@ import type { CellRect, GridCommand, PaneInfo } from '~/dom/bridge/protocol'
 import { type FakeChartSync, fakeChartSync } from '../../../test/helpers/fakeChartSync'
 import { type GridControls, GridControlsContext } from './controls'
 import { EMPTY_GRID, useGridStore } from './gridStore'
-import { LayoutMenu } from './LayoutMenu'
+import { LAYOUT_WAIT_MS, LayoutMenu } from './LayoutMenu'
 
 /** Monday 2026-11-30, 11:30 IST. */
 const T0 = Date.UTC(2026, 10, 30, 6, 0)
@@ -54,7 +54,7 @@ function seed(over: Partial<ReturnType<typeof useGridStore.getState>> = {}) {
     active: 'p0',
     cells: [rect('p0', 0)],
     viewport: VIEWPORT,
-    web: { panes: [{ exchange: 'NSE', symbol: 'INFY' }], interval: '15m', total: 1 },
+    web: { panes: [{ exchange: 'NSE', symbol: 'INFY' }], interval: '15m' },
     tvLayout: 'web',
     ...over,
   })
@@ -102,7 +102,11 @@ beforeEach(() => {
   jest.useFakeTimers({ now: T0 })
   chartSync = fakeChartSync()
   posted = []
-  controls = { post: jest.fn(page((n) => ['p0', 'p1', 'p2', 'p3'].slice(0, n))), reload: jest.fn() }
+  controls = {
+    post: jest.fn(page((n) => ['p0', 'p1', 'p2', 'p3'].slice(0, n))),
+    reload: jest.fn(),
+    ready: true,
+  }
   search = jest.fn(async () => CRUDE_ROWS)
   onClose = jest.fn()
   backs = []
@@ -204,7 +208,6 @@ test("the grid's own new pane ids are the ones filled, and what the kept panes s
         { exchange: 'NSE', symbol: 'INFY' },
       ],
       interval: '5m',
-      total: 2,
     },
   })
   controls.post.mockImplementation(page(() => ['p0', 'p5', 'p1']))
@@ -239,12 +242,86 @@ test('Web layout restores the projection', async () => {
   expect(screen.getByTestId('layout-current-2x2')).toBeTruthy()
   expect(screen.getByTestId('layout-2x2').props.hasTVPreferredFocus).toBe(true)
   await press('layout-web')
-  // the page is built again over the web's setup, under the same epoch: no command, and no TV
-  // change (the web layout is not one)
+  // the page is built again over the web's setup, under the same epoch: no command, no TV
+  // change (the web layout is not one), and the TV's changes are declared gone
   expect(controls.reload).toHaveBeenCalledTimes(1)
   expect(posted).toEqual([])
   expect(chartSync.tvChanges).toBe(0)
+  expect(chartSync.tvClears).toBe(1)
   expect(onClose).toHaveBeenCalledTimes(1)
+})
+
+test('a pick before the chart is ready closes the menu and changes nothing', async () => {
+  controls.ready = false
+  seed({ tvLayout: '2x2' })
+  await open()
+  await press('layout-1x1')
+  await press('layout-web')
+  expect(onClose).toHaveBeenCalledTimes(2)
+  expect(posted).toEqual([])
+  expect(controls.reload).not.toHaveBeenCalled()
+  expect(search).not.toHaveBeenCalled()
+  expect(chartSync.tvChanges).toBe(0)
+  expect(chartSync.tvClears).toBe(0)
+  expect(useGridStore.getState().tvLayout).toBe('2x2')
+})
+
+test('the TV change waits for the page to lay the layout out', async () => {
+  let answer = () => {}
+  controls.post.mockImplementation((c: GridCommand) => {
+    posted.push(c)
+    answer = () =>
+      useGridStore.getState().fromEvent({
+        v: 1,
+        kind: 'event',
+        name: 'layout',
+        cells: ['p0', 'p1'].map(rect),
+        maximized: null,
+        viewport: VIEWPORT,
+      })
+  })
+  await open()
+  await press('layout-2v')
+  expect(posted).toEqual([{ op: 'setLayout', preset: '2x1' }])
+  // not yet laid out: nothing of it counts as on screen
+  expect(chartSync.tvChanges).toBe(0)
+  expect(useGridStore.getState().tvLayout).toBe('web')
+  await act(async () => answer())
+  await flush()
+  expect(chartSync.tvChanges).toBe(1)
+  expect(useGridStore.getState().tvLayout).toBe('2v')
+  expect(posted.at(-1)).toEqual({
+    op: 'fill',
+    cells: [{ pane: 'p1', inst: { exchange: 'NSE_INDEX', symbol: 'NIFTY' }, interval: '15m' }],
+  })
+})
+
+test('no layout from the page within LAYOUT_WAIT_MS: no fill and no TV change; a layout after that fills nothing', async () => {
+  controls.post.mockImplementation((c: GridCommand) => {
+    posted.push(c)
+  })
+  await open()
+  await press('layout-2x2')
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(LAYOUT_WAIT_MS)
+  })
+  expect(posted).toEqual([{ op: 'setLayout', preset: '2x2' }])
+  expect(chartSync.tvChanges).toBe(0)
+  expect(useGridStore.getState().tvLayout).toBe('web')
+  // the page answers at last: too late for this pick
+  await act(async () =>
+    useGridStore.getState().fromEvent({
+      v: 1,
+      kind: 'event',
+      name: 'layout',
+      cells: ['p0', 'p1', 'p2', 'p3'].map(rect),
+      maximized: null,
+      viewport: VIEWPORT,
+    }),
+  )
+  await flush()
+  expect(posted).toEqual([{ op: 'setLayout', preset: '2x2' }])
+  expect(chartSync.tvChanges).toBe(0)
 })
 
 test('the layout on screen again closes the menu and changes nothing', async () => {

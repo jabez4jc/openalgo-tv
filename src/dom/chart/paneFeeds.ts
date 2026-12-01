@@ -11,6 +11,8 @@ export type PaneFeeds = {
   setLive(id: string, on: boolean): void
   /** Every pane, and each pane made after: the chart screen shown or hidden. */
   setAllLive(on: boolean): void
+  /** A pane the grid no longer has: its subscriptions are released and its id is free again. */
+  forget(id: string): void
   /** Releases every subscription for good. */
   close(): void
 }
@@ -90,6 +92,13 @@ export function createPaneFeeds(shared: BarCache): PaneFeeds {
     setAllLive(on) {
       all = on
       for (const id of panes.keys()) setLive(id, on)
+    },
+    forget(id) {
+      const pane = panes.get(id)
+      if (pane === undefined) return
+      panes.delete(id)
+      pane.live = false
+      for (const h of pane.held) release(h)
     },
     close() {
       closed = true

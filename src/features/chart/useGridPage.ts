@@ -18,8 +18,19 @@
 //   first load failed, or one whose renderer the OS killed, gives its message and Reload. A first
 //   load that failed while the chart was hidden (its requests wait for the chart) loads again once
 //   the chart is back in front. Any other page error is only logged.
+// - An app open puts the web's setup back (TV design 5.3.1): chart sync's long open moves the
+//   epoch, which builds the page again. Where it does not (chart sync off, or nothing saved on the
+//   web), a layout the TV picked goes on its own: LONG_RETURN_WAIT_MS after a return from at least
+//   LONG_BACKGROUND_MS in the background, a page still on the epoch it had is built again.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { type GridPrepared, useChartSync, useChartSyncState } from '~/core/chartsync/contract'
+import { AppState } from 'react-native'
+import {
+  type GridPrepared,
+  LONG_BACKGROUND_MS,
+  OPEN_WAIT_MS,
+  useChartSync,
+  useChartSyncState,
+} from '~/core/chartsync/contract'
 import { log } from '~/core/log/logger'
 import { useScreenActive } from '~/core/realtime/useScreenActive'
 import { useConnection } from '~/core/services/connection'
@@ -48,6 +59,11 @@ export const SOURCE_WAIT_MS = 3_000
 export const GRID_READY_TIMEOUT_MS = 45_000
 /** The one pane a grid opens on when the web has no workspace for it (Global Constraints). */
 export const FALLBACK_INST: Inst = Object.freeze({ exchange: 'NSE_INDEX', symbol: 'NIFTY' })
+/**
+ * How long after a long return the page waits for chart sync's open to move the epoch (its own
+ * OPEN_WAIT_MS, and time for the apply to land) before it puts the web layout back itself.
+ */
+export const LONG_RETURN_WAIT_MS = OPEN_WAIT_MS + 2_000
 /** At most one line per 10 s for the errors a page reports. */
 const ERROR_LOG_EVERY_MS = 10_000
 
@@ -284,9 +300,7 @@ export function useGridPage(): GridPage {
       }
       push(GRID_TOPICS.init, init)
       // the web layout the Layout menu fills from, and goes back to
-      useGridStore
-        .getState()
-        .setWeb(webLayoutOf(init.workspace, init.fallback, grid?.report.panesOnWeb ?? 0))
+      useGridStore.getState().setWeb(webLayoutOf(init.workspace, init.fallback))
       sent.current = { init: true, calendars: JSON.stringify(init.calendars), visible: true }
       setInits((n) => n + 1)
     }
@@ -307,6 +321,39 @@ export function useGridPage(): GridPage {
     push(GRID_TOPICS.visible, active)
     if (active) push(GRID_TOPICS.redraw, null)
   }, [active, inits, push])
+
+  // An app open with a layout the TV picked: back to the web's, when chart sync's open has not
+  // built the page again by then. Either clock, as chart sync counts a long background.
+  const reloadRef = useRef(reload)
+  reloadRef.current = reload
+  useEffect(() => {
+    let since: [number, number] | null = null
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'background') {
+        since ??= [performance.now(), Date.now()]
+        return
+      }
+      if (next !== 'active' || since === null) return
+      const mono = performance.now() - since[0]
+      const wall = Date.now() - since[1]
+      since = null
+      if (!(wall < 0 || Math.max(mono, wall) >= LONG_BACKGROUND_MS)) return
+      const p = pageRef.current
+      if (timer !== null) clearTimeout(timer)
+      timer = setTimeout(() => {
+        timer = null
+        if (pageRef.current !== p || epochRef.current !== p.epoch) return
+        if (phaseRef.current !== 'ready' || useGridStore.getState().tvLayout === 'web') return
+        sync?.clearTvChange()
+        reloadRef.current()
+      }, LONG_RETURN_WAIT_MS)
+    })
+    return () => {
+      sub.remove()
+      if (timer !== null) clearTimeout(timer)
+    }
+  }, [sync])
 
   const post = useCallback(
     (c: GridCommand) => {

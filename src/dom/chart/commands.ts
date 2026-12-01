@@ -4,8 +4,14 @@
 // them: focus, maximize and the Layout menu's setLayout and fill with the grid of four (task 7),
 // pan, zoom and fit inside a pane (task 8), and the pane menu's symbol, interval, chart type and
 // studies (task 9). Until then each says it is not yet.
-import type { ChartGrid, ChartGridCell } from 'openalgo-charts/widget'
-import { GRID_PRESETS, type GridCommand, type PaneFill } from '~/dom/bridge/protocol'
+import { CHART_GRID_LAYOUTS, type ChartGrid, type ChartGridCell } from 'openalgo-charts/widget'
+import {
+  GRID_PRESETS,
+  type GridCommand,
+  type GridPreset,
+  MAX_GRID_PANES,
+  type PaneFill,
+} from '~/dom/bridge/protocol'
 
 /**
  * The page as a command reaches it: its grid, once built, and what the page tells native after a
@@ -24,8 +30,8 @@ export type CommandPage = {
 /** `pane`: the pane the command failed for, when it names one. */
 export type CommandResult = { ok: boolean; reason?: string; pane?: string }
 
-/** The most cells one fill sets: the TV's grid never has more (the bridge's MAX_GRID_PANES). */
-const FILL_MAX = 8
+/** The most cells one fill sets: the TV's grid never has more. */
+const FILL_MAX = MAX_GRID_PANES
 
 const PANE_OPS: ReadonlySet<string> = new Set([
   'focus',
@@ -73,6 +79,20 @@ export function isGridCommand(x: unknown): x is GridCommand {
 }
 
 const failed = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/**
+ * A layout with fewer cells keeps the pane being worked on: the grid keeps its first cells in
+ * reading order, so the active pane, when it sits past them, trades places with the last one kept
+ * (as the grid itself makes room for it in an uneven layout's large slot).
+ */
+function keepActive(grid: ChartGrid, preset: GridPreset) {
+  const count = CHART_GRID_LAYOUTS[preset].slots.length
+  const cells = grid.cells()
+  const active = grid.active()
+  const at = cells.indexOf(active)
+  const last = cells[count - 1]
+  if (at >= count && last !== undefined) grid.swap(active.id, last.id)
+}
 const noChart = (pane: string): CommandResult => ({
   ok: false,
   reason: `There is no chart ${pane}.`,
@@ -87,6 +107,7 @@ export function runCommand(page: CommandPage, c: GridCommand): CommandResult {
   if (c.op === 'setLayout') {
     const before = new Set(grid.cells().map((cell) => cell.id))
     try {
+      keepActive(grid, c.preset)
       grid.setPreset(c.preset)
     } catch (e) {
       return { ok: false, reason: failed(e) }

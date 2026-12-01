@@ -142,10 +142,13 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   panes are filled in order with the web layout's remaining panes, then `NSE_INDEX:NIFTY`, `NSE_INDEX:BANKNIFTY`, then
   the MCX CRUDEOIL front-month future (the nearest expiry on or after today, found with a symbol search when the layout
   is picked; `BSE_INDEX:SENSEX` if the search fails), each on the web's first pane's interval with no studies
-  (Claude's call). Also Claude's calls (task 7): the panes a layout keeps stay as they are; a filled cell never repeats
-  what a kept pane shows, and `BSE_INDEX:SENSEX` follows the front month when one more instrument is needed; a cell the
-  TV filled links with no other pane, so its symbol and interval never move the web's linked panes; picking Web layout
-  builds the chart again over the web's setup, as an app open does.
+  (Claude's call). Also Claude's calls (task 7): a layout is picked once the chart is ready (before that the menu only
+  closes) and counts as a TV change once the chart has laid it out; the panes a layout keeps stay as they are, and a
+  smaller layout keeps the active pane; a filled cell never repeats what a kept pane shows, and `BSE_INDEX:SENSEX`
+  follows the front month when one more instrument is needed; a cell the TV filled links with no other pane, so its
+  symbol and interval never move the web's linked panes; picking Web layout builds the chart again over the web's setup,
+  as an app open does, and the TV's changes are gone; an app open brings the web layout back even where chart sync does
+  not rebuild the chart (chart sync off, or nothing saved on the web).
 - **Studies** (owner, 2026-11-30): built-in indicators (all 113 of openalgo-charts) and the trader's OpenScript studies
   are added and removed on the TV, from the pane menu. Custom JavaScript indicators stay off on devices.
 - **Symbol search:** typed in Milestone 2; web watchlists and voice (section 5.6) arrive in Milestone 3.

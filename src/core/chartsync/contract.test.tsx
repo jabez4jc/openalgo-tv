@@ -38,6 +38,7 @@ function fakeSync(initial: ChartSyncState) {
     prepareGrid: no,
     chartMounted: () => () => {},
     markTvChange: () => {},
+    clearTvChange: () => {},
     syncNow: no,
     readModule: no,
     instrumentFacts: no,

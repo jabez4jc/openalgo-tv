@@ -12,6 +12,7 @@ import {
   type DomToNative,
   DROPPED_REASONS,
   type JSONValue,
+  MAX_GRID_PANES,
   MAX_SNAPSHOT_CHARS,
   type NativeToDom,
 } from './protocol'
@@ -25,8 +26,8 @@ export const MAX_DROPPED = 256
 /** custom_ids' id rule length, and a module or script file name's. */
 export const MAX_STUDY_ID = 128
 export const MAX_DROPPED_DETAIL = 200
-/** The most panes an event names: the largest web grid (eight), whatever the TV's cap. */
-export const MAX_GRID_PANES = 8
+/** The most panes an event names (protocol.ts, where the page reads it too). */
+export { MAX_GRID_PANES }
 /** The studies a catalog lists: every built-in (113 in openalgo-charts 2.7.5) and OpenScript's. */
 export const MAX_CATALOG_STUDIES = 512
 /** The chart types a catalog lists. */

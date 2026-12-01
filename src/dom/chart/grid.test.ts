@@ -1176,6 +1176,66 @@ test('setLayout 2h shows two cells and sends layout with two rects', async () =>
   expect(page.grid().cells()).toHaveLength(1)
 })
 
+test("setLayout 1x1 sent before three panes' first data still ends in ready, on the active pane", async () => {
+  // p0, p2 and p3's history never answers: their first loads have not settled when they go
+  const held = new Set(['NIFTY', 'BANKNIFTY', 'RELIANCE'])
+  const page = await mountGrid({
+    answer: (m) =>
+      isHistory(m) && held.has(String(historyOf(m)?.symbol))
+        ? new Promise<DomReply>(() => {})
+        : undefined,
+  })
+  page.push(GRID_TOPICS.init, fourPaneInit() as unknown as JSONValue)
+  await waitFor(() => grids.mock.results.length > 0 && page.sent.filter(isHistory).length >= 4)
+  expect(page.ready()).toBeUndefined()
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '1x1' })
+  await waitFor(page.ready)
+  expect(page.info().panes.map((p) => [p.id, p.symbol, p.status])).toEqual([
+    ['p1', 'INFY', 'ready'],
+  ])
+  expect(page.info().active).toBe('p1')
+  expect(page.loadErrors()).toEqual([])
+})
+
+test('a layout with fewer cells keeps the active pane: 1 x 1 with p3 active keeps p3; 2 side by side keeps p0 and p3', async () => {
+  const live = liveSymbols()
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fourPaneInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  await waitFor(() => live().length === 4)
+  page.push(GRID_TOPICS.command, { op: 'focus', pane: 'p3' })
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '1x1' })
+  expect(
+    page
+      .grid()
+      .cells()
+      .map((c) => [c.id, c.widget.symbol()]),
+  ).toEqual([['p3', 'RELIANCE']])
+  expect(page.grid().active().id).toBe('p3')
+  expect(
+    layouts(page)
+      .at(-1)
+      ?.cells.map((c) => c.id),
+  ).toEqual(['p3'])
+  // the panes that went gave up their live subscriptions
+  expect(live()).toEqual(['RELIANCE'])
+
+  await page.unmount()
+  const again = await mountGrid()
+  again.push(GRID_TOPICS.init, fourPaneInit() as unknown as JSONValue)
+  await waitFor(again.ready)
+  again.push(GRID_TOPICS.command, { op: 'focus', pane: 'p3' })
+  again.push(GRID_TOPICS.command, { op: 'setLayout', preset: '1x2' })
+  expect(
+    again
+      .grid()
+      .cells()
+      .map((c) => c.id),
+  ).toEqual(['p0', 'p3'])
+  expect(again.grid().active().id).toBe('p3')
+  expect(again.errors()).toEqual([])
+})
+
 test("fill sets p1 to BANKNIFTY at the first pane's interval", async () => {
   const page = await mountGrid()
   page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)

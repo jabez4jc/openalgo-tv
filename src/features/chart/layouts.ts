@@ -114,8 +114,6 @@ export type WebLayout = {
   panes: Inst[]
   /** Its first pane's interval; null without a web layout. */
   interval: string | null
-  /** How many panes the web layout has (more than `panes` when it is larger than the cap). */
-  total: number
 }
 
 type Obj = Record<string, unknown>
@@ -123,14 +121,13 @@ const isObj = (x: unknown): x is Obj => typeof x === 'object' && x !== null && !
 
 /**
  * The web layout of a grid page's init: its workspace's panes in reading order, or the fallback
- * pane alone when there is none (or none this can read). `panesOnWeb` is chart sync's report.
+ * pane alone when there is none (or none this can read).
  */
 export function webLayoutOf(
   workspace: { [k: string]: JSONValue | undefined } | Obj | null,
   fallback: Inst,
-  panesOnWeb: number,
 ): WebLayout {
-  const none: WebLayout = { panes: [fallback], interval: null, total: 1 }
+  const none: WebLayout = { panes: [fallback], interval: null }
   if (workspace === null || !isObj(workspace.layout) || !Array.isArray(workspace.panes)) return none
   const slots = Array.isArray(workspace.layout.slots) ? workspace.layout.slots.filter(isObj) : []
   const byId = new Map(
@@ -147,6 +144,5 @@ export function webLayoutOf(
   return {
     panes: panes.map((p) => ({ exchange: p.exchange as string, symbol: p.symbol as string })),
     interval: typeof first.interval === 'string' ? first.interval : null,
-    total: Math.max(panesOnWeb, panes.length),
   }
 }

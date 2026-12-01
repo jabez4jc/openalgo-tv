@@ -43,8 +43,8 @@ export function ChartScreen(): JSX.Element {
 
   const props = useMemo<GridDomProps>(() => ({ scheme }), [scheme])
   const controls = useMemo<GridControls>(
-    () => ({ post: page.post, reload: page.reload }),
-    [page.post, page.reload],
+    () => ({ post: page.post, reload: page.reload, ready: page.phase === 'ready' }),
+    [page.post, page.reload, page.phase],
   )
   const openMenu = useCallback(() => {
     setLayoutFocus(false)

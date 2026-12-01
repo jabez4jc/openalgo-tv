@@ -686,6 +686,10 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
       tvChanged = true
     },
 
+    clearTvChange() {
+      tvChanged = false
+    },
+
     syncNow() {
       open('long')
       return controller.idle()

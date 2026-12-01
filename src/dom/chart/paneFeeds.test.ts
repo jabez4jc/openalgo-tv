@@ -103,3 +103,20 @@ test('a pane feed offers what the shared cache offers, and nothing more', () => 
   expect(p0.getBarsPage).toBeUndefined()
   expect(typeof p0.getCachedBars).toBe('function')
 })
+
+test('forget lets a pane go for good: its subscriptions are released, nothing turns them on again, and a pane made later under its id starts afresh', () => {
+  const { live, shared } = source()
+  const feeds = createPaneFeeds(shared)
+  const p2 = feeds.forPane('p2')
+  const off = p2.subscribeBars?.(REQ, () => {})
+  expect(active(live)).toBe(1)
+  feeds.forget('p2')
+  expect(active(live)).toBe(0)
+  feeds.setAllLive(false)
+  feeds.setAllLive(true)
+  expect(active(live)).toBe(0)
+  // the chart's own unsubscribe, late, is harmless
+  off?.()
+  expect(live[0]?.off).toHaveBeenCalledTimes(1)
+  expect(feeds.forPane('p2')).not.toBe(p2)
+})

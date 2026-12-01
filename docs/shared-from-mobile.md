@@ -426,8 +426,15 @@ Written for the TV (not a copy):
   the store's `web`, `tvLayout` and the panes a layout dropped (`gridStore.ts`), the top bar's Layout item and capped
   line (`TopBar.tsx`, `copy.ts`), the chart area's size and the menu (`ChartScreen.tsx`), the web layout recorded with
   each init (`useGridPage.ts`), and `Focusable`'s `onFocus`.
+- Chart sync: `ChartSync.clearTvChange()` (`contract.ts`, `controller.ts`, `test/helpers/fakeChartSync.ts`): the
+  grid shows the web's applied setup again (Web layout, or an app open chart sync did not mark with an epoch), so a
+  newer revision is applied again as if the TV had changed nothing. The bridge's `MAX_GRID_PANES` moved to
+  `protocol.ts` (re-exported by `schemas.ts`) so the page can read it; `paneFeeds.forget(id)` lets a dropped pane go.
+  A layout with fewer cells keeps the active pane; a dropped pane's unfinished first load counts as settled, so ready
+  still comes; the menu acts only once the page is ready, and `markTvChange` waits for the page to lay the pick out.
 - Tests: `overlay.test.ts`, `layouts.test.ts`, `layoutMenu.test.tsx`, and the new cases in `grid.test.ts`,
-  `screen.test.tsx`, `projectGrid.test.ts`, `controller.test.ts`, `contract.test.tsx` and `Focusable.test.tsx`.
+  `paneFeeds.test.ts`, `screen.test.tsx`, `projectGrid.test.ts`, `controller.test.ts`, `contract.test.tsx` and
+  `Focusable.test.tsx`.
 
 Not done here, on purpose: the memory measurement on the TV and its captured meminfo fixture (the TV was not available;
 design 6.3 "Measured" says pending).

@@ -462,6 +462,21 @@ describe('when it syncs (design 5)', () => {
     expect(s.c.getState().status).toEqual({ kind: 'synced', asOf: null })
   })
 
+  test('clearTvChange: the grid shows the web setup again (Web layout), so the next page in the same epoch applies a held revision', async () => {
+    const s = setup()
+    await cold(s)
+    const release = s.c.chartMounted()
+    s.server.save()
+    s.c.markTvChange()
+    await s.away(60 * S)
+    expect(s.c.getState()).toMatchObject({ epoch: 1, status: { kind: 'changed' } })
+    expect(await s.c.prepareGrid()).toMatchObject({ epoch: 1, setup: { revision: 42 } })
+    s.c.clearTvChange()
+    expect(await s.c.prepareGrid()).toMatchObject({ epoch: 2, setup: { revision: 43 } })
+    expect(s.c.getState().status).toEqual({ kind: 'synced', asOf: null })
+    release()
+  })
+
   test('a quick return never applies, even with nothing changed on the TV', async () => {
     const s = setup()
     await cold(s)

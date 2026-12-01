@@ -144,6 +144,8 @@ export function openGridPage(
   // Each pane's load, by pane id, and the listener on each pane's chart.
   const statuses = new Map<string, PaneStatus>()
   const cellOffs = new Map<string, () => void>()
+  // Each pane's first load, until it settles: a pane the grid drops first settles it too.
+  const firstSettled = new Map<string, () => void>()
   // The grid's own listeners.
   const gridOffs: Array<() => void> = []
   // The page's live panes put right once the widgets have followed the document's visibility.
@@ -206,6 +208,7 @@ export function openGridPage(
   function watch(cell: ChartGridCell): Promise<void> {
     cellOffs.get(cell.id)?.()
     return new Promise<void>((resolve) => {
+      firstSettled.set(cell.id, resolve)
       const off = cell.widget.on('data', (e) => {
         const next: PaneStatus =
           e.error !== undefined || 'error' in e
@@ -214,6 +217,7 @@ export function openGridPage(
         const was = statuses.get(cell.id)
         statuses.set(cell.id, next)
         resolve()
+        firstSettled.delete(cell.id)
         if (ready && (was?.status !== next.status || was.message !== next.message)) {
           send({ v: 1, kind: 'event', name: 'pane', pane: paneInfo(cell, next) })
         }
@@ -227,15 +231,21 @@ export function openGridPage(
     return Promise.all(g.cells().map(watch)).then(ignore)
   }
 
-  /** What a layout change dropped: its listener, its load and whether the page had it on. */
+  /**
+   * What a layout change dropped: its listener, its load, whether the page had it on and its feed.
+   * A first load it never finished counts as settled, so ready still comes for the panes left.
+   */
   function forgetDropped(g: ChartGrid) {
     const ids = new Set(g.cells().map((cell) => cell.id))
     for (const [id, off] of cellOffs) {
       if (ids.has(id)) continue
       off()
       cellOffs.delete(id)
+      firstSettled.get(id)?.()
+      firstSettled.delete(id)
       statuses.delete(id)
       paneOn.delete(id)
+      feeds?.forget(id)
     }
   }
 

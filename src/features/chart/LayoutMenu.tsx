@@ -1,15 +1,18 @@
 // The Layout menu (TV design 5.3, owner 2026-11-30), from the top bar's Layout item: the web
 // layout or one of the TV's own, never more cells than the grid's cap, with the one on screen
 // marked and focused. A side panel over the chart; focus stays inside it, and Back closes it.
+// Until the page has said ready a pick only closes the menu: a layout change then could drop a
+// pane whose first load the page still waits for.
 //
 // - Web layout builds the page again over the web's setup under the same epoch, as an app open
-//   does (no TV change: the web's layout is not one).
-// - Another layout is a TV change (`markTvChange`) that lasts as long as the page, so until the
-//   app opens again or Sync now runs. The page reflows its grid (`setLayout`); the panes it keeps
-//   stay as they are, and once it has laid out the panes it made, they are filled (`fill`): the web
-//   layout's other panes first, then NIFTY, BANKNIFTY and the CRUDEOIL front month (found with a
-//   symbol search now; SENSEX when there is none), never what a kept pane shows, each on the web's
-//   first pane's interval.
+//   does: the TV's changes are gone (`clearTvChange`).
+// - Another layout is posted (`setLayout`); once the page has laid it out it is a TV change
+//   (`markTvChange`) that lasts as long as the page, so until the app opens again or Sync now
+//   runs. The panes the page keeps stay as they are (the active one among them), and the panes it
+//   made are filled (`fill`): the web layout's other panes first, then NIFTY, BANKNIFTY and the
+//   CRUDEOIL front month (found with a symbol search now; SENSEX when there is none), never what
+//   a kept pane shows, each on the web's first pane's interval. A page that does not lay it out
+//   within LAYOUT_WAIT_MS changes nothing more.
 import { useEffect } from 'react'
 import { BackHandler, StyleSheet, TVFocusGuideView, View } from 'react-native'
 import { TV_MAX_PANES, useChartSync } from '~/core/chartsync/contract'
@@ -18,14 +21,14 @@ import { SearchSchema } from '~/core/http/schemas'
 import { log } from '~/core/log/logger'
 import { istDate } from '~/core/realtime/marketHours'
 import { useServices } from '~/core/services/services'
-import type { GridCommand, Inst } from '~/dom/bridge/protocol'
+import type { CellRect, GridCommand, Inst } from '~/dom/bridge/protocol'
 import { Text } from '~/ui/Text'
 import { useTheme } from '~/ui/theme'
 import { spacing } from '~/ui/tokens'
 import { Focusable } from '~/ui/tv/Focusable'
 import { useGridControls } from './controls'
 import { CHART_COPY, LAYOUT_COPY } from './copy'
-import { useGridStore } from './gridStore'
+import { type GridState, useGridStore } from './gridStore'
 import {
   cellsFor,
   fillDefaults,
@@ -61,25 +64,22 @@ async function findFrontMonth(api: Pick<Api, 'call'>): Promise<Inst | null> {
 }
 
 /**
- * The grid's panes once the page has laid out `n` of them, one at least not in `before`; null
- * after LAYOUT_WAIT_MS.
+ * The grid's panes, in reading order, once the page lays out `n` cells after the layout it had
+ * (`cells`, the last one it reported); null after LAYOUT_WAIT_MS.
  */
-function laidOut(n: number, before: readonly string[]): Promise<string[] | null> {
-  const done = (ids: readonly string[]) =>
-    ids.length === n && ids.some((id) => !before.includes(id)) ? [...ids] : null
+function laidOut(n: number, cells: readonly CellRect[]): Promise<string[] | null> {
+  const done = (s: GridState) => s.cells !== cells && s.maximized === null && s.cells.length === n
   return new Promise((resolve) => {
-    const now = done(useGridStore.getState().order)
-    if (now !== null) {
-      resolve(now)
+    if (done(useGridStore.getState())) {
+      resolve(useGridStore.getState().order)
       return
     }
     let timer: ReturnType<typeof setTimeout> | null = null
     const off = useGridStore.subscribe((s) => {
-      const ids = done(s.order)
-      if (ids === null) return
+      if (!done(s)) return
       if (timer !== null) clearTimeout(timer)
       off()
-      resolve(ids)
+      resolve(s.order)
     })
     timer = setTimeout(() => {
       off()
@@ -88,24 +88,34 @@ function laidOut(n: number, before: readonly string[]): Promise<string[] | null>
   })
 }
 
-/** A TV layout on the page: the grid reflows, then the panes it made are filled. */
+/**
+ * A TV layout on the page: the grid reflows; once it is laid out it is the TV's change, and the
+ * panes it made are filled.
+ */
 async function applyLayout(
   layout: Exclude<TvLayout, 'web'>,
   post: (c: GridCommand) => void,
   api: Pick<Api, 'call'>,
+  changed: () => void,
 ): Promise<void> {
   const pick = ++picks
-  const before = useGridStore.getState().order
+  const start = useGridStore.getState()
+  const before = start.order
   const n = cellsFor(layout, 0, TV_MAX_PANES)
   post({ op: 'setLayout', preset: PRESET_OF[layout] })
-  if (n <= before.length) return
-  const crude = findFrontMonth(api)
-  const after = await laidOut(n, before)
-  const defaults = fillDefaults(await crude)
-  // a newer pick, or a new page (an app open, Sync now), has the grid now
-  const s = useGridStore.getState()
-  if (after === null || pick !== picks || s.tvLayout !== layout) return
+  const crude = n > before.length ? findFrontMonth(api) : null
+  const after = await laidOut(n, start.cells)
+  // A newer pick, or a new page (an app open, Sync now, Web layout: each sets its own web
+  // layout), has the grid now.
+  const current = () => pick === picks && useGridStore.getState().web === start.web
+  if (after === null || !current()) return
+  changed()
+  useGridStore.getState().setTvLayout(layout)
   const made = after.filter((id) => !before.includes(id))
+  if (made.length === 0 || crude === null) return
+  const defaults = fillDefaults(await crude)
+  if (!current()) return
+  const s = useGridStore.getState()
   const shown = after.flatMap((id) => {
     const p = before.includes(id) ? s.panes[id] : undefined
     return p ? [{ exchange: p.exchange, symbol: p.symbol }] : []
@@ -139,14 +149,13 @@ export function LayoutMenu({ onClose }: { onClose: () => void }) {
 
   const select = (layout: TvLayout) => {
     onClose()
-    if (layout === current || controls === null) return
+    if (controls === null || !controls.ready || layout === current) return
     if (layout === 'web') {
+      sync?.clearTvChange()
       controls.reload()
       return
     }
-    sync?.markTvChange()
-    useGridStore.getState().setTvLayout(layout)
-    void applyLayout(layout, controls.post, api)
+    void applyLayout(layout, controls.post, api, () => sync?.markTvChange())
   }
 
   return (

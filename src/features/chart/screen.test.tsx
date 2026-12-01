@@ -3,8 +3,13 @@
 // by the test. The page itself is played by the test too (the DOM host is mocked, as on the phone):
 // it loads, gets its grid.init, says ready, asks for history and search, and opens its socket.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native'
-import { BackHandler } from 'react-native'
-import { ChartSyncContext, TV_MAX_PANES } from '~/core/chartsync/contract'
+import { AppState, type AppStateStatus, BackHandler } from 'react-native'
+import {
+  ChartSyncContext,
+  LONG_BACKGROUND_MS,
+  OPEN_WAIT_MS,
+  TV_MAX_PANES,
+} from '~/core/chartsync/contract'
 import { projectGrid } from '~/core/chartsync/projectGrid'
 import { ChartSetupSchema } from '~/core/chartsync/schemas'
 import { useConnection } from '~/core/services/connection'
@@ -46,7 +51,7 @@ import { DEVICE_NAME, ORIGIN, seedSignedIn } from '../../../test/helpers/signedI
 import { ChartScreen } from './ChartScreen'
 import { GONE_COPY, TIMEOUT_COPY } from './copy'
 import { useGridStore } from './gridStore'
-import { GRID_READY_TIMEOUT_MS, SOURCE_WAIT_MS } from './useGridPage'
+import { GRID_READY_TIMEOUT_MS, LONG_RETURN_WAIT_MS, SOURCE_WAIT_MS } from './useGridPage'
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() }
 /** Whether the chart is the screen in front; Settings over it takes the focus. */
@@ -861,14 +866,11 @@ describe('the grid of four (task 7)', () => {
     expect(backs).toHaveLength(0)
   })
 
-  test('after an app open the web layout is back', async () => {
-    chartSync = fakeChartSync({ epoch: 1 })
-    chartSync.answer = fakePrepared(GRID, 1)
-    await setup()
-    await open()
+  const NIFTY_P0 = { ...PANE, id: 'p0' }
+  const INFY_P1 = { ...PANE, id: 'p1', symbol: 'INFY', exchange: 'NSE', interval: '15m' }
+  /** The shared example's two panes, ready and laid out on the host. */
+  async function readyOnTwo() {
     await load()
-    const NIFTY_P0 = { ...PANE, id: 'p0' }
-    const INFY_P1 = { ...PANE, id: 'p1', symbol: 'INFY', exchange: 'NSE', interval: '15m' }
     await ready({ ...READY, panes: [NIFTY_P0, INFY_P1], active: 'p1' })
     await hostLaidOut()
     await event({
@@ -880,17 +882,49 @@ describe('the grid of four (task 7)', () => {
       maximized: null,
       viewport: VIEWPORT,
     })
+  }
+  /** The trader picks 2 x 2, and the page lays out the p2 and p3 it made. */
+  async function pickTwoByTwo() {
+    await press('top-layout')
+    await press('layout-2x2')
+    await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
+    await answered()
+  }
 
-    // the trader picks 2 x 2: a TV change
+  test('a layout picked while the chart loads changes nothing', async () => {
+    chartSync = fakeChartSync({ epoch: 1 })
+    chartSync.answer = fakePrepared(GRID, 1)
+    await setup()
+    await open()
+    await load()
+    expect(screen.getByTestId('chart-loading')).toBeTruthy()
+    await press('top-layout')
+    await press('layout-1x1')
+    expect(screen.queryByTestId('layout-menu')).toBeNull()
+    expect(commands()).toEqual([])
+    expect(chartSync.tvChanges).toBe(0)
+    await ready({ ...READY, panes: [NIFTY_P0, INFY_P1], active: 'p1' })
+    expect(useGridStore.getState().tvLayout).toBe('web')
+  })
+
+  test('after an app open the web layout is back', async () => {
+    chartSync = fakeChartSync({ epoch: 1 })
+    chartSync.answer = fakePrepared(GRID, 1)
+    await setup()
+    await open()
+    await readyOnTwo()
+
+    // the trader picks 2 x 2: a TV change once the page has laid it out
     await press('top-layout')
     await press('layout-2x2')
     expect(screen.queryByTestId('layout-menu')).toBeNull()
     expect(commands()).toEqual([{ op: 'setLayout', preset: '2x2' }])
-    expect(chartSync.tvChanges).toBe(1)
+    expect(chartSync.tvChanges).toBe(0)
     // the page makes p2 and p3; they are filled after the web's NIFTY and INFY: BANKNIFTY, then
     // SENSEX (the server's search has no CRUDEOIL future), at the web's first pane's 5m
     await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
     await answered()
+    expect(chartSync.tvChanges).toBe(1)
     expect(commands()).toEqual([
       { op: 'setLayout', preset: '2x2' },
       {
@@ -916,6 +950,83 @@ describe('the grid of four (task 7)', () => {
     expect(init).toMatchObject({ source: 'web', workspace: GRID.workspace })
     await press('top-layout')
     expect(screen.getByTestId('layout-current-web')).toBeTruthy()
+  })
+
+  test.each([
+    ['chart sync is off', () => null],
+    [
+      'the web setup is empty',
+      () => {
+        const sync = fakeChartSync({ epoch: 1, status: { kind: 'empty' } })
+        sync.answer = null
+        return sync
+      },
+    ],
+  ])(
+    'a long return puts the web layout back when %s (the epoch does not move)',
+    async (_name, make) => {
+      const changes: Array<(s: AppStateStatus) => void> = []
+      jest.spyOn(AppState, 'addEventListener').mockImplementation((_e, h) => {
+        changes.push(h as (s: AppStateStatus) => void)
+        return { remove: () => changes.splice(changes.indexOf(h as never), 1) }
+      })
+      chartSync = make()
+      await setup()
+      await open()
+      await readyOnTwo()
+      await pickTwoByTwo()
+      expect(useGridStore.getState().tvLayout).toBe('2x2')
+      const app = async (next: AppStateStatus, away = 0) => {
+        if (away > 0) jest.setSystemTime(Date.now() + away)
+        await act(async () => {
+          for (const fn of [...changes]) fn(next)
+        })
+        await pass(20)
+      }
+      // a quick return keeps the TV's layout
+      await app('background')
+      await app('active', 60_000)
+      await pass(LONG_RETURN_WAIT_MS)
+      expect(mockDom.mounts).toBe(1)
+      expect(useGridStore.getState().tvLayout).toBe('2x2')
+      // a long one is an app open: the page is built again over the web's setup
+      await app('background')
+      await app('active', LONG_BACKGROUND_MS)
+      await pass(LONG_RETURN_WAIT_MS)
+      expect(mockDom.mounts).toBe(2)
+      expect(useGridStore.getState().tvLayout).toBe('web')
+      expect(chartSync?.tvClears ?? 1).toBe(1)
+      await load()
+      expect(pushes(GRID_TOPICS.init)).toHaveLength(1)
+    },
+  )
+
+  test('a long return with chart sync moving the epoch builds the page once', async () => {
+    const changes: Array<(s: AppStateStatus) => void> = []
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_e, h) => {
+      changes.push(h as (s: AppStateStatus) => void)
+      return { remove: () => changes.splice(changes.indexOf(h as never), 1) }
+    })
+    chartSync = fakeChartSync({ epoch: 1 })
+    chartSync.answer = fakePrepared(GRID, 1)
+    await setup()
+    await open()
+    await readyOnTwo()
+    await pickTwoByTwo()
+    await act(async () => {
+      for (const fn of [...changes]) fn('background')
+    })
+    jest.setSystemTime(Date.now() + LONG_BACKGROUND_MS)
+    await act(async () => {
+      for (const fn of [...changes]) fn('active')
+    })
+    // chart sync's long open applies the web's setup again within its wait
+    chartSync.answer = fakePrepared(GRID, 2)
+    await pass(OPEN_WAIT_MS)
+    await act(async () => chartSync?.set({ epoch: 2 }))
+    await pass(LONG_RETURN_WAIT_MS)
+    expect(mockDom.mounts).toBe(2)
+    expect(useGridStore.getState().tvLayout).toBe('web')
   })
 })
 

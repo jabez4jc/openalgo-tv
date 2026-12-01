@@ -4,7 +4,7 @@
 // either, so the fake has nothing to stand in for there.
 //
 // OpenAlgo TV: the phone's fakeChartSync for the grid's contract (prepareGrid, markTvChange,
-// syncNow); no storage handler or copy from before sync.
+// clearTvChange, syncNow); no storage handler or copy from before sync.
 import type {
   ChartSync,
   ChartSyncReport,
@@ -53,6 +53,8 @@ export type FakeChartSync = ChartSync & {
   /** The chartMounted holds now. */
   mounted(): number
   tvChanges: number
+  /** How often the TV's changes were declared gone (clearTvChange). */
+  tvClears: number
   /** The modules readModule serves, by kind and hash. */
   modules: Partial<Record<ModuleKind, Record<string, string>>>
   readModuleCalls: { kind: ModuleKind; sha256: string }[]
@@ -108,6 +110,10 @@ export function fakeChartSync(
     tvChanges: 0,
     markTvChange() {
       fake.tvChanges++
+    },
+    tvClears: 0,
+    clearTvChange() {
+      fake.tvClears++
     },
     syncNow: () => Promise.resolve(),
     modules: {},
