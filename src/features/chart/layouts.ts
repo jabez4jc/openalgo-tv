@@ -172,6 +172,28 @@ function unlinked(p: Obj): Obj {
   return rest
 }
 
+/**
+ * Each pane with an id of its own (task 11b fix round 1, finding 1): one whose id an earlier pane
+ * has takes the first `p<n>` no pane has. The grid names a layout's new cells past the ids on
+ * screen only, so a pane the TV keeps off screen can have the id of one it shows; it is still a
+ * pane of its own, never one to drop.
+ */
+function idsApart<T extends Obj & { id: string }>(panes: readonly T[]): T[] {
+  const taken = new Set(panes.map((p) => p.id))
+  const seen = new Set<string>()
+  return panes.map((p) => {
+    let id = p.id
+    if (seen.has(id)) {
+      let n = 0
+      while (taken.has(`p${n}`)) n++
+      id = `p${n}`
+      taken.add(id)
+    }
+    seen.add(id)
+    return id === p.id ? p : { ...p, id }
+  })
+}
+
 /** A workspace's panes in reading order, by its layout's slots. */
 function panesOf(ws: Obj | null): { slots: Slot[]; panes: Array<Obj & { id: string }> } {
   if (ws === null || !isObj(ws.layout) || !Array.isArray(ws.panes)) return { slots: [], panes: [] }
@@ -193,17 +215,14 @@ function panesOf(ws: Obj | null): { slots: Slot[]; panes: Array<Obj & { id: stri
  * - A slot left over takes a web pane the TV does not show (the web's own, in its order), with an
  *   id of its own and in no link group; past those, the web's pane in that slot.
  * - The TV's panes it has no room for are kept off screen, in order, for a larger layout.
+ * - No pane of the TV's is lost: one off screen with the id of one shown keeps an id of its own.
  * - The TV's active pane stays active when it is shown, else the first is; the TV's links stay
  *   (the page agrees them before it builds).
  */
 export function webArrangement(tv: DeskGrid, web: Obj | null): DeskGrid {
   const shown = panesOf(tv.workspace).panes
-  const seen = new Set<string>()
-  const mine = [...shown, ...tv.hidden.filter(isPane)].filter((p) => {
-    if (seen.has(p.id)) return false
-    seen.add(p.id)
-    return true
-  })
+  // every pane the TV has, once each (a slot named twice is one pane), each with an id of its own
+  const mine = idsApart([...new Set([...shown, ...tv.hidden.filter(isPane)])])
   const theirs = panesOf(web)
   const layout =
     web !== null && isObj(web.layout) && theirs.slots.length > 0 ? web.layout : ONE_CELL

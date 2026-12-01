@@ -27,6 +27,7 @@ const SCANNED = [
   'src/core/chartsync',
   'src/core/realtime',
   'src/core/watchlists',
+  'src/features/watchlist',
   'src/market',
 ]
 
@@ -77,7 +78,7 @@ function findOrderWords(root, dirs = SCANNED, words = ORDER_WORDS) {
   return out
 }
 
-test('no order call in the chart page, the chart, chart sync, live data or market code', () => {
+test('no order call in the chart page, the chart, the watchlist, chart sync, live data or market code', () => {
   assert.deepEqual(findOrderWords(ROOT), [])
   // the scan reads real folders: the page and live data are there
   assert.ok(existsSync(join(ROOT, 'src/dom/chart')))

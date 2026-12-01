@@ -1,5 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react-native'
-import { StyleSheet } from 'react-native'
+import { StyleSheet, TextInput } from 'react-native'
+import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
+import { ThemeProvider } from '../theme'
 import { tokens } from '../tokens'
 import { TvTextField } from './TvTextField'
 
@@ -66,4 +68,142 @@ test('takes the screen first focus when preferred', async () => {
     />,
   )
   expect(screen.getByTestId('field').props.hasTVPreferredFocus).toBe(true)
+})
+
+// ── framed (task 11c): a field that takes a panel's first focus on Android TV ────────────────────
+// react-native-tvos 0.88.1 applies hasTVPreferredFocus only to a View (ReactViewManager's
+// setTVPreferredFocus requests the focus); ReactTextInputManager has no such prop, so a TextInput
+// marked preferred takes nothing. A framed field's box is a View that takes the D-pad focus (and
+// the preferred focus); OK in it gives the focus to its TextInput, which opens the TV keyboard.
+
+/** WCAG relative luminance of a #rrggbb colour. */
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const v = Number.parseInt(hex.slice(i, i + 2), 16) / 255
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * (r as number) + 0.7152 * (g as number) + 0.0722 * (b as number)
+}
+const contrast = (a: string, b: string) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number]
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+const framed = (preferred: boolean, onFocus = () => {}) =>
+  render(
+    <ThemeProvider>
+      <TvTextField
+        testID="find"
+        label="Type to find"
+        value=""
+        framed
+        preferred={preferred}
+        onFocus={onFocus}
+        onChangeText={() => {}}
+        onSubmit={() => {}}
+      />
+    </ThemeProvider>,
+  )
+
+test('framed: its box, a View, takes the first focus when preferred; the TextInput is inside it', async () => {
+  await framed(true)
+  const box = screen.getByTestId('find')
+  expect(box.type).toBe('View')
+  expect(box.props.hasTVPreferredFocus).toBe(true)
+  const input = screen.getByTestId('find-input')
+  expect(input.type).toBe('TextInput')
+  // nothing rests on the TextInput's own flag: Android TV ignores it
+  expect(input.props.hasTVPreferredFocus).not.toBe(true)
+  expect(input.props.accessibilityLabel).toBe('Type to find')
+  let p = input.parent
+  while (p !== null && typeof p.type !== 'string') p = p.parent
+  expect(p?.props.testID).toBe('find')
+})
+
+test('framed: the preferred focus is decided as the field is made (a flag turned true later would pull the focus)', async () => {
+  const { rerender } = await framed(false)
+  expect(screen.getByTestId('find').props.hasTVPreferredFocus).toBe(false)
+  await rerender(
+    <ThemeProvider>
+      <TvTextField
+        testID="find"
+        label="Type to find"
+        value=""
+        framed
+        preferred
+        onChangeText={() => {}}
+        onSubmit={() => {}}
+      />
+    </ThemeProvider>,
+  )
+  expect(screen.getByTestId('find').props.hasTVPreferredFocus).toBe(false)
+})
+
+test('framed: OK in the box gives the focus to the TextInput (the TV keyboard); the D-pad focus alone does not', async () => {
+  const typing = jest.spyOn(TextInput.prototype as unknown as { focus: () => void }, 'focus')
+  const onFocus = jest.fn()
+  try {
+    await framed(true, onFocus)
+    await fireEvent(screen.getByTestId('find'), 'focus')
+    expect(onFocus).toHaveBeenCalledTimes(1)
+    expect(typing).not.toHaveBeenCalled()
+    await fireEvent.press(screen.getByTestId('find'))
+    expect(typing).toHaveBeenCalledTimes(1)
+    const into = typing.mock.contexts[0] as { props: { testID?: string } }
+    expect(into.props.testID).toBe('find-input')
+    // the TextInput's focus is the field's too (the hint line hears it)
+    await fireEvent(screen.getByTestId('find-input'), 'focus')
+    expect(onFocus).toHaveBeenCalledTimes(2)
+  } finally {
+    typing.mockRestore()
+  }
+})
+
+test('framed: typed text and the keyboard Done key go through its TextInput', async () => {
+  const onChangeText = jest.fn()
+  const onSubmit = jest.fn()
+  await render(
+    <TvTextField
+      testID="find"
+      label="L"
+      value="rsi"
+      framed
+      onChangeText={onChangeText}
+      onSubmit={onSubmit}
+    />,
+  )
+  expect(screen.getByTestId('find-input').props.value).toBe('rsi')
+  await fireEvent.changeText(screen.getByTestId('find-input'), 'rsi d')
+  expect(onChangeText).toHaveBeenCalledWith('rsi d')
+  await fireEvent(screen.getByTestId('find-input'), 'submitEditing')
+  expect(onSubmit).toHaveBeenCalledTimes(1)
+})
+
+describe.each(['dark', 'light'] as const)('framed, %s', (scheme) => {
+  const c = tokens[scheme]
+  beforeEach(() => usePrefs.setState({ ...PREFS_DEFAULTS, theme: scheme }))
+  afterEach(() => usePrefs.setState(PREFS_DEFAULTS))
+
+  test('at rest its edge reads at 3 m on a card-coloured panel; the focus ring shows while the box or its TextInput has the focus', async () => {
+    await framed(false)
+    const box = () => flat(screen.getByTestId('find'))
+    expect(box()).toMatchObject({ borderWidth: 3, borderColor: c.mutedForeground })
+    expect(box().backgroundColor).toBe(c.card)
+    // WCAG's 3:1 for a control's edge, against the card the pane menu is drawn in
+    expect(contrast(box().borderColor as string, c.card)).toBeGreaterThan(4.5)
+    // what is typed, and the placeholder colour, read from 3 m too
+    const input = screen.getByTestId('find-input')
+    expect(flat(input).color).toBe(c.foreground)
+    expect(input.props.placeholderTextColor).toBe(c.mutedForeground)
+    expect(contrast(c.mutedForeground, c.card)).toBeGreaterThan(4.5)
+    // the box's focus: the large ring in the focus colour (unchanged)
+    await fireEvent(screen.getByTestId('find'), 'focus')
+    expect(box()).toMatchObject({ borderWidth: 3, borderColor: c.primary })
+    // OK: the focus goes to the TextInput, and the ring stays while it types
+    await fireEvent(screen.getByTestId('find'), 'blur')
+    await fireEvent(screen.getByTestId('find-input'), 'focus')
+    expect(box().borderColor).toBe(c.primary)
+    await fireEvent(screen.getByTestId('find-input'), 'blur')
+    expect(box().borderColor).toBe(c.mutedForeground)
+  })
 })

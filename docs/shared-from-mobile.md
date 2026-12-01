@@ -628,6 +628,22 @@ the phone needs none of these changes: it shows one chart with the widget's own 
   (the entered pane is its own overlay, trapped with `nextFocus*` on itself, so the focus never leaves it),
   `Focusable.tsx` (`nextFocusDown`, `nextFocusLeft`, `nextFocusRight`), `ChartScreen.tsx` (a pick keeps the grid),
   `PaneMenu.tsx` and `copy.ts` (Type to find, Page Up and Page Down), `remote.ts` (the channel keys).
+- Fix round 1 (TV-only; no shared file changed, the phone needs none of it): `src/dom/chart/grid.ts` keeps each pane
+  off screen under an id no pane on screen or other kept pane has (the grid names a layout's new cells past the ids on
+  screen only), `layouts.ts` (`webArrangement`) keeps a pane whose id another has under an id of its own instead of
+  dropping it, and `PaneMenu.tsx` makes no row the preferred one while Type to find has the focus.
+
+## Task 11c: Add indicator opens with the focus in Type to find
+
+From the owner's TV on 2026-12-02 (build 215d7b6): Add indicator opened with the focus on the top bar's symbol.
+TV-only; no shared file changed, and the phone needs none of it (it has no pane menu and no remote focus).
+
+- `src/ui/tv/TvTextField.tsx` (TV-only): `framed`, a field whose box (a View) takes the D-pad focus and the
+  preferred focus, and whose TextInput OK gives the focus to (the TV keyboard). react-native-tvos 0.88.1 applies
+  `hasTVPreferredFocus` only to a View, so a TextInput marked preferred took nothing as the panel changed. The box's
+  edge at rest is the muted foreground, which reads at 3 m on the pane menu's card.
+- `src/features/chart/PaneMenu.tsx` (TV-only): the Type to find field is framed; header comments say what the focus
+  does as a panel changes.
 
 ## The web's watchlists reach the TV (milestone 3, task 2)
 
@@ -710,6 +726,59 @@ Written for the TV (not a copy):
 
 Not copied, on purpose: the rest of the phone's `src/features/optionchain/model.ts` (Task 7 takes what the TV's chain
 needs; the order ticket's `legTicket`, `ticketPrice` and `ticketCaption` are never copied).
+
+## The watchlist: the web's lists as live tiles (milestone 3, task 4)
+
+The watchlist screen, `/watchlist`: the web's lists as tabs and the shown list as live tiles, windowed a row at a time,
+each newly mounted row seeded by one `multiquotes` read, and OK opening a symbol in the chart's active pane. The seed
+is the phone's snapshot, cut to what the TV needs; the screen, its tiles and its tabs are written for the TV. The live
+hooks shared in task 3a gained a monotonic clock and a per-screen ticker (carried from tasks 3a to 3c's review); the
+phone needs neither, since its rows re-render at the tick store's frame rate with no throttle. For each path below,
+the tree at `77b8a83` is the same as at the v0.2.0 merge `c1963f7` and at mobile HEAD `f085058`.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/features/watchlist/api.ts` | `77b8a83` | `src/features/watchlist/seed.ts` | Partial copy (`useSeedQuotes`: the seed time taken before the request and `store.seed(k, multiquoteToPatch(r.data), at)` only), as `useSeedMounted(items, active)`: one read for the mounted keys not seeded since the screen came to the front; a read that fails leaves its keys unseeded, so their next mount reads again. Added for the TV's window (task 4 fix round 1): a move within 200 ms (`SEED_REST_MS`) of the one before waits for the window to rest, and a read is aborted once none of its rows is mounted or the screen leaves the front, its keys unseeded again. The phone needs neither: its seed reads the whole list once a focus. Left out: the unknown-symbol set, the broker block and the instrument cache. |
+| `src/core/realtime/useQuote.ts` | `77b8a83` | `src/core/realtime/useQuote.ts` | (Copied in task 3a.) The throttle's window runs on a monotonic clock (`performance.now`), and `QuoteTickerContext`: under a screen's ticker the hook asks the ticker to tell it, so the screen's tiles commit together, once per window. |
+| `src/core/realtime/useQuote.test.tsx` | `77b8a83` | `src/core/realtime/useQuote.test.tsx` | Test changed: new cases for a wall clock set back during a window, three tiles under one ticker (one commit per 250 ms window), and a tile that leaves while the window is open. |
+
+Written for the TV (not a copy):
+
+- `src/features/watchlist/Tile.tsx` (the phone's `src/features/watchlist/components/WatchRow.tsx`): a tile of four
+  lines and the day's range bar, its edge in the day's colour, `memo`'d and holding its own mode-2 quote.
+- `src/features/watchlist/ListTabs.tsx` (the phone's `src/features/watchlist/components/ListTabs.tsx`): the web's lists
+  as dense pills in a focus guide whose destination is the shown list's tab, with Try again at the row's end.
+- `src/features/watchlist/WatchlistScreen.tsx` (the phone's `src/features/watchlist/screens/WatchlistScreen.tsx`): the
+  windowed tiles, the focus kept by `EXCHANGE:SYMBOL` through refreshes, the shown list following the rested tab.
+- `src/features/watchlist/model.ts`, `copy.ts`, `layout.ts` and their tests `model.test.ts`, `layout.test.ts` and
+  `watchlist.test.tsx`; `src/features/chart/pick.ts`, `index.ts` and `pick.test.ts` (`pickForChart`, the chart's one
+  export to other features); `src/ui/tv/box.ts`; `src/core/realtime/ticker.ts` and `ticker.test.ts`; the route
+  `src/app/(app)/watchlist.tsx`.
+- TV files changed: `src/ui/tv/WindowedRows.tsx` (a first row a shrunk list no longer reaches is clamped),
+  `src/ui/tv/TvButton.tsx` and `src/ui/tokens.ts` (the dense pill, `densePill`, and `selected`),
+  `src/market/chart/sources.ts` and `marketOpen.ts` (a calendar read that fell back to the defaults is asked for
+  again at the sources' retry), `test/helpers/textWidth.ts` (Roboto's `,`, `(`, `)`, `%`, `+` and `:`, from the same
+  Roboto 2.001047 file), and `scripts/no-orders.test.mjs` (`src/features/watchlist` scanned).
+
+Not copied, on purpose: the phone's edit controls, sheets, search-to-add bar and index strip
+(`src/features/watchlist/components/EditControls.tsx`, `ListSheets.tsx`, `SearchAddBar.tsx`, `IndexStrip.tsx` and
+`indexStrip.ts`), its group headers and row model (`GroupHeader.tsx`, `rows.ts`): the TV only shows the web's lists.
+
+## The bottom row's Watchlist, and the watchlist in the search (milestone 3, task 5; nothing copied)
+
+Ruling M3-R1 ("Bottom row, left") and ruling M3-R2 (a watchlist pick keeps the grid, as M2-R22 has a search pick do).
+Nothing was copied from the phone. Only the TV's own parts changed: `ChartScreen.tsx` and `copy.ts` hold copied
+pieces (the page lifecycle and the sync line's sentences, in the milestone 2 rows above), and those pieces did not
+change. The phone needs none of this.
+
+Written for the TV (not a copy): `src/features/chart/ChartToolbar.tsx` (the row's leading `opens`, Watchlist first,
+entered from a bottom-row pane at Watchlist), `ChartScreen.tsx` (`openAway` for every screen over the chart, with the
+search's double press guard; Back from the watchlist with no pick gives Watchlist the focus), `TopBar.tsx` (its
+`onFocus` names the button, for the hint), `SearchScreen.tsx` (the shown web watchlist's first 50 symbols with nothing
+typed), `copy.ts` (`CHART_COPY.watchlist`, `TOOL_HINT`, `HINT_COPY.topBarOpen`, the row's hints with Left/Right,
+`SEARCH_COPY.fromWatchlist`, `SEARCH_HINT.fieldWatchlist`), and
+`src/features/watchlist/WatchlistScreen.tsx` (Back only while the screen is in front, and never latched: with nothing
+beneath, the chart's route replaces it; from task 4's review).
 
 ## The option chain's data: expiries, the chain poll and the live leg merge (milestone 3, task 7)
 

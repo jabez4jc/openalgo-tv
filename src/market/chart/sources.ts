@@ -19,6 +19,11 @@ export const SOURCES_RETRY_MS = 300_000
 export type ChartSources = {
   intervals: readonly string[]
   calendars: Record<string, CalendarSpecJson>
+  /**
+   * The calendars are the server's default hours because the read failed (they are read again
+   * SOURCES_RETRY_MS after it): a screen that keeps them asks again (useMarketOpen, Milestone 3).
+   */
+  calendarsFallback: boolean
 }
 
 type IntervalsData = Parameters<typeof chartIntervals>[0]
@@ -79,7 +84,11 @@ export function createChartSources(api: Pick<Api, 'call'>) {
         )
       }
       const [data, cal] = await Promise.all([intervals.value, calendars.value])
-      return { intervals: chartIntervals(data, polling), calendars: cal.calendars }
+      return {
+        intervals: chartIntervals(data, polling),
+        calendars: cal.calendars,
+        calendarsFallback: cal.source === 'defaults',
+      }
     },
   }
 }

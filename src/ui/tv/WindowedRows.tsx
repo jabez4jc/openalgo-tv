@@ -50,7 +50,10 @@ export function WindowedRows({
   renderRow,
 }: Props) {
   const inset = windowInset(itemWidth, rowHeight)
-  const { from, to } = mountedRows(firstRow, rowsShown, rowCount)
+  // A first row the list no longer reaches (a refresh shrank it before the caller moved its window)
+  // is clamped, so the rows the list has are mounted, never none (Milestone 3, task 4).
+  const first = Math.min(Math.max(firstRow, 0), Math.max(0, rowCount - rowsShown))
+  const { from, to } = mountedRows(first, rowsShown, rowCount)
   const height = 2 * inset.y + rowsShown * rowHeight + Math.max(0, rowsShown - 1) * gap
   const rows: ReactNode[] = []
   for (let row = from; row < to; row++) {
@@ -61,7 +64,7 @@ export function WindowedRows({
         style={[
           styles.row,
           {
-            top: inset.y + (row - firstRow) * (rowHeight + gap),
+            top: inset.y + (row - first) * (rowHeight + gap),
             left: inset.x,
             right: inset.x,
             height: rowHeight,

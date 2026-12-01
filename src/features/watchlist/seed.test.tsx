@@ -1,0 +1,152 @@
+// The watchlist's seed reads (Milestone 3, task 4, fix round 1; design 7.5's shared 5 a second):
+// a held Down reads once, for the rows it rests on, and a read whose rows all went, or whose screen
+// went, is dropped before it can hold up the chart's history. On a fake api, so only the seed's own
+// reads are counted (the screen test counts them with the feed's polls).
+import { act, renderHook } from '@testing-library/react-native'
+import type { ReactNode } from 'react'
+import { type Services, ServicesProvider } from '~/core/services/services'
+import type { WatchItem } from '~/core/watchlists/contract'
+import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
+import { SEED_REST_MS, useSeedMounted } from './seed'
+
+/** One `multiquotes` call: its keys, its signal, and its reply to give. */
+type Call = {
+  keys: string[]
+  signal: AbortSignal | undefined
+  answer: () => void
+  fail: () => void
+}
+
+const row = (r: number): WatchItem[] =>
+  [0, 1, 2].map((c) => ({ exchange: 'NSE', symbol: `S${String(r * 3 + c).padStart(3, '0')}` }))
+/** The rows mounted from `from` to `to` (exclusive). */
+const rows = (from: number, to: number): WatchItem[] =>
+  Array.from({ length: to - from }, (_, i) => row(from + i)).flat()
+const keysOf = (items: WatchItem[]) => items.map((i) => `${i.exchange}:${i.symbol}`)
+
+beforeEach(() => {
+  jest.useFakeTimers({ now: Date.UTC(2026, 11, 1, 5, 12, 13) })
+  keepExpectedLogs()
+})
+afterEach(() => {
+  jest.useRealTimers()
+  jest.restoreAllMocks()
+})
+
+async function setup(first: WatchItem[], active = true) {
+  const calls: Call[] = []
+  const seeded: string[] = []
+  const api = {
+    call: (
+      _id: string,
+      body: { symbols: { exchange: string; symbol: string }[] },
+      _schema: unknown,
+      o?: { signal?: AbortSignal },
+    ) =>
+      new Promise((resolve, reject) => {
+        const symbols = body.symbols
+        calls.push({
+          keys: symbols.map((s) => `${s.exchange}:${s.symbol}`),
+          signal: o?.signal,
+          answer: () => resolve(symbols.map((s) => ({ ...s, data: { ltp: 100, prev_close: 99 } }))),
+          fail: () => reject(new Error('down')),
+        })
+        o?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      }),
+  }
+  const store = { seed: (key: string) => seeded.push(key) }
+  const services = { api, store } as unknown as Services
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <ServicesProvider value={services}>{children}</ServicesProvider>
+  )
+  const h = await renderHook(
+    ({ items, on }: { items: WatchItem[]; on: boolean }) => useSeedMounted(items, on),
+    { initialProps: { items: first, on: active }, wrapper },
+  )
+  const pass = (ms: number) =>
+    act(async () => {
+      await jest.advanceTimersByTimeAsync(ms)
+    })
+  const show = (items: WatchItem[], on = true) => h.rerender({ items, on })
+  return { ...h, calls, seeded, pass, show }
+}
+
+test('the first rows read at once; moves under 200 ms apart wait for the rest and read once, for the rows the window rests on; a move after a rest reads at once', async () => {
+  const s = await setup(rows(0, 4))
+  expect(s.calls.map((c) => c.keys)).toEqual([keysOf(rows(0, 4))])
+  s.calls[0]?.answer()
+  await s.pass(1_000)
+  // Down held: the window moves a row every 60 ms, from rows 1 to 5 up to rows 60 to 64
+  for (let first = 1; first <= 60; first++) {
+    await s.show(rows(first, first + 5))
+    await s.pass(60)
+  }
+  // the first move after the rest read its new row at once; the rest waited
+  expect(s.calls.map((c) => c.keys)).toEqual([keysOf(rows(0, 4)), keysOf(rows(4, 6))])
+  await s.pass(SEED_REST_MS)
+  expect(s.calls).toHaveLength(3)
+  expect(s.calls[2]?.keys).toEqual(keysOf(rows(60, 65)))
+  s.calls[2]?.answer()
+  await s.pass(1_000)
+  // one Down after the rest: its new row is read at once
+  await s.show(rows(61, 66))
+  expect(s.calls).toHaveLength(4)
+  expect(s.calls[3]?.keys).toEqual(keysOf(row(65)))
+})
+
+test('a read none of whose rows is mounted any more is aborted, and those rows are read again when they mount again; a read still holding a mounted row is kept', async () => {
+  const s = await setup(rows(0, 2))
+  const first = s.calls[0] as Call
+  await s.pass(1_000)
+  // the window moves on by one row: the read still holds row 1, which is mounted
+  await s.show(rows(1, 3))
+  expect(first.signal?.aborted).toBe(false)
+  await s.pass(1_000)
+  const second = s.calls[1] as Call
+  expect(second.keys).toEqual(keysOf(row(2)))
+  // and on, past both rows of the first read and the row of the second
+  await s.show(rows(3, 5))
+  expect(first.signal?.aborted).toBe(true)
+  expect(second.signal?.aborted).toBe(true)
+  // an aborted read is no one's: nothing is seeded, nothing is logged
+  await s.pass(1_000)
+  expect(s.seeded).toEqual([])
+  // back up: rows 0 to 2 are read again
+  await s.show(rows(0, 3))
+  await s.pass(1_000)
+  expect(s.calls.at(-1)?.keys).toEqual(keysOf(rows(0, 3)))
+})
+
+test('leaving the front, or going, aborts every read still out and sends no more; back at the front the mounted rows read at once', async () => {
+  const s = await setup(rows(0, 4))
+  const first = s.calls[0] as Call
+  // a move that waits for the rest, and the screen leaves the front before it
+  await s.show(rows(1, 5))
+  await s.show(rows(1, 5), false)
+  expect(first.signal?.aborted).toBe(true)
+  await s.pass(5_000)
+  expect(s.calls).toHaveLength(1)
+  // back at the front: everything mounted is read again, at once
+  await s.show(rows(1, 5), true)
+  expect(s.calls).toHaveLength(2)
+  expect(s.calls[1]?.keys).toEqual(keysOf(rows(1, 5)))
+  // a move that waits for the rest, and the screen goes
+  await s.show(rows(2, 6))
+  await s.unmount()
+  expect(s.calls[1]?.signal?.aborted).toBe(true)
+  await s.pass(5_000)
+  expect(s.calls).toHaveLength(2)
+})
+
+test('a read that failed (not dropped) warns once and leaves its rows unseeded for their next mount', async () => {
+  const warned = expectLog('warn', /\[watchlist\] could not seed quotes/)
+  const s = await setup(rows(0, 1))
+  s.calls[0]?.fail()
+  await s.pass(1_000)
+  expect(warned).toHaveLength(1)
+  await s.show(rows(1, 2))
+  await s.pass(1_000)
+  await s.show(rows(0, 1))
+  await s.pass(1_000)
+  expect(s.calls.map((c) => c.keys)).toEqual([keysOf(row(0)), keysOf(row(1)), keysOf(row(0))])
+})

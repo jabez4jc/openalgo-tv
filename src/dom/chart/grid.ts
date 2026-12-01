@@ -190,6 +190,31 @@ function setOtherDrawings(grid: ChartGrid, drawings: GridInit['drawings']) {
 }
 
 /**
+ * The panes kept off screen, each with an id of its own (task 11b fix round 1, finding 1). The grid
+ * names a layout's new cells "p<n>" past the ids on screen only, and a pane brought back takes the
+ * new cell's id, so a cell can take the id of a pane still kept: that pane (or one whose id an
+ * earlier kept pane has, as a desk kept before this may) takes the first "p<n>" no pane has.
+ */
+function idsApart(
+  hidden: ReadonlyArray<{ [k: string]: JSONValue }>,
+  onScreen: readonly string[],
+): Array<{ [k: string]: JSONValue }> {
+  const seen = new Set(onScreen)
+  const taken = new Set([...onScreen, ...hidden.map((p) => String(p.id))])
+  return hidden.map((pane) => {
+    let id = String(pane.id)
+    if (seen.has(id)) {
+      let n = 0
+      while (taken.has(`p${n}`)) n++
+      id = `p${n}`
+      taken.add(id)
+    }
+    seen.add(id)
+    return id === pane.id ? pane : { ...pane, id }
+  })
+}
+
+/**
  * The panes the TV's desk kept off screen (task 11b), as this page can bring them back: filtered as
  * the workspace is (a study this TV cannot run, an interval the server no longer offers, a chart
  * type it lacks), each in no link group, at most MAX_GRID_PANES; none for anything else.
@@ -260,8 +285,16 @@ export function openGridPage(
   let gridLines: boolean | null = null
   // The snapshot due after the pane menu's last change.
   let snapshotTimer: ReturnType<typeof setTimeout> | null = null
-  // The panes a smaller layout took off the grid, kept to come back, the next first (task 11b).
+  // The panes a smaller layout took off the grid, kept to come back, the next first (task 11b),
+  // each with an id no cell on screen and no other kept pane has (`keepApart`).
   let hidden: Array<{ [k: string]: JSONValue }> = []
+  /** The kept panes' ids apart from the cells' once a layout or a workspace made cells. */
+  const keepApart = (g: ChartGrid) => {
+    hidden = idsApart(
+      hidden,
+      g.cells().map((cell) => cell.id),
+    )
+  }
   // A TV layout is laid out: the `layout` event waits for the panes it made (task 11b).
   let holding = 0
   let layoutDue = false
@@ -529,6 +562,8 @@ export function openGridPage(
     grid: () => grid,
     stillActive: (id) => send({ v: 1, kind: 'event', name: 'active', id }),
     made(cells, fill) {
+      // the cells the layout made may have taken the ids of panes still kept off screen
+      if (grid !== null && !grid.isDestroyed) keepApart(grid)
       if (gridLines !== null) applyGridLines(cells, gridLines)
       for (const cell of cells) {
         statuses.set(cell.id, { status: 'loading' })
@@ -672,6 +707,8 @@ export function openGridPage(
         })
       }
     }
+    // the panes the desk kept off screen apart from the cells the workspace made
+    keepApart(g)
     // The TV's grid lines over the web's workspace and settings, before any frame paints them.
     if (gridLines !== null) applyGridLines(g.cells(), gridLines)
     applyLive()

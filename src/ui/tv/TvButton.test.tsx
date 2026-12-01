@@ -5,7 +5,7 @@ import { fireEvent, render, screen } from '@testing-library/react-native'
 import { Animated, StyleSheet } from 'react-native'
 import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
 import { ThemeProvider } from '../theme'
-import { tokens } from '../tokens'
+import { densePill, spacing, tokens, type } from '../tokens'
 import { TvButton } from './TvButton'
 
 const flat = (el: { props: { style?: unknown } }) =>
@@ -137,4 +137,34 @@ test('shrink lets the pill give up width in a full row, its words on one line', 
   await render(<TvButton testID="b" label="BANKNIFTY29DEC2…" shrink onPress={() => {}} />)
   expect(flat(screen.getByTestId('b'))).toMatchObject({ flexShrink: 1, minWidth: 0 })
   expect(screen.getByText('BANKNIFTY29DEC2…').props.numberOfLines).toBe(1)
+})
+
+// Milestone 3, task 4: the watchlist's list tabs are dense pills (TV design 5.2's 36 dp tabs row).
+test('dense: a 36 dp pill with 16 sp words and 8 dp at the sides, the same fill, edge and ring (the token, defined once)', async () => {
+  expect(densePill).toEqual({ height: 36, fontSize: type.caption, paddingX: spacing.sm })
+  expect(densePill).toEqual({ height: 36, fontSize: 16, paddingX: 8 })
+  const c = tokens.dark
+  await render(<TvButton testID="b" label="Banks" dense onPress={() => {}} />)
+  expect(flat(screen.getByTestId('b'))).toMatchObject({
+    height: 36,
+    paddingHorizontal: 8,
+    borderRadius: 999,
+    borderWidth: 3,
+    backgroundColor: c.secondary,
+    borderColor: c.border,
+  })
+  expect(flat(screen.getByText('Banks')).fontSize).toBe(16)
+  await fireEvent(screen.getByTestId('b'), 'focus')
+  expect(flat(screen.getByTestId('b')).borderColor).toBe(c.primary)
+})
+
+test('selected (the list shown): bold words and a stronger edge at rest, and the focus ring over it when focused', async () => {
+  const c = tokens.dark
+  await render(<TvButton testID="b" label="Banks" dense selected onPress={() => {}} />)
+  expect(flat(screen.getByTestId('b')).borderColor).toBe(c.ring)
+  expect(flat(screen.getByText('Banks')).fontWeight).toBe('700')
+  await fireEvent(screen.getByTestId('b'), 'focus')
+  expect(flat(screen.getByTestId('b')).borderColor).toBe(c.primary)
+  await render(<TvButton testID="n" label="Nifty 50" dense onPress={() => {}} />)
+  expect(flat(screen.getByText('Nifty 50')).fontWeight).toBeUndefined()
 })

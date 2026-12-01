@@ -21,6 +21,8 @@
 //   Layout menu or a pane menu panel closed, or the remote's Menu key asked for the top bar. The
 //   flag is decided as the button is made (TvButton, fix round 1): a value button dimmed while the
 //   chart is built again and enabled at ready never takes the focus back out of the chart.
+// - `onFocus` names the button that took the focus, so the hint line is true for it (Milestone 3,
+//   task 5): the value buttons change what the pane shows, Layout and Settings open something.
 import { StyleSheet, View } from 'react-native'
 import { spacing } from '~/ui/tokens'
 import { TvButton } from '~/ui/tv/TvButton'
@@ -50,7 +52,7 @@ export function TopBar({
   /** The button that takes the focus, made again for each new `n` (0: none). */
   focus?: { item: TopItem; n: number }
   /** A button of the top bar took the focus. */
-  onFocus?: () => void
+  onFocus?: (item: TopItem) => void
   /** The symbol, for this pane. */
   onSymbol: (pane: string) => void
   /** The interval, chart type or Indicators, for this pane, opened at that panel. */
@@ -80,7 +82,7 @@ export function TopBar({
         testID="topbar-symbol"
         label={pane === null ? TOP_COPY.symbol : symbolLabel(pane.symbol)}
         disabled={off}
-        onFocus={onFocus}
+        onFocus={() => onFocus?.('symbol')}
         onPress={() => {
           if (!off && id !== null) onSymbol(id)
         }}
@@ -91,7 +93,7 @@ export function TopBar({
         testID="topbar-interval"
         label={pane === null ? TOP_COPY.interval : pane.interval}
         disabled={off}
-        onFocus={onFocus}
+        onFocus={() => onFocus?.('interval')}
         onPress={panel('interval', 'interval')}
       />
       <TvButton
@@ -101,7 +103,7 @@ export function TopBar({
         label={chartType ?? TOP_COPY.chartType}
         disabled={off}
         shrink
-        onFocus={onFocus}
+        onFocus={() => onFocus?.('chartType')}
         onPress={panel('chartType', 'chartType')}
       />
       <TvButton
@@ -110,7 +112,7 @@ export function TopBar({
         testID="topbar-indicators"
         label={TOP_COPY.indicators}
         disabled={off}
-        onFocus={onFocus}
+        onFocus={() => onFocus?.('indicators')}
         onPress={panel('indicators', 'indicators')}
       />
       <View style={styles.space} />
@@ -119,7 +121,7 @@ export function TopBar({
         preferred={preferred('layout')}
         testID="top-layout"
         label={CHART_COPY.layout}
-        onFocus={onFocus}
+        onFocus={() => onFocus?.('layout')}
         onPress={onLayout}
       />
       <TvButton
@@ -127,7 +129,7 @@ export function TopBar({
         preferred={preferred('settings')}
         testID="top-settings"
         label={CHART_COPY.settings}
-        onFocus={onFocus}
+        onFocus={() => onFocus?.('settings')}
         onPress={onSettings}
       />
     </View>

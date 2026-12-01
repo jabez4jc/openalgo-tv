@@ -3,13 +3,16 @@
 // advance widths (Android's system font; Google Fonts' Roboto 2.001047, 2048 units per em) for the
 // characters the chart's top bar shows, and the flexbox rule Yoga follows when a row overflows.
 // The TV draws at font scale 1.0 on a 960 x 540 dp screen (design 5), so 20 sp is 20 dp.
+// Milestone 3, task 4: `,`, `(`, `)`, `%`, `+` and `:` for the watchlist's prices, changes and
+// times, from the same font file.
 
-const CHARS = ' &-.0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz…'
+const CHARS = ' &-.0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz…,()%+:'
 const ADVANCE = [
   507, 1273, 565, 539, 1150, 1150, 1150, 1150, 1150, 1150, 1150, 1150, 1150, 1150, 1336, 1275, 1333,
   1343, 1164, 1132, 1395, 1460, 557, 1130, 1284, 1102, 1788, 1460, 1408, 1292, 1408, 1261, 1215,
   1222, 1328, 1303, 1817, 1284, 1230, 1226, 1114, 1149, 1072, 1155, 1085, 711, 1149, 1128, 497, 489,
   1038, 497, 1795, 1130, 1168, 1149, 1164, 693, 1056, 669, 1129, 992, 1539, 1015, 969, 1015, 1370,
+  402, 700, 712, 1500, 1161, 496,
 ]
 const UNITS_PER_EM = 2048
 

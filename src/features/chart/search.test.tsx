@@ -4,7 +4,9 @@
 // owner's request (2026-12-01, ruling M2-R21): the field has the first focus, and the TV keyboard's
 // own dictation, if it has one, only fills the field. It runs over the real services container and
 // a fake OpenAlgo, so the request the server gets is the one the app sends: the device token in its
-// header, never a key in its body.
+// header, never a key in its body. Milestone 3, task 5: with nothing typed, the search offers the
+// shown web watchlist's symbols (the screens' fake lists, driven by hand; loading unless a case
+// gives lists).
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native'
 import { BackHandler } from 'react-native'
 import SearchRoute from '~/app/(app)/search'
@@ -16,11 +18,18 @@ import {
   type Services,
   ServicesProvider,
 } from '~/core/services/services'
+import {
+  type WatchItem,
+  WatchlistsContext,
+  type WatchlistsView,
+  type WebList,
+} from '~/core/watchlists/contract'
 import type { Route, ScriptedRequest } from '../../../test/helpers/fakeFetch'
+import { type FakeWatchlists, fakeWatchlists } from '../../../test/helpers/fakeWatchlists'
 import { seedSignedIn } from '../../../test/helpers/signedIn'
 import { SEARCH_COPY, SEARCH_HINT } from './copy'
 import { EMPTY_GRID, useGridStore } from './gridStore'
-import { paneParam, SEARCH_DEBOUNCE_MS, searchHref } from './SearchScreen'
+import { paneParam, SEARCH_DEBOUNCE_MS, SEARCH_MAX_ROWS, searchHref } from './SearchScreen'
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() }
 const mockParams: { current: Record<string, string | undefined> } = { current: {} }
@@ -58,7 +67,14 @@ const pass = (ms: number) =>
 /** A request goes out and its reply lands (the read lane may wait a moment for its bucket). */
 const answered = () => pass(1_000)
 
-async function open(o: { routes?: Record<string, Route>; params?: Record<string, string> } = {}) {
+async function open(
+  o: {
+    routes?: Record<string, Route>
+    params?: Record<string, string>
+    /** The web's watchlists the search sees: still loading unless a case gives lists. */
+    watchlists?: FakeWatchlists
+  } = {},
+) {
   const s = await seedSignedIn({ routes: { 'POST /api/v1/search': SEARCH, ...o.routes } })
   calls = s.fake.fetch.calls
   const svc = createServices(s.profile, { ...s.platform, onSignedOut: () => {} })
@@ -69,7 +85,9 @@ async function open(o: { routes?: Record<string, Route>; params?: Record<string,
   mockParams.current = { pane: 'p1', ...o.params }
   await render(
     <ServicesProvider value={svc}>
-      <SearchRoute />
+      <WatchlistsContext.Provider value={o.watchlists ?? fakeWatchlists()}>
+        <SearchRoute />
+      </WatchlistsContext.Provider>
     </ServicesProvider>,
   )
   await pass(10)
@@ -244,14 +262,27 @@ test('the field has the first focus and its hint; there is no microphone, and a 
 })
 
 test('the search says nothing about speaking: its words and hints are for typing only (ruling M2-R21)', () => {
-  expect(Object.keys(SEARCH_HINT).sort()).toEqual(['field', 'fieldResults', 'list', 'retry'])
-  expect(Object.keys(SEARCH_COPY).sort()).toEqual(['empty', 'failed', 'field', 'retry'])
+  expect(Object.keys(SEARCH_HINT).sort()).toEqual([
+    'field',
+    'fieldResults',
+    'fieldWatchlist',
+    'list',
+    'retry',
+  ])
+  expect(Object.keys(SEARCH_COPY).sort()).toEqual([
+    'empty',
+    'failed',
+    'field',
+    'fromWatchlist',
+    'retry',
+  ])
   const words = [
     ...Object.values(SEARCH_HINT),
     SEARCH_COPY.field,
     SEARCH_COPY.retry,
     SEARCH_COPY.failed,
     SEARCH_COPY.empty('RELIANCE'),
+    SEARCH_COPY.fromWatchlist('Banks'),
   ]
   for (const w of words) expect(w).not.toMatch(/speak|say|voice|heard|microphone|google/i)
 })
@@ -347,4 +378,145 @@ test('after Retry the focus goes to the first result, or to the field when nothi
   expect(screen.getByTestId('search-field')).not.toBe(field)
   expect(preferred('search-field')).toBe(true)
   expect(screen.getByTestId('search-field').props.value).toBe('zzz')
+})
+
+describe('the watchlist in the search (Milestone 3, task 5; TV design 5.3)', () => {
+  const at = (exchange: string, symbol: string): WatchItem => ({ exchange, symbol })
+  const list = (id: string, name: string, items: WatchItem[]): WebList => ({ id, name, items })
+  const BANKS = list('banks', 'Banks', [
+    at('NSE', 'HDFCBANK'),
+    at('NSE', 'ICICIBANK'),
+    at('NSE', 'SBIN'),
+    at('NFO', 'NIFTY02DEC2626000CE'),
+  ])
+  const NIFTY50 = list('n50', 'Nifty 50', [at('NSE', 'RELIANCE'), at('NSE', 'INFY')])
+  const LATER = list('later', 'Later', [])
+  const BIG = list(
+    'big',
+    'All',
+    Array.from({ length: 250 }, (_, i) => at('NSE', `S${String(i).padStart(3, '0')}`)),
+  )
+  const web = (lists: WebList[]): WatchlistsView => ({
+    kind: 'lists',
+    source: 'web',
+    lists,
+    note: null,
+  })
+  const heading = () => screen.queryByTestId('search-watchlist')
+
+  test("with the field empty, the shown list's symbols are rows under 'From your watchlist: Banks', and the field's hint is 'Type a symbol · Down: your watchlist'", async () => {
+    await open({ watchlists: fakeWatchlists(web([NIFTY50, BANKS]), 'banks') })
+    expect(text('search-watchlist')).toBe('From your watchlist: Banks')
+    expect(SEARCH_COPY.fromWatchlist('Banks')).toBe('From your watchlist: Banks')
+    // drawn as the rows found are, in the list's order
+    expect(rows()).toEqual([
+      'search-row-NSE-HDFCBANK',
+      'search-row-NSE-ICICIBANK',
+      'search-row-NSE-SBIN',
+      'search-row-NFO-NIFTY02DEC2626000CE',
+    ])
+    expect(text('search-row-NSE-HDFCBANK')).toBe('HDFCBANK · NSE')
+    // the field keeps the first focus, and no row asks for it
+    expect(preferred('search-field')).toBe(true)
+    expect(rows().filter(preferred)).toEqual([])
+    expect(hint()).toBe(SEARCH_HINT.fieldWatchlist)
+    expect(SEARCH_HINT.fieldWatchlist).toBe('Type a symbol · Down: your watchlist')
+    // on a row: the list's hint
+    await focus('search-row-NSE-SBIN')
+    expect(hint()).toBe(SEARCH_HINT.list)
+    // nothing was searched for them
+    expect(searches()).toEqual([])
+  })
+
+  test('with no list shown (none chosen yet) the first list is offered; while the lists load, nothing is', async () => {
+    const fake = fakeWatchlists()
+    await open({ watchlists: fake })
+    expect(heading()).toBeNull()
+    expect(rows()).toEqual([])
+    expect(hint()).toBe(SEARCH_HINT.field)
+    await act(async () => fake.set(web([NIFTY50, BANKS])))
+    await pass(20)
+    expect(text('search-watchlist')).toBe('From your watchlist: Nifty 50')
+    expect(rows()).toEqual(['search-row-NSE-RELIANCE', 'search-row-NSE-INFY'])
+    expect(hint()).toBe(SEARCH_HINT.fieldWatchlist)
+    // the trader shows another list on the watchlist: the search follows it
+    await act(async () => fake.setShown('banks'))
+    await pass(20)
+    expect(text('search-watchlist')).toBe('From your watchlist: Banks')
+  })
+
+  test("with the shown list empty: no 'From your watchlist' heading, and the hint is 'Type a symbol · Back: return to chart'", async () => {
+    await open({ watchlists: fakeWatchlists(web([NIFTY50, LATER]), 'later') })
+    expect(heading()).toBeNull()
+    expect(rows()).toEqual([])
+    expect(hint()).toBe(SEARCH_HINT.field)
+    expect(SEARCH_HINT.field).toBe('Type a symbol · Back: return to chart')
+  })
+
+  test('a 250-symbol list offers its first 50 rows, and no more are mounted', async () => {
+    await open({ watchlists: fakeWatchlists(web([BIG]), 'big') })
+    expect(SEARCH_MAX_ROWS).toBe(50)
+    expect(rows()).toHaveLength(SEARCH_MAX_ROWS)
+    expect(rows()[0]).toBe('search-row-NSE-S000')
+    expect(rows().at(-1)).toBe('search-row-NSE-S049')
+    expect(screen.queryByTestId('search-row-NSE-S050')).toBeNull()
+    expect(text('search-watchlist')).toBe('From your watchlist: All')
+  })
+
+  test('a watchlist row picks for that pane', async () => {
+    await open({
+      params: { pane: 'p3' },
+      watchlists: fakeWatchlists(web([BANKS]), 'banks'),
+    })
+    await focus('search-row-NFO-NIFTY02DEC2626000CE')
+    await fireEvent.press(screen.getByTestId('search-row-NFO-NIFTY02DEC2626000CE'))
+    await fireEvent.press(screen.getByTestId('search-row-NFO-NIFTY02DEC2626000CE'))
+    await pass(20)
+    expect(useGridStore.getState().pick).toEqual({
+      inst: { exchange: 'NFO', symbol: 'NIFTY02DEC2626000CE' },
+      pane: 'p3',
+    })
+    // once, as a found row
+    expect(mockRouter.back).toHaveBeenCalledTimes(1)
+    expect(searches()).toEqual([])
+  })
+
+  test('typing replaces the rows; clearing the field brings them back', async () => {
+    await open({ watchlists: fakeWatchlists(web([BANKS]), 'banks') })
+    expect(rows()).toHaveLength(4)
+    await focus('search-field')
+    await type('reli')
+    // typed words: the watchlist goes at once, and the rows found take its place
+    expect(heading()).toBeNull()
+    expect(rows()).toEqual([])
+    expect(hint()).toBe(SEARCH_HINT.field)
+    await pass(SEARCH_DEBOUNCE_MS)
+    await answered()
+    expect(rows()).toEqual([
+      'search-row-NSE-RELIANCE',
+      'search-row-BSE-RELIANCE',
+      'search-row-NSE-RELINFRA',
+    ])
+    expect(heading()).toBeNull()
+    expect(hint()).toBe(SEARCH_HINT.fieldResults)
+    // words that find nothing: no watchlist under the sentence
+    await type('zzz')
+    await pass(SEARCH_DEBOUNCE_MS)
+    await answered()
+    expect(text('search-empty')).toBe('No symbols match zzz')
+    expect(rows()).toEqual([])
+    // the field cleared: the watchlist is back at once, and nothing more is searched
+    await type('')
+    expect(text('search-watchlist')).toBe('From your watchlist: Banks')
+    expect(rows()).toHaveLength(4)
+    expect(screen.queryByTestId('search-empty')).toBeNull()
+    expect(hint()).toBe(SEARCH_HINT.fieldWatchlist)
+    await pass(SEARCH_DEBOUNCE_MS)
+    await answered()
+    expect(rows()).toHaveLength(4)
+    expect(searches()).toEqual([{ query: 'reli' }, { query: 'zzz' }])
+    // spaces only are nothing typed
+    await type('   ')
+    expect(rows()).toHaveLength(4)
+  })
 })

@@ -7,9 +7,10 @@ import { useEffect } from 'react'
 import type { z } from 'zod'
 import { type Services, ServicesProvider } from '~/core/services/services'
 import type { CalendarSpecJson } from '~/dom/bridge/protocol'
+import { keepExpectedLogs } from '../../../test/helpers/consoleLogs'
 import { IST_OFFSET_MS } from './calendar'
 import { isMarketOpen, MARKET_OPEN_RECHECK_MS, useMarketOpen } from './marketOpen'
-import { chartSourcesFor } from './sources'
+import { chartSourcesFor, SOURCES_RETRY_MS } from './sources'
 
 jest.mock('~/core/realtime/useScreenActive', () => ({ useScreenActive: jest.fn(() => true) }))
 
@@ -57,9 +58,13 @@ const timings = (date: string) => {
 
 type Held = { release: () => void }
 
-/** The calendar routes behind the API; `hold` keeps market/timings out until released. */
-function fakeApi(o: { hold?: boolean } = {}) {
+/**
+ * The calendar routes behind the API; `hold` keeps market/timings out until released, and
+ * `failFirst` gives the first market/holidays read no answer (the defaults stand then).
+ */
+function fakeApi(o: { hold?: boolean; failFirst?: boolean } = {}) {
   const calls: { id: string; body: Record<string, unknown> }[] = []
+  let unanswered = o.failFirst === true
   let release = () => {}
   const gate = o.hold
     ? new Promise<void>((r) => {
@@ -70,6 +75,10 @@ function fakeApi(o: { hold?: boolean } = {}) {
     async call<T>(id: string, body: Record<string, unknown>, schema: z.ZodType<T>): Promise<T> {
       calls.push({ id, body })
       if (id === 'market/holidays') {
+        if (unanswered) {
+          unanswered = false
+          throw new Error('no answer')
+        }
         return schema.parse({ status: 'success', data: HOLIDAYS[Number(body.year)] ?? [] })
       }
       if (id === 'market/timings') {
@@ -94,7 +103,10 @@ async function serverCalendars(): Promise<Record<string, CalendarSpecJson>> {
 }
 
 beforeEach(() => jest.useFakeTimers({ now: NOW }))
-afterEach(() => jest.useRealTimers())
+afterEach(() => {
+  jest.useRealTimers()
+  jest.restoreAllMocks()
+})
 
 describe('isMarketOpen', () => {
   test('NSE at 18:00 IST is closed; MCX at 18:00 IST is open; MCX_INDEX follows MCX', async () => {
@@ -181,6 +193,38 @@ describe('useMarketOpen', () => {
     expect(seen.at(-1)).toBe(false)
     // the calendars were read once for the whole mount
     expect(f.calls.filter((c) => c.id === 'market/timings')).toHaveLength(1)
+  })
+
+  test("a first read that fell back to the defaults is read again at the sources' retry (5 minutes), and the server's calendars answer from then on (Milestone 3, task 4)", async () => {
+    // the NSE holiday: the defaults say open, the server's calendar says closed
+    jest.setSystemTime(HOLIDAY)
+    keepExpectedLogs({ info: /\[chart\] calendar read failed: defaults/ })
+    const f = fakeApi({ failFirst: true })
+    const seen: boolean[] = []
+    await render(
+      <ServicesProvider value={servicesWith(f.api)}>
+        <Probe exchange="NSE" seen={seen} />
+      </ServicesProvider>,
+    )
+    await settle()
+    const holidays = () => f.calls.filter((c) => c.id === 'market/holidays').length
+    const first = holidays()
+    expect(first).toBeGreaterThanOrEqual(1)
+    expect(seen.at(-1)).toBe(true)
+    // the rechecks within the retry ask again, and the sources answer with the defaults they hold
+    await advance(SOURCES_RETRY_MS - MARKET_OPEN_RECHECK_MS)
+    expect(holidays()).toBe(first)
+    expect(seen.at(-1)).toBe(true)
+    // the recheck at the retry reads them again: the holiday closes the NSE
+    await advance(MARKET_OPEN_RECHECK_MS)
+    expect(holidays()).toBeGreaterThan(first)
+    expect(seen.at(-1)).toBe(false)
+    // a good read is not asked for again
+    const timings = f.calls.filter((c) => c.id === 'market/timings').length
+    const after = holidays()
+    await advance(20 * MARKET_OPEN_RECHECK_MS)
+    expect(holidays()).toBe(after)
+    expect(f.calls.filter((c) => c.id === 'market/timings')).toHaveLength(timings)
   })
 
   test('it re-renders only when the answer changes, rechecking every 60,000 ms', async () => {

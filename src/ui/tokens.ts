@@ -71,3 +71,10 @@ export const type = { title: 34, heading: 26, body: 20, caption: 16, code: 44 } 
 
 /** The focus ring: 3 dp, and the focused element grows to 1.05 over 150 ms (design 5.0). */
 export const focus = { ringWidth: 3, scale: 1.05, growMs: 150 } as const
+
+/**
+ * The dense pill (Milestone 3): a TvButton in a row that holds many, such as the watchlist's list
+ * tabs. 36 dp high, caption-size words and 8 dp at the sides, with the app's resting fill, edge and
+ * focus ring (TvButton's `dense`).
+ */
+export const densePill = { height: 36, fontSize: type.caption, paddingX: spacing.sm } as const

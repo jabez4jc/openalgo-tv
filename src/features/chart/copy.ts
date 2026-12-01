@@ -20,6 +20,8 @@ export const CHART_COPY = {
   reload: 'Reload',
   settings: 'Settings',
   layout: 'Layout',
+  /** The bottom row's first button (Milestone 3, ruling M3-R1): the web's watchlists. */
+  watchlist: 'Watchlist',
   /** The Layout menu's mark on the layout on screen. */
   current: 'Current',
   /** A web layout larger than the grid's cap (TV design 7). */
@@ -62,13 +64,17 @@ export function gridHint(row: { top: boolean; bottom: boolean }): string {
  * M2-R18's. Each is true for where the focus is (task 9a): the grid's for a pane in a single row
  * (gridHint for the others), the loading cover's, the pane notice's Reload, the line under the top
  * bar's Sync now, a page that cannot be shown (Reload, and the top bar over it), and inside the
- * pane menu (each panel and each kind of setting).
+ * pane menu (each panel and each kind of setting). Milestone 3, task 5: Left and Right move along
+ * the bottom row, so its hints say so; the top bar's Layout and Settings open something, so theirs
+ * says "OK: open" (design 5.3), where its value buttons say "OK: change".
  */
 export const HINT_COPY = {
   grid: gridHint({ top: true, bottom: true }),
   pane: PANE_HINT,
-  toolbar: 'OK: apply · Up: back to the chart',
+  toolbar: 'OK: apply · Left/Right: move · Up: back to the chart',
   topBar: 'OK: change · Left/Right: move · Down: chart',
+  /** The top bar's Layout and Settings: a menu and a screen. */
+  topBarOpen: 'OK: open · Left/Right: move · Down: chart',
   cover: 'The chart is loading · Up: top bar',
   reload: 'OK: reload · Up: top bar · Down: chart',
   syncNow: 'OK: sync now · Up: top bar · Down: chart',
@@ -215,6 +221,8 @@ export const SEARCH_COPY = {
   empty: (query: string) => `No symbols match ${query}`,
   /** A search that failed with no sentence of the server's. */
   failed: 'The search did not work. Try again.',
+  /** Over the shown web watchlist's rows, with nothing typed (Milestone 3, task 5). */
+  fromWatchlist: (name: string) => `From your watchlist: ${name}`,
 } as const
 
 /** The symbol search's hint line, true for where the focus is (ruling M2-R16 item 2). */
@@ -222,6 +230,8 @@ export const SEARCH_HINT = {
   /** The field with nothing found below it: Down goes nowhere (task 10, C11). */
   field: 'Type a symbol · Back: return to chart',
   fieldResults: 'Type a symbol · Down: results',
+  /** The field with nothing typed, over the shown watchlist's rows (Milestone 3, task 5). */
+  fieldWatchlist: 'Type a symbol · Down: your watchlist',
   list: 'OK: open chart · Back: return to chart',
   retry: 'OK: try again · Back: return to chart',
 } as const
@@ -250,6 +260,14 @@ export const TOOL_COPY = {
   zoomOut: 'Zoom out',
   reset: 'Reset view',
   gridLines: (on: boolean) => `Grid lines: ${on ? 'On' : 'Off'}`,
+} as const
+
+/**
+ * The bottom row's hint on a button that opens a screen (Milestone 3, task 5; ruling M3-R1): the
+ * Watchlist at its left. The tools beside it say `HINT_COPY.toolbar`.
+ */
+export const TOOL_HINT = {
+  open: 'OK: open · Left/Right: move · Up: back to the chart',
 } as const
 
 /** The Layout menu's names (owner, 2026-11-30). */

@@ -2878,3 +2878,89 @@ test("the panes a desk kept off screen come with grid.init and come back on a la
   expect(isGridCommand({ op: 'snapshot' })).toBe(true)
   expect(page.errors()).toEqual([])
 })
+
+// ── a pane kept off screen keeps an id of its own (task 11b fix round 1, finding 1) ──────────
+
+/** The last snapshot's pane ids on screen and off it. */
+function lastIds(page: Awaited<ReturnType<typeof mountGrid>>) {
+  const at = page.events().findLast((e) => e.name === 'snapshot') as
+    | { workspace: { panes: Obj[] }; hidden?: Obj[] }
+    | undefined
+  return {
+    shown: (at?.workspace.panes ?? []).map((p) => String(p.id)),
+    hidden: (at?.hidden ?? []).map((p) => [String(p.id), p.symbol, p.chartType]),
+  }
+}
+
+test('focus p1, 1 x 1, then 2 side by side: the grid names its new cell p2 while BANKNIFTY (p2) is kept off screen; the kept pane takes an id no other pane has, and 2 x 2 shows all four', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fourPaneInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  // a TV change on p2: the pane that must not be lost
+  page.push(GRID_TOPICS.command, { op: 'chartType', pane: 'p2', chartType: 'line' })
+  page.push(GRID_TOPICS.command, { op: 'addStudy', pane: 'p2', indicatorId: 'supertrend' })
+  const banknifty = shows(page)[2]
+  expect(banknifty).toEqual(['BANKNIFTY', '5m', 'line', ['supertrend']])
+  page.push(GRID_TOPICS.command, { op: 'focus', pane: 'p1' })
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '1x1' })
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '1x2' })
+  // the new cell took the id p2 and shows NIFTY (p0's, the latest to go)
+  expect(
+    page
+      .grid()
+      .cells()
+      .map((c) => [c.id, c.widget.symbol()]),
+  ).toEqual([
+    ['p1', 'INFY'],
+    ['p2', 'NIFTY'],
+  ])
+  page.push(GRID_TOPICS.command, { op: 'snapshot' } as JSONValue)
+  const { shown, hidden } = lastIds(page)
+  expect(shown).toEqual(['p1', 'p2'])
+  expect(hidden.map((h) => h.slice(1))).toEqual([
+    ['BANKNIFTY', 'line'],
+    ['RELIANCE', 'candlestick'],
+  ])
+  // no pane off screen has the id of one on screen, or of another off screen
+  const all = [...shown, ...hidden.map((h) => h[0] as string)]
+  expect(new Set(all).size).toBe(all.length)
+  // and a larger layout shows all four, BANKNIFTY as the TV left it
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '2x2' })
+  expect(shows(page).map((s) => s[0])).toEqual(['INFY', 'NIFTY', 'BANKNIFTY', 'RELIANCE'])
+  expect(shows(page)[2]).toEqual(banknifty)
+  expect(page.errors()).toEqual([])
+}, 20_000)
+
+test('a desk kept before the fix, whose pane off screen has the id of one on screen, comes back with an id of its own', async () => {
+  const init = fourPaneInit()
+  const ws = clone(init.workspace) as Obj & { panes: Obj[]; layout: Obj }
+  const [p0, p1, p2] = ws.panes as [Obj, Obj, Obj]
+  const one = {
+    ...ws,
+    panes: [p0],
+    layout: {
+      rows: 1,
+      columns: 1,
+      slots: [{ paneId: 'p0', row: 0, column: 0, rowSpan: 1, columnSpan: 1 }],
+      preset: '1x1',
+      rowWeights: [1],
+      columnWeights: [1],
+    },
+    activePaneId: 'p0',
+  }
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, {
+    ...init,
+    source: 'tv',
+    workspace: one,
+    hidden: [{ ...p2, id: 'p0' }, p1, { ...p1, id: 'p1', symbol: 'TCS' }],
+  } as unknown as JSONValue)
+  await waitFor(page.ready)
+  page.push(GRID_TOPICS.command, { op: 'snapshot' } as JSONValue)
+  const { shown, hidden } = lastIds(page)
+  expect(shown).toEqual(['p0'])
+  expect(hidden.map((h) => h[1])).toEqual(['BANKNIFTY', 'INFY', 'TCS'])
+  const all = [...shown, ...hidden.map((h) => h[0] as string)]
+  expect(new Set(all).size).toBe(all.length)
+  expect(page.errors()).toEqual([])
+})

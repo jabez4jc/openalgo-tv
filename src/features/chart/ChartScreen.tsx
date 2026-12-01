@@ -59,7 +59,19 @@
 // - Picking the symbol a pane already shows opens that pane, and is no change (C9).
 // - A quick double press on the symbol opens one search (C6): a second open within
 //   SEARCH_OPEN_GUARD_MS, while the search has not come to the front, is nothing.
-import { useRouter } from 'expo-router'
+//
+// Milestone 3, task 5 (rulings M3-R1, M3-R2; TV design 5.3):
+// - The bottom row starts with Watchlist (ChartToolbar's `opens`; task 8 adds Option chain beside
+//   it). It opens `/watchlist` over the chart through `openAway`, which every screen the chart
+//   opens goes through, with the search's double press guard (SEARCH_OPEN_GUARD_MS). Back from it
+//   with no pick gives the focus back to Watchlist (`focusTool`), as Back from the search gives it
+//   to the symbol or the pane.
+// - A symbol picked on the watchlist (`pickForChart`, no pane named) goes into the active pane by
+//   the search's own path: the grid stays as it was, the focus on that pane, and it is the TV's
+//   change once shown (ruling M3-R2, as ruling M2-R22 for the search).
+// - The hint line is true on the row: "OK: open" on Watchlist, "OK: apply" on the tools, both with
+//   Left/Right; and in the top bar "OK: open" on Layout and Settings, "OK: change" on the rest.
+import { type Href, useRouter } from 'expo-router'
 import { type JSX, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BackHandler,
@@ -77,10 +89,10 @@ import { useTheme } from '~/ui/theme'
 import { spacing } from '~/ui/tokens'
 import { Screen } from '~/ui/tv/Screen'
 import { TvButton } from '~/ui/tv/TvButton'
-import { ChartToolbar } from './ChartToolbar'
+import { ChartToolbar, type OpenButton, type ToolItem, type ToolOpen } from './ChartToolbar'
 import { whenShown } from './changes'
 import { type GridControls, GridControlsContext } from './controls'
-import { CHART_COPY, gridHint, HINT_COPY, REFUSED_COPY, TIMEOUT_COPY } from './copy'
+import { CHART_COPY, gridHint, HINT_COPY, REFUSED_COPY, TIMEOUT_COPY, TOOL_HINT } from './copy'
 import { GridDom } from './entry'
 import { type GridState, homePane, targetPane, useGridStore } from './gridStore'
 import { LayoutMenu } from './LayoutMenu'
@@ -125,16 +137,32 @@ export const MENU_CLOSE_WAIT_MS = 300
 export const REFUSED_MS = 4_000
 
 /**
- * How long a search just asked for holds off another (task 10, C6): long enough for a quick double
- * press, short enough that a push that never brought the search to the front costs nothing.
+ * How long a screen just asked for holds off another (task 10, C6): long enough for a quick double
+ * press, short enough that a push that never brought the screen to the front costs nothing. Every
+ * screen the chart opens over itself has it (Milestone 3, task 5).
  */
 export const SEARCH_OPEN_GUARD_MS = 1_000
 
-/** Where the symbol search was opened from: the focus goes back there when it closes. */
-type SearchFrom = 'symbol' | 'pane'
+/** The watchlist's route (Milestone 3, task 4). */
+const WATCHLIST_HREF = '/watchlist' as Href
 
-/** Where the focus is, besides what the remote tracks: the hint line says what each one does. */
-type Spot = 'cover' | 'reload' | 'syncNow' | 'failedReload' | null
+/**
+ * Where a screen over the chart was opened from: the focus goes back there when it closes with no
+ * pick. The symbol search from the top bar's symbol or a pane's menu; the watchlist and the option
+ * chain from their buttons on the bottom row (ruling M3-R1).
+ */
+type AwayFrom = 'symbol' | 'pane' | ToolOpen
+
+/**
+ * Where the focus is, besides what the remote tracks: the hint line says what each one does.
+ * `open` is a button that opens something: the top bar's Layout and Settings, the row's Watchlist.
+ */
+type Spot = 'cover' | 'reload' | 'syncNow' | 'failedReload' | 'open' | null
+
+/** The top bar's buttons that open a menu or a screen, rather than change what the pane shows. */
+const TOP_OPENS: ReadonlySet<TopItem> = new Set<TopItem>(['layout', 'settings'])
+/** The bottom row's buttons that open a screen over the chart. */
+const TOOL_OPENS: ReadonlySet<ToolItem> = new Set<ToolItem>(['watchlist', 'optionChain'])
 
 /** A pane's place in the grid: the top row, the bottom row (a single row is both). */
 function rowOf(s: Pick<GridState, 'cells' | 'maximized'>, pane: string | null) {
@@ -168,6 +196,12 @@ export function ChartScreen(): JSX.Element {
     n: 0,
   })
   const focusTop = useCallback((item: TopItem) => setTopFocus((f) => ({ item, n: f.n + 1 })), [])
+  /** A bottom row button that opens a screen takes the focus (back from its screen, no pick). */
+  const [toolFocus, setToolFocus] = useState<{ item: ToolOpen; n: number }>({
+    item: 'watchlist',
+    n: 0,
+  })
+  const focusTool = useCallback((item: ToolOpen) => setToolFocus((f) => ({ item, n: f.n + 1 })), [])
   /**
    * The pane notice went while its Reload had the focus, or Up or Back from the top bar or the
    * chart tools, or the pane menu closed: the active pane (or the entered one) takes it back.
@@ -203,6 +237,8 @@ export function ChartScreen(): JSX.Element {
   const syncLine = useSyncLine()
   const lineShown = ready && !notice && syncLine !== null
   const shown = page.phase === 'loading' || ready
+  const shownRef = useRef(shown)
+  shownRef.current = shown
   // A TV left on all day: no screensaver over the chart while it is in front (task 10), and only
   // while a chart shows: over a page that cannot be shown the screensaver and sleep may come
   // (final review, task 10 carry).
@@ -257,26 +293,39 @@ export function ChartScreen(): JSX.Element {
 
   useEffect(() => (sync ? sync.chartMounted() : undefined), [sync])
 
-  // ── the symbol search (task 9b) ──
-  /** The search is over the chart, opened from here; null otherwise. */
-  const searchFrom = useRef<SearchFrom | null>(null)
-  /** When a search was last asked for, until the chart leaves the front for it (C6). */
-  const searchAsked = useRef(Number.NEGATIVE_INFINITY)
-  const openSearch = useCallback(
-    (pane: string, from: SearchFrom) => {
+  // ── the screens over the chart: the symbol search (task 9b), the watchlist (Milestone 3) ──
+  /** A screen is over the chart, opened from here; null otherwise. */
+  const awayFrom = useRef<AwayFrom | null>(null)
+  /** When a screen was last asked for, until the chart leaves the front for it (C6). */
+  const awayAsked = useRef(Number.NEGATIVE_INFINITY)
+  const openAway = useCallback(
+    (href: Href, from: AwayFrom) => {
       const now = Date.now()
-      if (now - searchAsked.current < SEARCH_OPEN_GUARD_MS) return
-      searchAsked.current = now
-      searchFrom.current = from
-      router.push(searchHref(pane))
+      if (now - awayAsked.current < SEARCH_OPEN_GUARD_MS) return
+      awayAsked.current = now
+      awayFrom.current = from
+      router.push(href)
     },
     [router],
   )
-  // the search in front: the next press opens it again once the chart is back
+  // a screen in front: the next press opens one again once the chart is back
   useEffect(() => {
-    if (!active) searchAsked.current = Number.NEGATIVE_INFINITY
+    if (!active) awayAsked.current = Number.NEGATIVE_INFINITY
   }, [active])
-  // A symbol picked in the search: into its pane once the chart is in front and ready.
+  /** The bottom row's buttons that open a screen, left to right (ruling M3-R1). */
+  const opens = useMemo<readonly OpenButton[]>(
+    () => [
+      {
+        item: 'watchlist',
+        testID: 'tool-watchlist',
+        label: CHART_COPY.watchlist,
+        onPress: () => openAway(WATCHLIST_HREF, 'watchlist'),
+      },
+    ],
+    [openAway],
+  )
+  // A symbol picked in the search or on the watchlist: into its pane (the active one when it names
+  // none) once the chart is in front and ready.
   const pick = useGridStore((s) => s.pick)
   const post = page.post
   const markTvChange = page.markTvChange
@@ -284,7 +333,7 @@ export function ChartScreen(): JSX.Element {
     if (pick === null || !active || !ready) return
     const s = useGridStore.getState()
     s.setPick(null)
-    searchFrom.current = null
+    awayFrom.current = null
     const pane = pick.pane !== null && s.order.includes(pick.pane) ? pick.pane : targetPane(s)
     if (pane === null) return
     const { inst } = pick
@@ -302,18 +351,21 @@ export function ChartScreen(): JSX.Element {
     leavePane()
     paneFocusBack()
   }, [pick, active, ready, post, markTvChange, leavePane, paneFocusBack])
-  // Back from the search with no pick: the focus where the search was opened from.
+  // Back from a screen with no pick: the focus where it was opened from. The row's buttons are
+  // there while a chart shows; over a page that cannot be shown, Reload takes it.
   const wasActive = useRef(active)
   useEffect(() => {
     const was = wasActive.current
     wasActive.current = active
     if (was || !active) return
-    const from = searchFrom.current
-    searchFrom.current = null
+    const from = awayFrom.current
+    awayFrom.current = null
     if (from === null || useGridStore.getState().pick !== null) return
     if (from === 'symbol') focusTop('symbol')
-    else paneFocusBack()
-  }, [active, focusTop, paneFocusBack])
+    else if (from === 'pane') paneFocusBack()
+    else if (shownRef.current) focusTool(from)
+    else setReloadFocus((n) => n + 1)
+  }, [active, focusTop, paneFocusBack, focusTool])
   const said = useGridStore((s) => s.said)
 
   // A page that cannot be shown: Back from the top bar returns to Reload; from Reload it is the
@@ -405,11 +457,14 @@ export function ChartScreen(): JSX.Element {
   }, [])
   // Where the focus went: the remote's mode, and the spot the hint line names.
   const { topBarFocus, paneFocus: onPaneFocus, toolbarFocus, coverFocus } = remote
-  const onTopFocus = useCallback(() => {
-    if (!outside()) return
-    setSpot(null)
-    topBarFocus()
-  }, [outside, topBarFocus])
+  const onTopFocus = useCallback(
+    (item: TopItem) => {
+      if (!outside()) return
+      setSpot(TOP_OPENS.has(item) ? 'open' : null)
+      topBarFocus()
+    },
+    [outside, topBarFocus],
+  )
   const onPaneFocused = useCallback(
     (pane: string) => {
       if (!outside()) return
@@ -418,11 +473,14 @@ export function ChartScreen(): JSX.Element {
     },
     [outside, onPaneFocus],
   )
-  const onToolbarFocus = useCallback(() => {
-    if (!outside()) return
-    setSpot(null)
-    toolbarFocus()
-  }, [outside, toolbarFocus])
+  const onToolbarFocus = useCallback(
+    (item: ToolItem) => {
+      if (!outside()) return
+      setSpot(TOOL_OPENS.has(item) ? 'open' : null)
+      toolbarFocus()
+    },
+    [outside, toolbarFocus],
+  )
   const onCoverFocus = useCallback(() => {
     if (!outside()) return
     setSpot('cover')
@@ -448,6 +506,9 @@ export function ChartScreen(): JSX.Element {
     }
     if (spot === 'cover' || spot === 'reload' || spot === 'syncNow') return HINT_COPY[spot]
     if (mode.kind === 'grid') return gridHint(row)
+    // a button that opens something: the row's Watchlist, the top bar's Layout and Settings
+    if (spot === 'open' && mode.kind === 'toolbar') return TOOL_HINT.open
+    if (spot === 'open' && mode.kind === 'topBar') return HINT_COPY.topBarOpen
     return HINT_COPY[mode.kind]
   })()
 
@@ -459,7 +520,7 @@ export function ChartScreen(): JSX.Element {
             ready={ready}
             focus={topFocus}
             onFocus={onTopFocus}
-            onSymbol={(pane) => openSearch(pane, 'symbol')}
+            onSymbol={(pane) => openAway(searchHref(pane), 'symbol')}
             onPanel={(pane, start, from) =>
               setMenu({ kind: 'pane', pane, start, from, n: ++opened.current })
             }
@@ -533,13 +594,15 @@ export function ChartScreen(): JSX.Element {
                 closing={menu.closing === true}
                 onClose={closePaneMenu}
                 onHint={setMenuHint}
-                onSearch={(pane) => openSearch(pane, 'pane')}
+                onSearch={(pane) => openAway(searchHref(pane), 'pane')}
               />
             ) : null}
             {said === null ? null : <Refused key={said.n} line={said.line} n={said.n} />}
           </View>
           {shown ? (
             <ChartToolbar
+              opens={opens}
+              focus={toolFocus}
               onFocus={onToolbarFocus}
               up={home === null ? null : (paneViews[home] ?? null)}
             />

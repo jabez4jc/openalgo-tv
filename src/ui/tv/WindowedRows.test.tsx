@@ -93,6 +93,36 @@ test('the clip view is inset by windowInset(180, 116), {x: 5, y: 3}', async () =
   expect((ROW_H * (focus.scale - 1)) / 2).toBeLessThanOrEqual(first.top)
 })
 
+test('a stale firstRow past a list that shrank is clamped: the rows the list has are mounted at their places, never nothing (Milestone 3, task 4)', async () => {
+  const show = (rowCount: number, firstRow: number) => (
+    <WindowedRows
+      testID="rows"
+      rowCount={rowCount}
+      rowsShown={3}
+      firstRow={firstRow}
+      rowHeight={ROW_H}
+      itemWidth={ITEM_W}
+      gap={GAP}
+      rowKey={(i) => `r${i}`}
+      renderRow={(i) => <Text testID={`row-${i}`}>{i}</Text>}
+    />
+  )
+  const r = await render(show(84, 81))
+  expect(shown(r)).toEqual([80, 81, 82, 83])
+  // the list is refreshed to two rows before the caller moves its window
+  await r.rerender(show(2, 81))
+  expect(shown(r)).toEqual([0, 1])
+  const inset = windowInset(ITEM_W, ROW_H)
+  expect(StyleSheet.flatten(r.getByTestId('rows-row-0').props.style).top).toBe(inset.y)
+  // a window past a longer list's end shows its last three rows
+  await r.rerender(show(10, 9))
+  expect(shown(r)).toEqual([6, 7, 8, 9])
+  expect(StyleSheet.flatten(r.getByTestId('rows-row-7').props.style).top).toBe(inset.y)
+  // a negative one is the top
+  await r.rerender(show(10, -2))
+  expect(shown(r)).toEqual([0, 1, 2, 3])
+})
+
 test('windowInset rounds up, and a whole number stays whole', () => {
   // 200 x 0.05 / 2 is 5 exactly, though 1.05 - 1 is a hair over 0.05 in floating point
   expect(windowInset(200, 120)).toEqual({ x: 5, y: 3 })
