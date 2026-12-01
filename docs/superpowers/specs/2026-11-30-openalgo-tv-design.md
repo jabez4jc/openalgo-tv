@@ -218,7 +218,9 @@ chart does not show it.
   - "from OpenAlgo web"
   - the update sentence, "Update OpenAlgo to 2.0.3.9 to see your web watchlists" (discovery answered with no
     `watchlists` block)
-  - "Sign this TV in again with Charts ticked to see your web watchlists" (403, or no `read:charts`)
+  - "Sign this TV in again with Charts ticked to see your web watchlists" (403, or no `read:charts` on a server with
+    the route). The server is asked first: without the route the line is the update sentence whatever the grant,
+    since signing in again cannot add it (Tasks 1 and 2 review)
   - "Could not fetch your web watchlists: showing the default list" (no copy)
   - "Could not refresh your web watchlists: showing the last ones fetched" (copy kept)
   - "Fetching your web watchlists…" (first read out, no copy, at most 3,000 ms; then the default list with the
@@ -691,7 +693,9 @@ The TV reads the lists on every app open, with the chart setup. No edits on the 
   alone tells a copy that is not this one's). It is deleted at the end of the sign-in (Settings' sign-out, a sign-in
   the server ended, a cold start with no stored tokens), and deleted when read under another sign-in.
 - 404 means an old server, and so does discovery on with no valid block: the copy is deleted, so the next open does
-  not show it for a moment before the update line (task 2). 403 means no scope, and the copy is deleted. 429, a 401
+  not show it for a moment before the update line (task 2). 403 means no scope, and the copy is deleted. A sign-in
+  without `read:charts` reads no lists and keeps no copy: with the profile's block, or discovery's, it is no scope;
+  discovery on with no valid block is still an old server, and no answer is still could-not-fetch. 429, a 401
   after its one retry, a 5xx or no answer keeps the copy. A 429's Retry-After (60 s when it names none, at most
   600 s) holds every read, Try again and app opens included. A 200 whose body cannot be read keeps the copy and does
   not store its ETag. The read logs `watchlists.lists <status> <ms>` (or `watchlists.lists unreadable`) and nothing

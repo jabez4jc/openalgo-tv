@@ -9,9 +9,11 @@
 // - no copy and no answer yet: `loading`, for at most OPEN_WAIT_MS from the open, whatever canSend()
 //   says; then the default list with `unreachable`, which a read that lands later replaces;
 // - a server without the route (discovery on with no valid block, or a 404): the default list with
-//   `old_server`, and the copy goes;
-// - a sign-in without Charts (`read:charts` not granted, or the route's 403): the default list with
-//   `no_scope`, nothing sent, and the copy goes;
+//   `old_server`, and the copy goes, whatever the grant: signing in again cannot add the route;
+// - a sign-in without Charts on a server with the route (`read:charts` not granted where the
+//   profile or discovery holds the block, or the route's 403): the default list with `no_scope`, no
+//   lists read, and the copy goes. Which of the two is decided from the server first, so the
+//   sign-in sentence never sends the trader round a sign-in that cannot help;
 // - anything else (no answer, a 429, a 401 after its one retry, a 5xx, a ban, a reply the TV cannot
 //   read, any discovery answer but `on`): the copy with `stale`, or the default list with
 //   `unreachable`. A reply that cannot be read keeps the copy and never stores its ETag.
@@ -210,11 +212,17 @@ export function createWebWatchlists(d: WatchlistsDeps): WebWatchlistsController 
     show(copy ? webView(copy.lists, 'stale') : defaultView('unreachable'))
   }
 
-  /** What shows before an open's read answers: nothing to read, no Charts, the copy, or loading. */
+  /**
+   * What shows before an open's read answers: nothing to read, no Charts on a server with the
+   * route, the copy, or loading. Without Charts and without the profile's block the open's
+   * discovery read decides between `old_server` and `no_scope`.
+   */
   function resting(): WatchlistsView {
     const auth = d.profile().auth
     if (!get || !auth) return defaultView(null)
-    if (!auth.scopes.includes('read:charts')) return defaultView('no_scope')
+    if (!auth.scopes.includes('read:charts')) {
+      return validBlock(auth.endpoints.watchlists) ? defaultView('no_scope') : state.view
+    }
     return copy ? webView(copy.lists, null) : state.view
   }
 
@@ -313,21 +321,34 @@ export function createWebWatchlists(d: WatchlistsDeps): WebWatchlistsController 
       })
   }
 
-  /** One read, from the copy's load to its answer. Never rejects. */
+  /** A sign-in without Charts on a server with the route: no lists read, and no copy kept. */
+  function noScope(): Promise<void> {
+    show(defaultView('no_scope'))
+    return drop()
+  }
+
+  /**
+   * One read, from the copy's load to its answer. Never rejects. The server is asked about first
+   * (the profile's block, else discovery), the grant after: without the route the line is the
+   * update sentence whatever the grant, as chart sync is off before it is ever no_scope.
+   */
   async function refresh(): Promise<void> {
     await loaded
     if (stopped()) return
     const auth = d.profile().auth
     if (!get || !auth) return show(defaultView(null))
-    if (!auth.scopes.includes('read:charts')) {
-      show(defaultView('no_scope'))
-      return drop()
+    const charts = () => d.profile().auth?.scopes.includes('read:charts') === true
+    if (!charts()) {
+      if (validBlock(auth.endpoints.watchlists)) return noScope()
+      // a sign-in without Charts keeps no copy, whatever the server has
+      if (copy) void drop()
     }
     if (!d.canSend()) await new Promise<void>((resolve) => sendWaiters.add(resolve))
     if (stopped()) return
     if (held()) return unanswered()
     let block = validBlock(d.profile().auth?.endpoints.watchlists)
     if (!block) {
+      // keyless, and read once an open even without Charts, so a server updated since shows
       const a = await d.readDiscovery().catch((): DeviceAvailability | null => null)
       if (stopped()) return
       if (a?.kind !== 'on') return unanswered()
@@ -338,6 +359,7 @@ export function createWebWatchlists(d: WatchlistsDeps): WebWatchlistsController 
         return drop()
       }
     }
+    if (!charts()) return noScope()
     await read(block.lists)
   }
 

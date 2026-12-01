@@ -145,6 +145,8 @@ class ListsServer implements XhrServer {
 
 type SetupOptions = {
   scopes?: DeviceScope[]
+  /** What the server offered at the sign-in (the profile's endpoints.scopes, scopes_supported). */
+  offered?: DeviceScope[]
   /** The profile's watchlists block; 'none' for a profile that has none. */
   block?: typeof WL | null | 'none'
   /** What discovery answers (readDiscovery). */
@@ -200,7 +202,11 @@ function setup(o: SetupOptions = {}) {
       deviceName: 'OpenAlgo TV (MiTV)',
       deviceId: 'grant-1',
       scopes: o.scopes ?? TV,
-      endpoints: { ...ENDPOINTS, ...(block === 'none' ? {} : { watchlists: block }) },
+      endpoints: {
+        ...ENDPOINTS,
+        ...(o.offered ? { scopes: o.offered } : {}),
+        ...(block === 'none' ? {} : { watchlists: block }),
+      },
       signedInAt: o.signedInAt ?? T0,
     },
   }
@@ -236,6 +242,9 @@ function setup(o: SetupOptions = {}) {
   made.push(c)
   const notified = jest.fn()
   c.subscribe(notified)
+  /** Every view shown, in order. */
+  const views: WatchlistsView[] = []
+  c.subscribe(() => views.push(c.getState().view))
   return {
     c,
     kv,
@@ -247,6 +256,7 @@ function setup(o: SetupOptions = {}) {
     readDiscovery,
     notified,
     profile,
+    views,
     view: () => c.getState().view,
     stored: () => {
       const raw = kv.data.get(KEY)
@@ -494,7 +504,7 @@ describe('replies other than 200 and 304', () => {
     expect(kv.data.has(KEY)).toBe(false)
   })
 
-  test('a grant without read:charts: no request, and no_scope', async () => {
+  test("a grant without read:charts on a server with the route (the profile's block): no request, and no_scope", async () => {
     const kv = memoryKV()
     seedCopy(kv)
     const s = setup({ kv, scopes: ['read:market'] })
@@ -603,6 +613,73 @@ describe('replies other than 200 and 304', () => {
     expect(s.onBan.mock.calls[0]?.[0]).toMatchObject({ kind: 'IpBanned' })
     expect(s.view()).toEqual(copyView('stale'))
     expect(kv.data.has(KEY)).toBe(true)
+  })
+})
+
+// Signing in again cannot add a route the server does not have: without it the line is the update
+// sentence, whatever the grant (design 5.2 and 8; Task 1+2 review, fix round 1).
+describe('a sign-in without Charts on a server without the route', () => {
+  const MARKET: DeviceScope[] = ['read:market']
+  const noScopeShown = (views: WatchlistsView[]) =>
+    views.some((v) => v.kind === 'lists' && v.note === 'no_scope')
+
+  test('2.0.3.8 with Charts unticked (discovery on with no block): old_server, never no_scope, no lists read, the copy deleted', async () => {
+    const kv = memoryKV()
+    seedCopy(kv)
+    const s = setup({ kv, scopes: MARKET, block: 'none', discovery: ON_WITHOUT })
+    await cold(s)
+    expect(s.view()).toEqual(defaultView('old_server'))
+    expect(noScopeShown(s.views)).toBe(false)
+    expect(s.readDiscovery).toHaveBeenCalledTimes(1)
+    expect(s.server.reads).toBe(0)
+    expect(kv.data.has(KEY)).toBe(false)
+  })
+
+  test('a server that never offered Charts (scopes_supported without read:charts): old_server, never no_scope, and no lists read', async () => {
+    const s = setup({
+      scopes: MARKET,
+      offered: MARKET,
+      block: 'none',
+      discovery: { kind: 'on', endpoints: { ...ENDPOINTS, scopes: MARKET } },
+    })
+    await cold(s)
+    expect(s.view()).toEqual(defaultView('old_server'))
+    expect(noScopeShown(s.views)).toBe(false)
+    expect(s.server.reads).toBe(0)
+    // discovery is still read once an open while the profile holds no block (design 8), so a server
+    // updated since the sign-in is seen
+    expect(s.readDiscovery).toHaveBeenCalledTimes(1)
+  })
+
+  test('the server updated since the sign-in (discovery on with a block): no_scope, and no lists read', async () => {
+    const s = setup({ scopes: MARKET, offered: MARKET, block: 'none', discovery: ON_WITH_BLOCK })
+    await cold(s)
+    expect(s.view()).toEqual(defaultView('no_scope'))
+    expect(s.server.reads).toBe(0)
+  })
+
+  test('discovery gets no answer: unreachable, never no_scope, and the copy deleted', async () => {
+    const kv = memoryKV()
+    seedCopy(kv)
+    const s = setup({ kv, scopes: MARKET, block: 'none', discovery: NO_ANSWER })
+    await cold(s)
+    expect(s.view()).toEqual(defaultView('unreachable'))
+    expect(noScopeShown(s.views)).toBe(false)
+    expect(s.server.reads).toBe(0)
+    expect(kv.data.has(KEY)).toBe(false)
+  })
+
+  test('a grant narrowed to no Charts after the copy was read: the next open deletes it and never shows it stale', async () => {
+    const kv = memoryKV()
+    seedCopy(kv)
+    const s = setup({ kv, block: 'none', discovery: NO_ANSWER })
+    await cold(s)
+    expect(s.view()).toEqual(copyView('stale'))
+    // the token refresh's grant no longer holds read:charts (the session's onScopes)
+    ;(s.profile.auth as { scopes: readonly DeviceScope[] }).scopes = MARKET
+    await s.away(LONG_BACKGROUND_MS)
+    expect(s.view()).toEqual(defaultView('unreachable'))
+    expect(kv.data.has(KEY)).toBe(false)
   })
 })
 
