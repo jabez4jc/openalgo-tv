@@ -1,10 +1,13 @@
 // The chart's two native reads (design 7.9): the interval list and every exchange's session
 // calendar. The phone keeps them in TanStack Query (market/chart/queries.ts); the TV has no query
 // client, so they are kept here, per services container: read once per IST day, and after a
-// failure the defaults stand for 5 minutes before the next read.
+// failure the defaults stand for 5 minutes before the next read. `chartSourcesFor` gives the one
+// reader of a container (moved here from the chart's useGridGateway in Milestone 3, task 3b), so
+// the chart, the watchlist and the option chain share one calendar read.
 import type { Api } from '~/core/http/api'
 import { log } from '~/core/log/logger'
 import { istDate } from '~/core/realtime/marketHours'
+import type { Services } from '~/core/services/services'
 import type { CalendarSpecJson } from '~/dom/bridge/protocol'
 import { type Calendars, loadCalendars } from './calendar'
 import { chartIntervals } from './intervals'
@@ -82,3 +85,14 @@ export function createChartSources(api: Pick<Api, 'call'>) {
 }
 
 export type ChartSourcesReader = ReturnType<typeof createChartSources>
+
+/** The chart's interval list and calendars, read once per services container (each IST day). */
+const sourcesByServices = new WeakMap<Services, ChartSourcesReader>()
+export function chartSourcesFor(s: Services): ChartSourcesReader {
+  let r = sourcesByServices.get(s)
+  if (!r) {
+    r = createChartSources(s.api)
+    sourcesByServices.set(s, r)
+  }
+  return r
+}

@@ -77,7 +77,7 @@ import {
 } from '~/dom/bridge/protocol'
 import { DEFAULT_CALENDARS } from '~/market/chart/calendar'
 import { chartIntervals } from '~/market/chart/intervals'
-import type { ChartSources } from '~/market/chart/sources'
+import { type ChartSources, chartSourcesFor } from '~/market/chart/sources'
 import { GONE_COPY, TIMEOUT_COPY } from './copy'
 import { readGridLines } from './gridLines'
 import { EMPTY_GRID, useGridStore } from './gridStore'
@@ -94,7 +94,7 @@ import {
   syncNowFromWeb,
   useDeskResets,
 } from './tvDesk'
-import { chartSourcesFor, useGridGateway } from './useGridGateway'
+import { useGridGateway } from './useGridGateway'
 
 /** How long a loaded page waits for a source before it opens with that source's fallback. */
 export const SOURCE_WAIT_MS = 3_000

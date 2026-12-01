@@ -8,6 +8,7 @@
 import type { ChartSyncStatus, SkippedModule } from '~/core/chartsync/contract'
 import { istClock, istDate } from '~/core/realtime/marketHours'
 import type { Catalog, DroppedReason, PaneDropped, PaneInfo } from '~/dom/bridge/protocol'
+import { derivativeOf } from '~/market/instruments/derivative'
 import type { TvLayout } from './layouts'
 
 /** A page not ready in time, or one whose first load failed without a message. */
@@ -120,47 +121,17 @@ export function shortSymbol(symbol: string): string {
 }
 
 /**
- * An option or a future as OpenAlgo writes it: the underlying, the expiry (day, month, year), then
- * a strike with CE or PE, or FUT (`NIFTY02DEC2626000CE`, `NIFTY29DEC26FUT`).
- */
-const DERIVATIVE =
-  /^([A-Z0-9&_-]+?)(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(\d{2})(?:(\d+(?:\.\d+)?)(CE|PE)|FUT)$/
-const EXPIRY_MONTHS = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ')
-
-/**
- * An expiry as the trader reads it (task 10, C2): `2 Dec`, with the year when the date is not
- * within the twelve months from today (IST), so two expiries never read the same; null for a day
- * that is no date.
- */
-function expiryLabel(day: string, month: string, year: string, now: number): string | null {
-  const m = EXPIRY_MONTHS.indexOf(month)
-  const d = Number(day)
-  const y = 2000 + Number(year)
-  const date = new Date(Date.UTC(y, m, d))
-  if (m < 0 || date.getUTCMonth() !== m || date.getUTCDate() !== d) return null
-  const iso = date.toISOString().slice(0, 10)
-  const today = istDate(now)
-  const [ty, tm, td] = today.split('-').map(Number) as [number, number, number]
-  const yearOn = new Date(Date.UTC(ty + 1, tm - 1, td)).toISOString().slice(0, 10)
-  const short = `${d} ${MONTHS[m]}`
-  return iso >= today && iso < yearOn ? short : `${short} ${y}`
-}
-
-/**
  * A symbol as the top bar and the pane menu show it (task 9b, from task 9a's review): an option is
  * its underlying, strike and side, then its expiry (`NIFTY 26000 CE 2 Dec`); a future its
  * underlying, FUT and expiry (`NIFTY FUT 29 Dec`). Task 10 (C2): the expiry is compact, with the
  * year only when it is not within the next twelve months (`NIFTY 26000 CE 2 Dec 2027`), so two
  * contracts never look the same. What a trader needs comes first, so it is never the part cut off.
- * Any other symbol is shown as shortSymbol shows it.
+ * Any other symbol is shown as shortSymbol shows it. The parse is `derivativeOf` (Milestone 3,
+ * task 3b), which the watchlist and the option chain share.
  */
 export function symbolLabel(symbol: string, now: number = Date.now()): string {
-  const m = DERIVATIVE.exec(symbol)
-  if (m === null) return shortSymbol(symbol)
-  const [, under, day, month, year, strike, side] = m
-  const expiry = expiryLabel(day as string, month as string, year as string, now)
-  if (expiry === null) return shortSymbol(symbol)
-  return strike === undefined ? `${under} FUT ${expiry}` : `${under} ${strike} ${side} ${expiry}`
+  const d = derivativeOf(symbol, now)
+  return d === null ? shortSymbol(symbol) : `${d.underlying} ${d.contract}`
 }
 
 /** The pane menu's words (task 9a, rulings M2-R14 and M2-R18). */

@@ -679,3 +679,34 @@ Written for the TV (not a copy): nothing.
 
 Not copied, on purpose: the phone's `useLiveDepth` (the watchlist's depth panel reads depth its own way in Task 6:
 `useDepthPanel`, after the focus rests, with one REST read when the stream gives none).
+
+## Numbers, times, contracts and market hours both screens share (milestone 3, task 3b)
+
+The watchlist and the option chain show prices, quantities, open interest and strikes as the phone does, a time as
+the phone's option chain does, a contract as the TV's chart does, and "Market closed" from the server's calendars the
+chart already reads. For each path below, the tree at `77b8a83` is the same as at the v0.2.0 merge `c1963f7` and at
+mobile HEAD `f085058`. The phone needs none of these changes: `src/ui/format.ts` is copied unchanged, and the rest is
+the TV's own.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/ui/format.ts` | `77b8a83` | `src/ui/format.ts` | Unchanged. |
+| `src/ui/format.test.ts` | `77b8a83` | `src/ui/format.test.ts` | Unchanged. |
+| `src/features/optionchain/model.ts` | `77b8a83` | `src/ui/clock.ts` | Partial copy (`istTime` and its `two` helper), word for word; it reads `istClock` from the TV's `core/realtime/marketHours.ts` as the phone's does. |
+
+Written for the TV (not a copy):
+
+- `src/ui/clock.test.ts` (the phone tests `istTime` only through its option chain screen).
+- `src/market/instruments/derivative.ts` and `derivative.test.ts`: `derivativeOf(symbol, now)`, the chart's
+  `symbolLabel` parse (`DERIVATIVE` and the compact expiry, TV milestone 2 tasks 9b and 10) moved out of
+  `src/features/chart/copy.ts`, which now builds `symbolLabel` from it with the same outputs (`copy.test.ts`
+  unchanged). The phone's nearest code is `src/market/options/expiry.ts` and its option chain's `legLabel`.
+- `src/market/chart/sources.ts`: `chartSourcesFor(s)` moved here unchanged from `src/features/chart/useGridGateway.ts`
+  (which, with `useGridPage.ts`, imports it from here), so the chart and both new screens share one calendar read per
+  services container. The phone keeps the calendars in TanStack Query (`src/market/chart/queries.ts`).
+- `src/market/chart/marketOpen.ts` and `marketOpen.test.tsx`: `isMarketOpen` (the server's calendar for the exchange an
+  instrument follows, else `isExchangeOpen`), `MARKET_OPEN_RECHECK_MS` and `useMarketOpen`. The phone's screens read
+  `isExchangeOpen` alone.
+
+Not copied, on purpose: the rest of the phone's `src/features/optionchain/model.ts` (Task 7 takes what the TV's chain
+needs; the order ticket's `legTicket`, `ticketPrice` and `ticketCaption` are never copied).

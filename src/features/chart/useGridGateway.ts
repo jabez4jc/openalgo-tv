@@ -15,7 +15,7 @@
 //   OpenScript hashes that setup lists.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type ChartSyncStatus, useChartSync } from '~/core/chartsync/contract'
-import { type Services, useServices } from '~/core/services/services'
+import { useServices } from '~/core/services/services'
 import type { DomHandlers } from '~/dom/bridge/DomHost'
 import type { Outbox } from '~/dom/bridge/outbox'
 import type { CalendarSpecJson, DomEvent } from '~/dom/bridge/protocol'
@@ -23,18 +23,7 @@ import { createChartRoutes } from '~/dom/gateway/chartRoutes'
 import { createRequestRouter } from '~/dom/gateway/requests'
 import { createWsEmulation } from '~/dom/gateway/wsEmulation'
 import { calendarExchange, DEFAULT_CALENDARS, inSession } from '~/market/chart/calendar'
-import { type ChartSourcesReader, createChartSources } from '~/market/chart/sources'
-
-/** The chart's interval list and calendars, read once per services container (each IST day). */
-const sourcesByServices = new WeakMap<Services, ChartSourcesReader>()
-export function chartSourcesFor(s: Services): ChartSourcesReader {
-  let r = sourcesByServices.get(s)
-  if (!r) {
-    r = createChartSources(s.api)
-    sourcesByServices.set(s, r)
-  }
-  return r
-}
+import { chartSourcesFor } from '~/market/chart/sources'
 
 /** The statuses whose setup a grid page is given (the contract's prepareGrid). */
 const WITH_SETUP: ReadonlySet<ChartSyncStatus['kind']> = new Set(['synced', 'changed', 'empty'])
