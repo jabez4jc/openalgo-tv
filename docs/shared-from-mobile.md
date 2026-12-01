@@ -763,3 +763,19 @@ Written for the TV (not a copy):
 Not copied, on purpose: the phone's edit controls, sheets, search-to-add bar and index strip
 (`src/features/watchlist/components/EditControls.tsx`, `ListSheets.tsx`, `SearchAddBar.tsx`, `IndexStrip.tsx` and
 `indexStrip.ts`), its group headers and row model (`GroupHeader.tsx`, `rows.ts`): the TV only shows the web's lists.
+
+## The bottom row's Watchlist, and the watchlist in the search (milestone 3, task 5; nothing copied)
+
+Ruling M3-R1 ("Bottom row, left") and ruling M3-R2 (a watchlist pick keeps the grid, as M2-R22 has a search pick do).
+Nothing was copied from the phone. Only the TV's own parts changed: `ChartScreen.tsx` and `copy.ts` hold copied
+pieces (the page lifecycle and the sync line's sentences, in the milestone 2 rows above), and those pieces did not
+change. The phone needs none of this.
+
+Written for the TV (not a copy): `src/features/chart/ChartToolbar.tsx` (the row's leading `opens`, Watchlist first,
+entered from a bottom-row pane at Watchlist), `ChartScreen.tsx` (`openAway` for every screen over the chart, with the
+search's double press guard; Back from the watchlist with no pick gives Watchlist the focus), `TopBar.tsx` (its
+`onFocus` names the button, for the hint), `SearchScreen.tsx` (the shown web watchlist's first 50 symbols with nothing
+typed), `copy.ts` (`CHART_COPY.watchlist`, `TOOL_HINT`, `HINT_COPY.topBarOpen`, the row's hints with Left/Right,
+`SEARCH_COPY.fromWatchlist`, `SEARCH_HINT.fieldWatchlist`), and
+`src/features/watchlist/WatchlistScreen.tsx` (Back only while the screen is in front, and never latched: with nothing
+beneath, the chart's route replaces it; from task 4's review).

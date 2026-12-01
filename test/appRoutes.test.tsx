@@ -1,10 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native'
-import { type ReactNode, useEffect, useState } from 'react'
+import { createContext, type ReactNode, useEffect, useState, useSyncExternalStore } from 'react'
 import { AppState, type AppStateStatus, BackHandler } from 'react-native'
 import AppLayout from '~/app/(app)/_layout'
 import ChartRoute from '~/app/(app)/index'
 import SettingsRoute from '~/app/(app)/settings'
+import WatchlistRoute from '~/app/(app)/watchlist'
 import { SIGNED_OUT_NOTICE_KEY } from '~/core/auth/notice'
 import { createTokenStore } from '~/core/auth/tokenStore'
 import { ChartSyncContext } from '~/core/chartsync/contract'
@@ -23,8 +24,23 @@ import { type FakeChartSync, fakeChartSync } from './helpers/fakeChartSync'
 import { AUTH_OK } from './helpers/fakeSocket'
 import { DEVICE_NAME, seedSignedIn } from './helpers/signedIn'
 
+/**
+ * The routes the app group's stack has, bottom to top, for a case that follows them (ChartStack):
+ * the router's push puts one on top, and back takes it off.
+ */
+const mockNav = {
+  stack: ['/'] as readonly string[],
+  subs: new Set<() => void>(),
+  set(next: readonly string[]) {
+    mockNav.stack = next
+    for (const fn of Array.from(mockNav.subs)) fn()
+  },
+}
+/** Whether the screen reading it is the one in front: each screen of a ChartStack has its own. */
+const mockInFront = createContext(true)
 const mockReplace = jest.fn()
-const mockPush = jest.fn()
+const mockPush = jest.fn((href: unknown) => mockNav.set([...mockNav.stack, String(href)]))
+const mockBack = jest.fn(() => mockNav.set(mockNav.stack.slice(0, -1)))
 /** The services the app group's stack sees, each time it renders. */
 const mockSeen: { services: Services[] } = { services: [] }
 /** The screens the app group's stack shows; none: a marker. */
@@ -33,11 +49,12 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({
     replace: mockReplace,
     push: mockPush,
-    back: jest.fn(),
+    back: mockBack,
+    canGoBack: () => mockNav.stack.length > 1,
     dismissTo: jest.fn(),
   }),
-  // The chart screen's: in front, as the app group's first screen is.
-  useIsFocused: () => true,
+  // In front, as the app group's first screen is; in a ChartStack, only the screen on top.
+  useIsFocused: () => require('react').useContext(mockInFront),
   Redirect: ({ href }: { href: string }) => {
     const { Text } = require('react-native')
     return <Text testID="redirect">{href}</Text>
@@ -66,6 +83,35 @@ function ChartUnderSettings() {
   )
 }
 
+/**
+ * The chart with the routes pushed over it (`mockNav`), as the app group's stack shows them: each
+ * screen stays mounted under the ones over it, and only the top one is in front.
+ */
+function ChartStack() {
+  const stack = useSyncExternalStore(
+    (fn: () => void) => {
+      mockNav.subs.add(fn)
+      return () => {
+        mockNav.subs.delete(fn)
+      }
+    },
+    () => mockNav.stack,
+  )
+  const top = stack.at(-1)
+  return (
+    <>
+      <mockInFront.Provider value={top === '/'}>
+        <ChartRoute />
+      </mockInFront.Provider>
+      {stack.includes('/watchlist') ? (
+        <mockInFront.Provider value={top === '/watchlist'}>
+          <WatchlistRoute />
+        </mockInFront.Provider>
+      ) : null}
+    </>
+  )
+}
+
 /** Select on Sign out, then on the confirm's Sign out. */
 async function signOutConfirmed() {
   await fireEvent.press(screen.getByTestId('settings-sign-out'))
@@ -84,6 +130,8 @@ const accountDeps = (s: Seed) => ({
 beforeEach(async () => {
   mockReplace.mockClear()
   mockPush.mockClear()
+  mockBack.mockClear()
+  mockNav.stack = ['/']
   mockSeen.services = []
   mockStack.screen = null
   useConnection.getState().reset()
@@ -245,6 +293,53 @@ describe('the chart (the landing screen)', () => {
     expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(true)
     expect(s.fake.stats.revokes).toBe(0)
     expect(mockReplace).not.toHaveBeenCalled()
+  })
+
+  test("the chart's Watchlist reaches /watchlist, and Back returns to the chart (Milestone 3, task 5)", async () => {
+    // the app in the foreground, as the TV has it (jest's AppState never says so)
+    const was = Object.getOwnPropertyDescriptor(AppState, 'currentState')
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true })
+    const backs: Array<() => boolean> = []
+    jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_e, h) => {
+      const back = h as () => boolean
+      backs.push(back)
+      return {
+        remove: () => {
+          const at = backs.indexOf(back)
+          if (at !== -1) backs.splice(at, 1)
+        },
+      }
+    })
+    try {
+      const s = await seedSignedIn()
+      await inAppGroup(s, () => <ChartStack />)
+      expect(screen.getByTestId('chart-screen')).toBeTruthy()
+      // the bottom row's first button (ruling M3-R1), there while the chart loads
+      await fireEvent.press(screen.getByTestId('tool-watchlist'))
+      expect(mockPush).toHaveBeenCalledTimes(1)
+      expect(mockPush).toHaveBeenCalledWith('/watchlist')
+      expect(await screen.findByTestId('watchlist-screen')).toBeTruthy()
+      // Android's Back: the newest listener first, until one handles it
+      let handled = false
+      await act(async () => {
+        for (const back of [...backs].reverse()) {
+          if (back()) {
+            handled = true
+            return
+          }
+        }
+      })
+      expect(handled).toBe(true)
+      expect(mockBack).toHaveBeenCalledTimes(1)
+      await waitFor(() => expect(screen.queryByTestId('watchlist-screen')).toBeNull())
+      // the chart again, its Watchlist button made to take the focus back
+      expect(screen.getByTestId('chart-screen')).toBeTruthy()
+      expect(screen.getByTestId('tool-watchlist').props.hasTVPreferredFocus).toBe(true)
+      expect(mockReplace).not.toHaveBeenCalled()
+      expect(useGridStore.getState().pick).toBeNull()
+    } finally {
+      if (was) Object.defineProperty(AppState, 'currentState', was)
+    }
   })
 
   test('a signed-out session never shows a blank chart: the route sends the TV to /server', async () => {

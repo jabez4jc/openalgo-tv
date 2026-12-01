@@ -260,17 +260,21 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   word ending in an ellipsis; measured in Roboto, the longest option beside any of the library's chart types still
   leaves Indicators, Layout and Settings whole on the screen. The interval is the short code the web shows (`15m`), the menu names it in words. While
   the chart loads or cannot be shown, the value buttons are dimmed and the focus passes them by (so are the chart
-  tools); Layout and Settings work all the time. Its hint: "OK: change · Left/Right: move · Down: chart"; on Layout
-  and Settings "OK: open · Left/Right: move · Down: chart" (Claude's call, Milestone 3 plan). Milestone 3 leaves the
+  tools); Layout and Settings work all the time, as the bottom row's Watchlist does. Its hint: "OK: change ·
+  Left/Right: move · Down: chart"; on Layout and Settings "OK: open · Left/Right: move · Down: chart" (Claude's call,
+  Milestone 3 plan; task 5). Milestone 3 leaves the
   top bar as it is: its 20 sp pills, chart controls only (the symbol, the interval, the chart type, Indicators,
   Layout, Settings); Watchlist and Option chain are on the chart's bottom row (ruling M3-R1, below).
 - **Watchlist and Option chain** (owner, 2026-12-01, ruling M3-R1: "Bottom row, left", which replaces the Milestone 3
   plan's dense 16 sp top bar): the two buttons sit at the left end of the chart's bottom row, before Zoom in, Zoom out,
   Reset view and Grid lines, pills like the chart tools'. The top bar does not shrink anywhere: it keeps its 20 sp
-  pills and stays the active pane's chart controls. On Watchlist and Option chain the hint line reads "OK: open · Up:
-  chart"; the tools keep "OK: apply · Up: back to the chart". Back from the watchlist or the option chain with no pick
-  returns the focus to its own button. The TV check confirms the bottom row's words read from 3 m (Milestone 3,
-  task 9).
+  pills and stays the active pane's chart controls. On Watchlist and Option chain the hint line reads "OK: open ·
+  Left/Right: move · Up: back to the chart"; the tools say "OK: apply · Left/Right: move · Up: back to the chart"
+  (task 5: Left and Right move along the row, so every hint in it says so). Down from a bottom-row pane enters the
+  row at Watchlist, its first and most used button (task 5; section 5.0, "the most used first"). Back from the
+  watchlist or the option chain with no pick returns the focus to its own button. Measured in Roboto, the fullest row
+  (Watchlist, Option chain, Zoom in, Zoom out, Reset view, Grid lines: Off, with their padding, ring, the focus grow
+  and the gaps) fits in 864 dp. The TV check confirms the bottom row's words read from 3 m (Milestone 3, task 9).
 - **Chart sync's line** (task 9a): chart sync is no longer said in the top bar. Only when it applies, one line across
   the chart's top edge, under the top bar, in the pane notice's place, says: an empty web setup, "Open the chart on
   OpenAlgo web once to bring its setup here"; a setup the TV could not fetch (still waiting, or a copy from earlier) or
@@ -383,27 +387,30 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   the active pane; Reset view is the pane's first view, the web's (the latest 120 bars with a 4-bar pad, the
   price scale on auto). Grid lines switches every pane's lines at once; the choice is kept on the TV for the signed-in
   profile (ruling M2-R12), and every page is built with it before its first paint. Without a choice each pane keeps
-  the web's lines. Down from a bottom-row pane reaches Zoom in, Left and Right move along the row, and Up or Back
-  returns to the pane. The arrows inside a pane stay as shortcuts. Up is the focus engine's own: each tool names the
-  overlay of the pane the focus came from as its native Up (`nextFocusUp`), and the row traps Down, Left and Right
-  only. The tools and the top bar's items are pills with the theme's soft fill and edge, so they read as buttons
-  before they have the focus (Task 8 fix round 1, from the owner's TV).
+  the web's lines. Down from a bottom-row pane reaches the row's first button (Zoom in until Milestone 3, Watchlist
+  since its task 5), Left and Right move along the row, and Up or Back returns to the pane. The arrows inside a pane
+  stay as shortcuts. Up is the focus engine's own: each tool names the overlay of the pane the focus came from as its
+  native Up (`nextFocusUp`), and the row traps Down, Left and Right only. The tools and the top bar's items are pills
+  with the theme's soft fill and edge, so they read as buttons before they have the focus (Task 8 fix round 1, from
+  the owner's TV).
 - **The hint line** under the tools (ruling M2-R16), true for where the focus is (task 9a): in the grid of one row "OK:
   open chart · Down: chart tools · Up: top bar" (a top-row pane of two rows says "Down: move", a bottom-row pane "Up:
   move"); on the loading cover "The chart is loading · Up: top bar"; on a pane notice's Reload "OK: reload · Up: top
   bar · Down: chart"; on a page that cannot be shown "OK: reload · Up: top bar" (from its top bar, Back returns to
   Reload); inside a pane "Left and Right scroll, Up and Down zoom, Select for the menu, Back to leave"; on the tools
-  "OK: apply · Up: back to the chart"; on Watchlist and Option chain "OK: open · Up: chart" (ruling M3-R1); in the
-  pane menu what OK, Left/Right and Back do there. A pane the remote is
-  inside has a thicker ring in an accent blue, so entering it shows.
+  "OK: apply · Left/Right: move · Up: back to the chart"; on Watchlist and Option chain "OK: open · Left/Right: move ·
+  Up: back to the chart" (ruling M3-R1, Milestone 3 task 5); in the pane menu what OK, Left/Right and Back do there. A
+  pane the remote is inside has a thicker ring in an accent blue, so entering it shows.
 - Changes made on the TV stay on the TV across app opens until Sync now (rulings M2-R12, M2-R13, task 11b; section
   5.3.1). The phone differs: its changes last until the app is opened again.
-- **Where a picked symbol opens** (Claude's call; ruling M2-R22, task 11c): there is one chart surface, the layout.
-  Select on a watchlist row or an option leg puts that symbol into the **active pane** (the pane last focused; the
-  first pane before any focus) and switches to Chart. In a layout of more than one pane the grid stays as it was and
-  the focus goes to that pane, in the grid, as a symbol search pick does since task 11b (the owner sets up a 2 x 2
-  with the remote and stays in the grid; this line said the pick maximized the pane until task 11c); in a 1 x 1
-  layout that one pane shows it, as before. One WebView, so a 2 GB device never holds two chart pages.
+- **Where a picked symbol opens** (Claude's call; ruling M2-R22, task 11c; ruling M3-R2, Milestone 3 task 5): there
+  is one chart surface, the layout. Select on a watchlist row or an option leg puts that symbol into the **active
+  pane** (the pane last focused; the first pane before any focus) and switches to Chart. In a layout of more than one
+  pane the grid stays as it was and the focus goes to that pane, in the grid, as a symbol search pick does since task
+  11b (the owner sets up a 2 x 2 with the remote and stays in the grid; this line said the pick maximized the pane
+  until task 11c). Ruling M3-R2 (Claude, from the owner's 2026-12-01 22:15 complaint that a pick maximized the pane):
+  watchlist rows and option legs keep the grid, as a search pick does; the pick is the TV's change once the page shows
+  it. In a 1 x 1 layout that one pane shows it, as before. One WebView, so a 2 GB device never holds two chart pages.
 
 ### 5.3.1 A TV left on all day, and the TV's own changes (Claude's call; owner 2026-12-01)
 
@@ -788,3 +795,6 @@ new TV key kept beside the phone's, outside every repository.
 14. 2026-12-01: one 0.1.0 release holds Milestones 2 and 3; the release is a later plan.
 15. 2026-12-01 (ruling M3-R1, "Bottom row, left"): Watchlist and Option chain sit at the left end of the chart's
     bottom row, before the chart tools; the top bar keeps its 20 sp pills and stays chart controls (section 5.3).
+16. 2026-12-01 ~22:15 (ruling M3-R2, Claude's, from the owner's complaint that a pick maximized the pane): a watchlist
+    row or an option leg picked keeps the grid and gives that pane the focus, as a search pick does (ruling M2-R22;
+    section 5.3, "Where a picked symbol opens").

@@ -19,6 +19,11 @@
 //   show nothing and hold no quote; OK on a tab shows its list at once and focuses its first tile.
 // - OK on a tile opens that symbol in the chart's active pane (pickForChart) and goes back, once;
 //   Back goes back with no pick. Nothing on this screen places an order (design 2).
+// - Back is the screen's only while it is in front (Milestone 3, task 5, from task 4's review), and
+//   never latches: with nothing beneath to go back to (a cold start straight onto /watchlist
+//   through the `openalgo-tv` link), leaving replaces the route with the chart instead of being
+//   swallowed for good, and a leave that did not take the screen away (it came back to the front)
+//   lets Back and OK leave again.
 import { useRouter } from 'expo-router'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BackHandler, StyleSheet, View } from 'react-native'
@@ -173,6 +178,12 @@ export function WatchlistScreen() {
   routerRef.current = router
   /** OK on a tile or Back was pressed: the screen is on its way back, once. */
   const leaving = useRef(false)
+  /** Back to the chart: the screen beneath, or the chart's route when nothing is beneath. */
+  const leave = useCallback(() => {
+    const r = routerRef.current
+    if (r.canGoBack()) r.back()
+    else r.replace('/')
+  }, [])
 
   const focusTile = useCallback((list: string, key: string) => {
     setAsk((a) => ({ kind: 'tile', list, key, n: (a?.n ?? 0) + 1 }))
@@ -213,23 +224,31 @@ export function WatchlistScreen() {
     },
     [spend],
   )
-  const onTilePress = useCallback((item: WatchItem) => {
-    if (leaving.current) return
-    leaving.current = true
-    pickForChart({ exchange: item.exchange, symbol: item.symbol })
-    routerRef.current.back()
-  }, [])
+  const onTilePress = useCallback(
+    (item: WatchItem) => {
+      if (leaving.current) return
+      leaving.current = true
+      pickForChart({ exchange: item.exchange, symbol: item.symbol })
+      leave()
+    },
+    [leave],
+  )
 
+  // Back, only while the screen is in front. Each time it comes to the front a leave asked for
+  // before did not take it away, so Back and OK may leave again (never latched).
   useEffect(() => {
+    if (!active) return
+    leaving.current = false
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (!leaving.current) {
         leaving.current = true
-        routerRef.current.back()
+        leave()
       }
+      // a second Back while it goes would leave the app: it is this screen's
       return true
     })
     return () => sub.remove()
-  }, [])
+  }, [active, leave])
 
   // The shown list follows the tab the focus rested on.
   const rested = useRested(tab, DEPTH_REST_MS, listId)

@@ -37,7 +37,13 @@ import * as model from './model'
 
 jest.mock('~/features/chart', () => ({ pickForChart: jest.fn() }))
 
-const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() }
+/** The router; `canGoBack` false is a cold start straight onto /watchlist, nothing beneath. */
+const mockRouter = {
+  push: jest.fn(),
+  replace: jest.fn(),
+  back: jest.fn(),
+  canGoBack: jest.fn(() => true),
+}
 const mockFocus = { on: true, subs: new Set<() => void>() }
 jest.mock('expo-router', () => {
   const { useSyncExternalStore } = require('react')
@@ -283,6 +289,9 @@ beforeEach(() => {
   useConnection.getState().reset()
   mockRouter.back.mockClear()
   mockRouter.push.mockClear()
+  mockRouter.replace.mockClear()
+  mockRouter.canGoBack.mockClear()
+  mockRouter.canGoBack.mockImplementation(() => true)
   ;(pickForChart as jest.Mock).mockClear()
   mockFocus.on = true
   mockAwake.on.clear()
@@ -1100,6 +1109,85 @@ describe('OK and Back', () => {
     expect(pickForChart).not.toHaveBeenCalled()
     await pressBack()
     expect(mockRouter.back).toHaveBeenCalledTimes(1)
+  })
+
+  test("Back is the watchlist's only while it is in front: with another screen over it, the watchlist hears no Back (Task 4 review, carried to Task 5)", async () => {
+    await open({ view: web([NIFTY50]) })
+    expect(backs).toHaveLength(1)
+    await act(() => {
+      mockFocus.on = false
+      for (const fn of mockFocus.subs) fn()
+    })
+    await pass(10)
+    // out of the front its listener is gone: Back is the screen's in front, never this one's
+    expect(backs).toHaveLength(0)
+    await pressBack()
+    expect(mockRouter.back).not.toHaveBeenCalled()
+    await act(() => {
+      mockFocus.on = true
+      for (const fn of mockFocus.subs) fn()
+    })
+    await pass(10)
+    expect(backs).toHaveLength(1)
+    await pressBack()
+    expect(mockRouter.back).toHaveBeenCalledTimes(1)
+  })
+
+  test('Back never latches: with nothing beneath (a cold start onto /watchlist through the app link), Back replaces the route with the chart, and OK on a tile picks and does the same', async () => {
+    mockRouter.canGoBack.mockImplementation(() => false)
+    await open({ view: web([NIFTY50]) })
+    await pressBack()
+    // never swallowed for good: the chart takes the screen's place
+    expect(mockRouter.back).not.toHaveBeenCalled()
+    expect(mockRouter.replace).toHaveBeenCalledTimes(1)
+    expect(mockRouter.replace).toHaveBeenLastCalledWith('/')
+    await cleanup()
+    if (services) disposeServices(services)
+
+    mockRouter.replace.mockClear()
+    await open({ view: web([NIFTY50]) })
+    await answered()
+    await fireEvent.press(screen.getByTestId(tileId(RELIANCE)))
+    await fireEvent.press(screen.getByTestId(tileId(RELIANCE)))
+    await pass(20)
+    expect(pickForChart).toHaveBeenCalledTimes(1)
+    expect(pickForChart).toHaveBeenCalledWith({ exchange: 'NSE', symbol: 'RELIANCE' })
+    expect(mockRouter.back).not.toHaveBeenCalled()
+    expect(mockRouter.replace).toHaveBeenCalledTimes(1)
+    expect(mockRouter.replace).toHaveBeenLastCalledWith('/')
+  })
+
+  test('a leave that did not take the screen away does not latch: back in front, Back and OK work again', async () => {
+    await open({ view: web([NIFTY50]) })
+    await answered()
+    await pressBack()
+    expect(mockRouter.back).toHaveBeenCalledTimes(1)
+    // the screen left the front and came back without going (the app sent to the background)
+    await act(() => {
+      mockFocus.on = false
+      for (const fn of mockFocus.subs) fn()
+    })
+    await pass(10)
+    await act(() => {
+      mockFocus.on = true
+      for (const fn of mockFocus.subs) fn()
+    })
+    await pass(10)
+    await pressBack()
+    expect(mockRouter.back).toHaveBeenCalledTimes(2)
+    await act(() => {
+      mockFocus.on = false
+      for (const fn of mockFocus.subs) fn()
+    })
+    await pass(10)
+    await act(() => {
+      mockFocus.on = true
+      for (const fn of mockFocus.subs) fn()
+    })
+    await pass(10)
+    await press(tileId(HDFCBANK))
+    expect(pickForChart).toHaveBeenCalledWith({ exchange: 'NSE', symbol: 'HDFCBANK' })
+    expect(mockRouter.back).toHaveBeenCalledTimes(3)
   })
 
   test('hints: a top-row tile, a lower row, the tabs with one list and with three, and Try again, as Task 1 words them', async () => {
