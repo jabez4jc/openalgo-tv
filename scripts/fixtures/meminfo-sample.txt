@@ -1,0 +1,72 @@
+Applications Memory Usage (in Kilobytes):
+Uptime: 5123456 Realtime: 5123456
+
+** MEMINFO in pid 4321 [in.openalgo.tv] **
+                   Pss  Private  Private  SwapPss     Heap     Heap     Heap
+                 Total    Dirty    Clean    Dirty     Size    Alloc     Free
+                ------   ------   ------   ------   ------   ------   ------
+  Native Heap    41250    41180        0        0    61440    52311     9128
+  Dalvik Heap     9876     9812        0        0    16384     9820     6564
+ Dalvik Other     2310     2310        0        0
+        Stack      980      980        0        0
+       Ashmem       18        0        0        0
+    Other dev       24        0       24        0
+     .so mmap    28110     1520    21420        0
+    .jar mmap     1832        0      264        0
+    .apk mmap     6210        0     5108        0
+    .ttf mmap      210        0       96        0
+    .dex mmap     4102        8     4056        0
+    .oat mmap      612        0       20        0
+    .art mmap     5734     5310        0        0
+   Other mmap     1206        8      720        0
+    GL mtrack    22416    22416        0        0
+      Unknown     3420     3420        0        0
+        TOTAL   128310    87164    31708        0    77824    62131    15692
+
+ App Summary
+                       Pss(KB)
+                        ------
+           Java Heap:    15122
+         Native Heap:    41180
+                Code:    32492
+               Stack:      980
+            Graphics:    22416
+       Private Other:     6682
+              System:     9438
+
+               TOTAL:   128310       TOTAL SWAP PSS:        0
+
+ Objects
+               Views:      142         ViewRootImpl:        1
+         AppContexts:        4           Activities:        1
+              Assets:       14        AssetManagers:        0
+       Local Binders:       38        Proxy Binders:       44
+       Parcel memory:       14         Parcel count:       58
+    Death Recipients:        2      OpenSSL Sockets:        0
+            WebViews:        1
+
+** MEMINFO in pid 4388 [com.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0] **
+                   Pss      Pss   Shared  Private   Shared  Private     Swap     Heap     Heap     Heap
+                 Total    Clean    Dirty    Dirty    Clean    Clean    Dirty     Size    Alloc     Free
+                ------   ------   ------   ------   ------   ------   ------   ------   ------   ------
+  Native Heap    61230        0     1024    61180        0        0        0    90112    70221    19890
+  Dalvik Heap        0        0        0        0        0        0        0        0        0        0
+        Stack      412        0        0      412        0        0        0
+     .so mmap    32140    18230     2210     1120    61200    18230        0
+    GL mtrack     8120        0        0     8120        0        0        0
+      Unknown     6214        0      120     6210        0        0        0
+        TOTAL   108116    18230     3354    77042    61200    18230        0    90112    70221    19890
+
+ App Summary
+                       Pss(KB)                        Rss(KB)
+                        ------                         ------
+           Java Heap:        0                              0
+         Native Heap:    61180                          62204
+                Code:    19350                          83120
+               Stack:      412                            412
+            Graphics:     8120                           8120
+       Private Other:     6210                           6330
+              System:    12844
+             Unknown:                                    2210
+
+           TOTAL PSS:   108116            TOTAL RSS:   162396       TOTAL SWAP PSS:        0

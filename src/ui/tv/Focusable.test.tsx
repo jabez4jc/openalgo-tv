@@ -1,9 +1,21 @@
 import { fireEvent, render, screen } from '@testing-library/react-native'
-import { StyleSheet, Text } from 'react-native'
+import { Animated, StyleSheet, Text } from 'react-native'
 import { tokens } from '../tokens'
 import { Focusable } from './Focusable'
 
 const flat = (el: { props: { style?: unknown } }) => StyleSheet.flatten(el.props.style as never)
+
+/** Each grow the control starts: where to, over how long, on which driver. */
+function grows() {
+  const timing = jest.spyOn(Animated, 'timing')
+  return () =>
+    timing.mock.calls.map(([, c]) => ({
+      toValue: c.toValue,
+      duration: c.duration,
+      useNativeDriver: c.useNativeDriver,
+    }))
+}
+afterEach(() => jest.restoreAllMocks())
 
 test('unfocused: no ring and scale 1', async () => {
   await render(
@@ -16,7 +28,8 @@ test('unfocused: no ring and scale 1', async () => {
   expect(s.transform).toEqual([{ scale: 1 }])
 })
 
-test('focus shows a 3 dp accent ring and scale 1.05; blur drops both', async () => {
+test('focus shows a 3 dp accent ring and grows to 1.05 over 150 ms; blur drops both', async () => {
+  const started = grows()
   await render(
     <Focusable testID="f" onPress={() => {}}>
       <Text>Go</Text>
@@ -26,11 +39,15 @@ test('focus shows a 3 dp accent ring and scale 1.05; blur drops both', async () 
   const on = flat(screen.getByTestId('f'))
   expect(on.borderWidth).toBe(3)
   expect(on.borderColor).toBe(tokens.dark.primary)
-  expect(on.transform).toEqual([{ scale: 1.05 }])
+  // the gentle grow of design 5.0, on the native driver so a busy JS thread never stutters it
+  expect(started()).toEqual([{ toValue: 1.05, duration: 150, useNativeDriver: true }])
   await fireEvent(screen.getByTestId('f'), 'blur')
   const off = flat(screen.getByTestId('f'))
   expect(off.borderColor).toBe('transparent')
-  expect(off.transform).toEqual([{ scale: 1 }])
+  expect(started()).toEqual([
+    { toValue: 1.05, duration: 150, useNativeDriver: true },
+    { toValue: 1, duration: 150, useNativeDriver: true },
+  ])
 })
 
 test('preferred sets hasTVPreferredFocus; otherwise it is off', async () => {
@@ -66,4 +83,103 @@ test('a style prop is kept', async () => {
     </Focusable>,
   )
   expect(flat(screen.getByTestId('f')).marginTop).toBe(7)
+})
+
+test('grow={false} keeps scale 1 when focused; the 3 dp ring still shows (a pane overlay)', async () => {
+  const started = grows()
+  await render(
+    <Focusable testID="f" grow={false} onPress={() => {}}>
+      <Text>Pane</Text>
+    </Focusable>,
+  )
+  await fireEvent(screen.getByTestId('f'), 'focus')
+  const on = flat(screen.getByTestId('f'))
+  expect(on.borderWidth).toBe(3)
+  expect(on.borderColor).toBe(tokens.dark.primary)
+  expect(on.transform).toEqual([{ scale: 1 }])
+  expect(started()).toEqual([])
+})
+
+test('onFocus hears each focus that arrives, and the ring still shows', async () => {
+  const onFocus = jest.fn()
+  await render(
+    <Focusable testID="f" onPress={() => {}} onFocus={onFocus}>
+      <Text>Go</Text>
+    </Focusable>,
+  )
+  await fireEvent(screen.getByTestId('f'), 'focus')
+  await fireEvent(screen.getByTestId('f'), 'blur')
+  await fireEvent(screen.getByTestId('f'), 'focus')
+  expect(onFocus).toHaveBeenCalledTimes(2)
+  expect(flat(screen.getByTestId('f')).borderColor).toBe(tokens.dark.primary)
+})
+
+test('onBlur hears each focus that leaves, and the ring goes', async () => {
+  const onBlur = jest.fn()
+  await render(
+    <Focusable testID="f" onPress={() => {}} onBlur={onBlur}>
+      <Text>Go</Text>
+    </Focusable>,
+  )
+  await fireEvent(screen.getByTestId('f'), 'focus')
+  await fireEvent(screen.getByTestId('f'), 'blur')
+  expect(onBlur).toHaveBeenCalledTimes(1)
+  expect(flat(screen.getByTestId('f')).borderColor).toBe('transparent')
+})
+
+test('restBorderColor is its edge at rest; the focus ring replaces it while focused', async () => {
+  await render(
+    <Focusable testID="f" onPress={() => {}} restBorderColor="#123456">
+      <Text>Go</Text>
+    </Focusable>,
+  )
+  expect(flat(screen.getByTestId('f')).borderColor).toBe('#123456')
+  await fireEvent(screen.getByTestId('f'), 'focus')
+  expect(flat(screen.getByTestId('f')).borderColor).toBe(tokens.dark.primary)
+  await fireEvent(screen.getByTestId('f'), 'blur')
+  expect(flat(screen.getByTestId('f')).borderColor).toBe('#123456')
+})
+
+test('nextFocusUp is the view Android moves the focus to on Up; unset, the focus engine picks', async () => {
+  await render(
+    <>
+      <Focusable testID="a" onPress={() => {}} nextFocusUp={42}>
+        <Text>A</Text>
+      </Focusable>
+      <Focusable testID="b" onPress={() => {}}>
+        <Text>B</Text>
+      </Focusable>
+    </>,
+  )
+  expect(screen.getByTestId('a').props.nextFocusUp).toBe(42)
+  expect(screen.getByTestId('b').props.nextFocusUp).toBeUndefined()
+})
+
+test('a ring of its own (task 9a): wider and in another colour while focused', async () => {
+  await render(
+    <Focusable testID="f" ringWidth={6} ringColor="#3b82f6" grow={false} onPress={() => {}}>
+      <Text>Go</Text>
+    </Focusable>,
+  )
+  expect(flat(screen.getByTestId('f'))).toMatchObject({
+    borderWidth: 6,
+    borderColor: 'transparent',
+  })
+  await fireEvent(screen.getByTestId('f'), 'focus')
+  expect(flat(screen.getByTestId('f'))).toMatchObject({ borderWidth: 6, borderColor: '#3b82f6' })
+})
+
+test('skip takes it out of the focus engine; without it the control is focusable', async () => {
+  await render(
+    <Focusable testID="f" skip onPress={() => {}}>
+      <Text>Go</Text>
+    </Focusable>,
+  )
+  expect(screen.getByTestId('f').props.focusable).toBe(false)
+  await render(
+    <Focusable testID="g" onPress={() => {}}>
+      <Text>Go</Text>
+    </Focusable>,
+  )
+  expect(screen.getByTestId('g').props.focusable).not.toBe(false)
 })

@@ -1,5 +1,5 @@
-# Quality gates for OpenAlgo TV. The app's checks and the Android TV APK build are here; the TV e2e
-# flows join this workflow as the app is built (design section 11).
+# Quality gates for OpenAlgo TV. The app's checks, the chart page's export checks and the Android TV
+# APK build are here; the TV e2e flows join this workflow as the app is built (design section 11).
 name: CI
 
 on:
@@ -16,6 +16,9 @@ env:
   NODE_VERSION: "26"
   CI: "1"
   EXPO_NO_TELEMETRY: "1"
+  # the same tree shaking the `export` script measured, so the APK ships the measured bundles
+  EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: "1"
+  EXPO_UNSTABLE_TREE_SHAKING: "1"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -25,7 +28,7 @@ jobs:
   checks:
     name: Checks
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,6 +63,19 @@ jobs:
       - name: Expo dependency versions
         run: npx expo install --check
 
+      - name: Chart runtime file matches a fresh build
+        # public/chart-runtime/ (the phone's chart sync design 11.3), rebuilt from the installed packages
+        run: node scripts/gen-chart-runtime.mjs --check
+
+      - name: Export bundles
+        run: npm run export
+
+      - name: DOM export check
+        run: node scripts/check-dom-export.mjs dist-export
+
+      - name: Bundle budgets
+        run: npm run bundles
+
       - name: Install gitleaks
         env:
           GITLEAKS_VERSION: 8.30.1
@@ -73,6 +89,13 @@ jobs:
 
       - name: Secret scan (git history)
         run: gitleaks git --redact .
+
+      - name: Secret scan (exported bundles)
+        run: gitleaks dir --redact --config .gitleaks.toml dist-export
+
+      - name: Key scan (exported bundles)
+        # gitleaks' key rule needs "apikey" and a separator; Hermes stores strings back to back.
+        run: node scripts/check-bundle-keys.mjs dist-export
 
       - name: No emojis in the repository
         # CLAUDE.md: no emojis in code, docs, commits or release notes.
@@ -118,6 +141,13 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Lock the DOM WebView to its bundle, out of D-pad focus
+        # The phone's chart sync design 12.6 and TV design 6.1: exact-text edits to the pinned
+        # @expo/dom-webview's Android source, so the page can only ever be its own bundle and the
+        # WebView never takes the remote's focus; it refuses another version or changed text, and
+        # runs here, on this job's own install, before the native build
+        run: node scripts/patch-dom-webview.mjs node_modules/@expo/dom-webview
 
       - name: Build APK
         uses: ./.github/actions/android-build

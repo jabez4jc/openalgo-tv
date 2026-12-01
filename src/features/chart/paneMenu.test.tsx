@@ -1,0 +1,1092 @@
+// The pane menu (TV design 5.3; rulings M2-R14, M2-R16, M2-R18): OK inside a pane, or the top bar's
+// value buttons, open it. Seven items, Back one step at a time, and every change of what the pane
+// shows is the TV's own (markTvChange) once the page shows it. The page is played by the test: it
+// answers a command with the pane as it is after it.
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native'
+import { BackHandler, TVEventHandler } from 'react-native'
+import { ChartSyncContext, type ChartSyncStatus } from '~/core/chartsync/contract'
+import { usePrefs } from '~/core/config/prefs'
+import { type Services, ServicesProvider } from '~/core/services/services'
+import type { GridCommand, PaneInfo, PaneStudy } from '~/dom/bridge/protocol'
+import { buildTheme, ThemeProvider } from '~/ui/theme'
+import { focus as FOCUS, spacing } from '~/ui/tokens'
+import { type FakeChartSync, fakeChartSync } from '../../../test/helpers/fakeChartSync'
+import { type GridControls, GridControlsContext } from './controls'
+import { HINT_COPY, intervalName, MENU_COPY, NAMED_COLOURS } from './copy'
+import { EMPTY_GRID, useGridStore } from './gridStore'
+import { PANE_MENU_WIDTH, PaneMenu, type PanePanel, ROW_INSET } from './PaneMenu'
+
+const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() }
+jest.mock('expo-router', () => ({ useRouter: () => mockRouter }))
+// A focus guide's destinations go to Android by a command on a TV (react-native-tvos), never as a
+// prop: the guide here is the real one, and it also carries them as `testOnlyDestinations`.
+jest.mock('react-native/Libraries/Components/TV/TVFocusGuideView', () => {
+  const { createElement } = require('react')
+  const Real = jest.requireActual('react-native/Libraries/Components/TV/TVFocusGuideView').default
+  return {
+    __esModule: true,
+    default: (props: { destinations?: unknown }) =>
+      createElement(Real, { ...props, testOnlyDestinations: props.destinations }),
+  }
+})
+
+const HALFTREND: PaneStudy = {
+  instanceId: 'h1',
+  indicatorId: 'halftrend',
+  name: 'HalfTrend',
+  inputs: [
+    { key: 'amplitude', label: 'Amplitude', kind: 'number', value: 2, min: 1, max: 100, step: 1 },
+    {
+      key: 'channelDeviation',
+      label: 'Channel Deviation',
+      kind: 'number',
+      value: 2,
+      min: 0,
+      max: 20,
+      step: 0.1,
+    },
+    { key: 'showLabels', label: 'Show Buy/Sell Labels', kind: 'boolean', value: true },
+    {
+      key: 'source',
+      label: 'Source',
+      kind: 'choice',
+      value: 'close',
+      options: [
+        { label: 'Close', value: 'close' },
+        { label: 'Open', value: 'open' },
+        { label: 'High', value: 'high' },
+      ],
+    },
+    { key: 'upColor', label: 'Uptrend', kind: 'color', value: '#2962ff' },
+  ],
+}
+const SMA: PaneStudy = { instanceId: 'j1', indicatorId: 'sma', name: 'SMA', inputs: [] }
+const pane = (o: Partial<PaneInfo> & { id: string }): PaneInfo => ({
+  symbol: 'NIFTY',
+  exchange: 'NSE_INDEX',
+  interval: '5m',
+  chartType: 'candlestick',
+  studies: [],
+  status: 'ready',
+  ...o,
+})
+const P1 = pane({
+  id: 'p1',
+  symbol: 'INFY',
+  exchange: 'NSE',
+  interval: '15m',
+  chartType: 'line',
+  studies: [SMA, HALFTREND],
+})
+
+let chartSync: FakeChartSync
+let posted: GridCommand[]
+let controls: GridControls & { post: jest.Mock }
+let onClose: jest.Mock
+let onHint: jest.Mock
+let syncNow: jest.Mock
+let backs: Array<() => boolean | null | undefined>
+let keys: Array<(e: { eventType: string; eventKeyAction?: number }) => void>
+
+/** Two panes, p1 active, with the catalog and the intervals the page and the web gave. */
+function seed(over: Partial<ReturnType<typeof useGridStore.getState>> = {}) {
+  useGridStore.setState({
+    ...EMPTY_GRID,
+    panes: { p0: pane({ id: 'p0' }), p1: P1 },
+    order: ['p0', 'p1'],
+    active: 'p1',
+    catalog: {
+      chartTypes: [
+        { id: 'candlestick', name: 'Candles' },
+        { id: 'line', name: 'Line' },
+        { id: 'heikin-ashi', name: 'Heikin Ashi' },
+      ],
+      studies: [
+        { id: 'sma', name: 'SMA', category: 'Trend' },
+        { id: 'halftrend', name: 'HalfTrend', category: 'Trend' },
+        { id: 'rsi', name: 'RSI', category: 'Momentum' },
+        { id: 'macd', name: 'MACD', category: 'Momentum' },
+        { id: 'obv', name: 'OBV', category: 'Volume' },
+        { id: 'openscript:rsi_div', name: 'RSI Divergence', category: 'OpenScript' },
+      ],
+    },
+    intervals: ['1m', '3m', '5m', '15m', '30m', '1h', 'D', 'W'],
+    favorites: ['1m', '5m', '15m', '1h', 'D'],
+    ...over,
+  })
+}
+
+/** The page: a command lands, and the pane it changed is said a moment later. */
+function page(c: GridCommand) {
+  posted.push(c)
+  if (!('pane' in c) || c.pane === null) return
+  const id = c.pane
+  const was = useGridStore.getState().panes[id]
+  if (was === undefined) return
+  let next: PaneInfo | null = null
+  if (c.op === 'interval') next = { ...was, interval: c.interval }
+  if (c.op === 'chartType') next = { ...was, chartType: c.chartType }
+  if (c.op === 'addStudy') {
+    next = {
+      ...was,
+      studies: [...was.studies, { instanceId: 'n1', indicatorId: c.indicatorId, name: 'x' }],
+    }
+  }
+  if (c.op === 'removeStudy') {
+    next = { ...was, studies: was.studies.filter((s) => s.instanceId !== c.instanceId) }
+  }
+  if (c.op === 'studySettings') {
+    next = {
+      ...was,
+      studies: was.studies.map((s) =>
+        s.instanceId !== c.instanceId
+          ? s
+          : {
+              ...s,
+              inputs: (s.inputs ?? []).map((i) =>
+                Object.hasOwn(c.settings, i.key)
+                  ? ({ ...i, value: c.settings[i.key] } as never)
+                  : i,
+              ),
+            },
+      ),
+    }
+  }
+  const shown = next
+  if (shown === null) return
+  void Promise.resolve().then(() =>
+    useGridStore.getState().fromEvent({ v: 1, kind: 'event', name: 'pane', pane: shown }),
+  )
+}
+
+async function open(start: PanePanel = 'root', id = 'p1') {
+  const services = { chartSync } as unknown as Services
+  await render(
+    <ThemeProvider>
+      <ServicesProvider value={services}>
+        <ChartSyncContext.Provider value={chartSync}>
+          <GridControlsContext.Provider value={controls}>
+            <PaneMenu pane={id} start={start} onClose={onClose} onHint={onHint} />
+          </GridControlsContext.Provider>
+        </ChartSyncContext.Provider>
+      </ServicesProvider>
+    </ThemeProvider>,
+  )
+  await flush()
+}
+const flush = () =>
+  act(async () => {
+    await jest.advanceTimersByTimeAsync(50)
+  })
+const press = async (id: string) => {
+  await fireEvent.press(screen.getByTestId(id))
+  await flush()
+}
+const focus = async (id: string) => {
+  await fireEvent(screen.getByTestId(id), 'focus')
+  await flush()
+}
+const textOf = (n: unknown): string =>
+  typeof n === 'string' ? n : ((n as { children?: unknown[] }).children ?? []).map(textOf).join('')
+const text = (id: string) => textOf(screen.getByTestId(id))
+/** The items a panel lists, by testID, in order. */
+const items = (prefix: string) =>
+  screen
+    .queryAllByTestId(new RegExp(`^${prefix}`))
+    .map((n) => String(n.props.testID))
+    .filter((id) => !id.endsWith('-value'))
+/** Android's Back: the newest listener first, until one handles it. */
+async function pressBack(): Promise<boolean> {
+  let handled = false
+  await act(async () => {
+    for (const back of [...backs].reverse()) {
+      if (back()) {
+        handled = true
+        return
+      }
+    }
+  })
+  await flush()
+  return handled
+}
+/** A key on the remote (its key down). */
+async function tv(eventType: string) {
+  await act(async () => {
+    for (const key of [...keys]) key({ eventType, eventKeyAction: 0 })
+  })
+  await flush()
+}
+const lastHint = () => onHint.mock.calls.at(-1)?.[0]
+
+beforeEach(() => {
+  jest.useFakeTimers({ now: Date.UTC(2026, 11, 1, 5, 0) })
+  chartSync = fakeChartSync()
+  syncNow = jest.fn(() => Promise.resolve())
+  chartSync.syncNow = syncNow
+  posted = []
+  controls = {
+    post: jest.fn(page),
+    reload: jest.fn(),
+    redraw: jest.fn(),
+    ready: true,
+    markTvChange: () => chartSync.markTvChange(),
+    syncNow: () => chartSync.syncNow(),
+    webLayout: jest.fn(),
+  }
+  onClose = jest.fn()
+  onHint = jest.fn()
+  backs = []
+  jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_e, h) => {
+    const back = h as () => boolean
+    backs.push(back)
+    return {
+      remove: () => {
+        const at = backs.indexOf(back)
+        if (at !== -1) backs.splice(at, 1)
+      },
+    }
+  })
+  keys = []
+  jest.spyOn(TVEventHandler, 'addListener').mockImplementation((cb) => {
+    const key = cb as (typeof keys)[number]
+    keys.push(key)
+    return {
+      remove: () => {
+        const at = keys.indexOf(key)
+        if (at !== -1) keys.splice(at, 1)
+      },
+    } as ReturnType<typeof TVEventHandler.addListener>
+  })
+  mockRouter.push.mockClear()
+  seed()
+})
+afterEach(async () => {
+  await cleanup()
+  useGridStore.setState({ ...EMPTY_GRID, pick: null })
+  jest.restoreAllMocks()
+  jest.useRealTimers()
+})
+
+const ROOT = [
+  'pane-menu-symbol',
+  'pane-menu-interval',
+  'pane-menu-charttype',
+  'pane-menu-indicators',
+  'pane-menu-fullscreen',
+  'pane-menu-reset',
+  'pane-menu-sync',
+]
+
+test('the menu lists the seven items with Symbol focused, each saying what it is now', async () => {
+  await open()
+  expect(items('pane-menu-(symbol|interval|charttype|indicators|fullscreen|reset|sync)$')).toEqual(
+    ROOT,
+  )
+  expect(ROOT.map((id) => screen.getByTestId(id).props.hasTVPreferredFocus === true)).toEqual([
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+  ])
+  expect(text('pane-menu-symbol')).toBe('SymbolINFY')
+  expect(text('pane-menu-interval')).toBe('Interval15 minutes')
+  expect(text('pane-menu-charttype')).toBe('Chart typeLine')
+  expect(text('pane-menu-indicators')).toBe('Indicators2')
+  expect(text('pane-menu-fullscreen')).toBe('Full screen')
+  expect(text('pane-menu-reset')).toBe('Reset view')
+  expect(text('pane-menu-sync')).toBe('Sync now')
+  // a side panel the focus cannot leave
+  expect(screen.getByTestId('pane-menu-trap').props).toMatchObject({
+    trapFocusUp: true,
+    trapFocusDown: true,
+    trapFocusLeft: true,
+    trapFocusRight: true,
+  })
+  expect(lastHint()).toBe(HINT_COPY.menu)
+  expect(HINT_COPY.menu).toBe('OK: pick · Back: close')
+})
+
+test('a maximized pane offers Exit full screen; a grid of one has no Full screen at all', async () => {
+  seed({ maximized: 'p1' })
+  await open()
+  expect(text('pane-menu-fullscreen')).toBe('Exit full screen')
+  await cleanup()
+  seed({ panes: { p0: pane({ id: 'p0' }) }, order: ['p0'], active: 'p0' })
+  await open('root', 'p0')
+  expect(screen.queryByTestId('pane-menu-fullscreen')).toBeNull()
+  expect(items('pane-menu-(symbol|interval|charttype|indicators|fullscreen|reset|sync)$')).toEqual(
+    ROOT.filter((id) => id !== 'pane-menu-fullscreen'),
+  )
+})
+
+test('Symbol goes to the search for this pane and closes the menu', async () => {
+  await open()
+  await press('pane-menu-symbol')
+  expect(mockRouter.push).toHaveBeenCalledWith('/search?pane=p1')
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(posted).toEqual([])
+  expect(chartSync.tvChanges).toBe(0)
+})
+
+test("Interval lists 1m, 5m, 15m, 1h, D first, then the server's others, by name; the current one is marked and focused", async () => {
+  await open()
+  await press('pane-menu-interval')
+  const codes = items('pane-menu-interval-').map((id) => id.replace('pane-menu-interval-', ''))
+  expect(codes).toEqual(['1m', '5m', '15m', '1h', 'D', '3m', '30m', 'W'])
+  expect(codes.map((c) => text(`pane-menu-interval-${c}`))).toEqual([
+    '1 minute',
+    '5 minutes',
+    `15 minutes${MENU_COPY.current}`,
+    '1 hour',
+    '1 day',
+    '3 minutes',
+    '30 minutes',
+    '1 week',
+  ])
+  expect(screen.getByTestId('pane-menu-interval-15m').props.hasTVPreferredFocus).toBe(true)
+  expect(lastHint()).toBe(HINT_COPY.submenu)
+  expect(HINT_COPY.submenu).toBe('OK: pick · Back: go back')
+
+  // a pick: posted, the menu closes, and it is the TV's change once the page shows it
+  await press('pane-menu-interval-1h')
+  expect(posted).toEqual([{ op: 'interval', pane: 'p1', interval: '1h' }])
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(useGridStore.getState().panes.p1?.interval).toBe('1h')
+  expect(chartSync.tvChanges).toBe(1)
+})
+
+test('picking what the pane already shows changes nothing; a page that never shows a change makes no TV change', async () => {
+  await open()
+  await press('pane-menu-interval')
+  await press('pane-menu-interval-15m')
+  expect(posted).toEqual([])
+  expect(onClose).toHaveBeenCalledTimes(1)
+  await cleanup()
+  // the page refuses: nothing comes back, and after the wait it is still not the TV's change
+  controls.post = jest.fn((c: GridCommand) => {
+    posted.push(c)
+  })
+  await open()
+  await press('pane-menu-charttype')
+  await press('pane-menu-charttype-heikin-ashi')
+  expect(posted).toEqual([{ op: 'chartType', pane: 'p1', chartType: 'heikin-ashi' }])
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(10_000)
+  })
+  expect(chartSync.tvChanges).toBe(0)
+})
+
+test('Chart type lists every chart type the page offers, by name; a pick posts chartType', async () => {
+  await open('chartType')
+  expect(items('pane-menu-charttype-')).toEqual([
+    'pane-menu-charttype-candlestick',
+    'pane-menu-charttype-line',
+    'pane-menu-charttype-heikin-ashi',
+  ])
+  expect(text('pane-menu-charttype-line')).toBe(`Line${MENU_COPY.current}`)
+  expect(screen.getByTestId('pane-menu-charttype-line').props.hasTVPreferredFocus).toBe(true)
+  await press('pane-menu-charttype-heikin-ashi')
+  expect(posted).toEqual([{ op: 'chartType', pane: 'p1', chartType: 'heikin-ashi' }])
+  expect(chartSync.tvChanges).toBe(1)
+})
+
+test('Indicators -> Add indicator -> Momentum -> RSI posts addStudy p1 rsi and closes', async () => {
+  await open()
+  await press('pane-menu-indicators')
+  expect(items('pane-menu-(add|remove|settings)$')).toEqual([
+    'pane-menu-add',
+    'pane-menu-remove',
+    'pane-menu-settings',
+  ])
+  expect(screen.getByTestId('pane-menu-add').props.hasTVPreferredFocus).toBe(true)
+  await press('pane-menu-add')
+  // the library's groups, most used first, then the trader's OpenScript studies
+  expect(items('pane-menu-category-')).toEqual([
+    'pane-menu-category-Trend',
+    'pane-menu-category-Momentum',
+    'pane-menu-category-Volume',
+    'pane-menu-category-OpenScript',
+  ])
+  await press('pane-menu-category-Momentum')
+  expect(items('pane-menu-study-')).toEqual(['pane-menu-study-macd', 'pane-menu-study-rsi'])
+  await press('pane-menu-study-rsi')
+  expect(posted).toEqual([{ op: 'addStudy', pane: 'p1', indicatorId: 'rsi' }])
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(chartSync.tvChanges).toBe(1)
+})
+
+test("Remove indicator lists p1's studies; a pick posts removeStudy", async () => {
+  await open('indicators')
+  await press('pane-menu-remove')
+  expect(items('pane-menu-remove-')).toEqual(['pane-menu-remove-j1', 'pane-menu-remove-h1'])
+  expect(text('pane-menu-remove-h1')).toBe('HalfTrend')
+  await press('pane-menu-remove-h1')
+  expect(posted).toEqual([{ op: 'removeStudy', pane: 'p1', instanceId: 'h1' }])
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(chartSync.tvChanges).toBe(1)
+})
+
+test('a pane with no studies offers Add indicator only', async () => {
+  await open('indicators', 'p0')
+  expect(items('pane-menu-(add|remove|settings)$')).toEqual(['pane-menu-add'])
+})
+
+test('Indicator settings on HalfTrend: Amplitude 2 -> Right -> 3, Apply posts studySettings with amplitude 3', async () => {
+  await open('indicators')
+  await press('pane-menu-settings')
+  expect(items('pane-menu-settings-')).toEqual(['pane-menu-settings-j1', 'pane-menu-settings-h1'])
+  await press('pane-menu-settings-h1')
+  // one row per setting, then Apply and Back
+  expect(items('study-input-')).toEqual([
+    'study-input-amplitude',
+    'study-input-channelDeviation',
+    'study-input-showLabels',
+    'study-input-source',
+    'study-input-upColor',
+  ])
+  expect(screen.getByTestId('study-input-amplitude').props.hasTVPreferredFocus).toBe(true)
+  expect(text('study-input-amplitude-value')).toBe('2')
+  await focus('study-input-amplitude')
+  // nothing to apply yet: OK does nothing here, and the hint does not offer it (task 10, C3)
+  expect(lastHint()).toBe(HINT_COPY.stepper)
+  expect(HINT_COPY.stepper).toBe('Left/Right: change · Back: go back')
+  await tv('right')
+  expect(text('study-input-amplitude-value')).toBe('3')
+  expect(lastHint()).toBe(HINT_COPY.stepperApply)
+  // once something changed, Back lets it go, and the hint says so (final review, finding 1)
+  expect(HINT_COPY.stepperApply).toBe('Left/Right: change · OK: apply · Back: cancel changes')
+  // Left at the lowest value stays there
+  await tv('left')
+  await tv('left')
+  await tv('left')
+  expect(text('study-input-amplitude-value')).toBe('1')
+  await tv('right')
+  await tv('right')
+  expect(text('study-input-amplitude-value')).toBe('3')
+  // a step of 0.1 counts in tenths, never 2.3000000000000003
+  await focus('study-input-channelDeviation')
+  await tv('right')
+  await tv('right')
+  await tv('right')
+  expect(text('study-input-channelDeviation-value')).toBe('2.3')
+  await tv('left')
+  await tv('left')
+  await tv('left')
+  expect(text('study-input-channelDeviation-value')).toBe('2')
+  // nothing is posted until Apply
+  expect(posted).toEqual([])
+  await focus('study-apply')
+  expect(lastHint()).toBe(HINT_COPY.applyChanged)
+  await press('study-apply')
+  expect(posted).toEqual([
+    { op: 'studySettings', pane: 'p1', instanceId: 'h1', settings: { amplitude: 3 } },
+  ])
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(chartSync.tvChanges).toBe(1)
+})
+
+test('a held key steps once for each key down, even before the screen draws again', async () => {
+  await open('indicators')
+  await press('pane-menu-settings')
+  await press('pane-menu-settings-h1')
+  await focus('study-input-amplitude')
+  await act(async () => {
+    for (let n = 0; n < 4; n++) for (const key of [...keys]) key({ eventType: 'right' })
+  })
+  await flush()
+  expect(text('study-input-amplitude-value')).toBe('6')
+})
+
+test('a switch turns with OK, a choice cycles with Left and Right, a colour is picked from named colours; OK on a number applies', async () => {
+  await open('indicators')
+  await press('pane-menu-settings')
+  await press('pane-menu-settings-h1')
+  await focus('study-input-showLabels')
+  expect(lastHint()).toBe(HINT_COPY.toggle)
+  expect(text('study-input-showLabels-value')).toBe('On')
+  await press('study-input-showLabels')
+  expect(text('study-input-showLabels-value')).toBe('Off')
+  await focus('study-input-source')
+  // the switch turned: there is something to apply
+  expect(lastHint()).toBe(HINT_COPY.stepperApply)
+  expect(text('study-input-source-value')).toBe('Close')
+  await tv('right')
+  expect(text('study-input-source-value')).toBe('Open')
+  await tv('left')
+  await tv('left')
+  // around the end
+  expect(text('study-input-source-value')).toBe('High')
+  await focus('study-input-upColor')
+  // the switch turned: Back would let that go
+  expect(lastHint()).toBe(HINT_COPY.colourChanged)
+  expect(text('study-input-upColor-value')).toBe('Blue')
+  await press('study-input-upColor')
+  expect(items('study-colour-').map((id) => text(id))).toEqual(NAMED_COLOURS.map((c) => c.name))
+  expect(NAMED_COLOURS.map((c) => c.name)).toEqual([
+    'Blue',
+    'Red',
+    'Green',
+    'Orange',
+    'Purple',
+    'Teal',
+    'Grey',
+    'Black',
+    'White',
+  ])
+  // the colour it has is focused
+  expect(screen.getByTestId('study-colour-Blue').props.hasTVPreferredFocus).toBe(true)
+  await press('study-colour-Teal')
+  // back on the settings, with the colour picked
+  expect(text('study-input-upColor-value')).toBe('Teal')
+  expect(posted).toEqual([])
+  // OK on a number applies everything changed
+  await focus('study-input-amplitude')
+  await press('study-input-amplitude')
+  const teal = NAMED_COLOURS.find((c) => c.name === 'Teal')?.hex
+  expect(posted).toEqual([
+    {
+      op: 'studySettings',
+      pane: 'p1',
+      instanceId: 'h1',
+      settings: { showLabels: false, source: 'high', upColor: teal },
+    },
+  ])
+})
+
+test('Apply with nothing changed posts nothing; Back on the settings drops the changes', async () => {
+  await open('indicators')
+  await press('pane-menu-settings')
+  await press('pane-menu-settings-h1')
+  await focus('study-input-amplitude')
+  await tv('right')
+  expect(await pressBack()).toBe(true)
+  expect(items('pane-menu-settings-')).toEqual(['pane-menu-settings-j1', 'pane-menu-settings-h1'])
+  await press('pane-menu-settings-h1')
+  expect(text('study-input-amplitude-value')).toBe('2')
+  await press('study-back')
+  expect(items('pane-menu-settings-')).toHaveLength(2)
+  await press('pane-menu-settings-h1')
+  await press('study-apply')
+  expect(posted).toEqual([])
+  expect(onClose).toHaveBeenCalledTimes(1)
+})
+
+test('Sync now calls syncNow and closes', async () => {
+  await open()
+  await press('pane-menu-sync')
+  expect(syncNow).toHaveBeenCalledTimes(1)
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(posted).toEqual([])
+})
+
+test.each<[string, ChartSyncStatus]>([
+  ['chart sync is off (an older server)', { kind: 'off' }],
+  ['a device without Charts', { kind: 'no_scope', message: null }],
+  ['an app too old for the web setup', { kind: 'update_app' }],
+])(
+  'no Sync now where it has no web setup to bring (%s): the other six items (task 10 fix round 1, finding 2)',
+  async (_, status) => {
+    chartSync.set({ status })
+    await open()
+    expect(
+      items('pane-menu-(symbol|interval|charttype|indicators|fullscreen|reset|sync)$'),
+    ).toEqual(ROOT.filter((id) => id !== 'pane-menu-sync'))
+    expect(screen.getByTestId('pane-menu-symbol').props.hasTVPreferredFocus).toBe(true)
+  },
+)
+
+test('a status that changes while the menu is open never takes Sync now away under the focus', async () => {
+  await open()
+  await focus('pane-menu-sync')
+  await act(async () => chartSync.set({ status: { kind: 'off' } }))
+  await flush()
+  expect(text('pane-menu-sync')).toBe('Sync now')
+})
+
+test('Sync now is offered while the web setup is waited for, and where nothing is saved there yet: it looks again', async () => {
+  for (const status of [{ kind: 'waiting', failed: true }, { kind: 'empty' }] as const) {
+    chartSync.set({ status })
+    await open()
+    expect(text('pane-menu-sync')).toBe('Sync now')
+    await cleanup()
+  }
+})
+
+test('Back steps out one level', async () => {
+  await open()
+  await press('pane-menu-indicators')
+  await press('pane-menu-add')
+  await press('pane-menu-category-Momentum')
+  expect(items('pane-menu-study-')).toHaveLength(2)
+  expect(await pressBack()).toBe(true)
+  expect(items('pane-menu-category-')).toHaveLength(4)
+  // the item it came from has the focus again
+  expect(screen.getByTestId('pane-menu-category-Momentum').props.hasTVPreferredFocus).toBe(true)
+  expect(await pressBack()).toBe(true)
+  expect(screen.getByTestId('pane-menu-add').props.hasTVPreferredFocus).toBe(true)
+  expect(await pressBack()).toBe(true)
+  expect(items('pane-menu-(symbol|interval|charttype|indicators|fullscreen|reset|sync)$')).toEqual(
+    ROOT,
+  )
+  expect(screen.getByTestId('pane-menu-indicators').props.hasTVPreferredFocus).toBe(true)
+  expect(lastHint()).toBe(HINT_COPY.menu)
+  expect(onClose).not.toHaveBeenCalled()
+  expect(await pressBack()).toBe(true)
+  expect(onClose).toHaveBeenCalledTimes(1)
+  await cleanup()
+  // opened at a panel of its own (the top bar's Interval): Back there closes it
+  onClose.mockClear()
+  await open('interval')
+  expect(await pressBack()).toBe(true)
+  expect(onClose).toHaveBeenCalledTimes(1)
+})
+
+// Task 9a fix round 1 (finding 3): a panel that changes takes the focused row away. On the TV,
+// Android then gives the focus to the first focusable on screen (the top bar's symbol) unless a
+// focus guide above the removed view parks it (react-native-tvos's recoverFocus: only for a guide
+// with autoFocus or destinations, and only when the removed child is a plain view, not a
+// ScrollView). So the trap is such a guide, and each panel is one plain view of its own, never
+// flattened away, made again for each panel; the new panel's preferred row then takes the focus.
+test('the focus stays in the menu as a panel changes: the trap parks it (autoFocus) and each panel is one view of its own, made again for each panel', async () => {
+  await open()
+  const trap = screen.getByTestId('pane-menu-trap')
+  expect(trap.props.autoFocus).toBe(true)
+  const body = () => screen.getByTestId('pane-menu-panel')
+  /** The nearest native view above a view (components in between are not views). */
+  const hostParent = (el: ReturnType<typeof body>) => {
+    let p = el.parent
+    while (p !== null && typeof p.type !== 'string') p = p.parent
+    return p
+  }
+  /** The panel's view is the trap's own child, and kept as a native view. */
+  const inTrap = () => {
+    expect(body().props.collapsable).toBe(false)
+    expect(hostParent(body())?.props.testID).toBe('pane-menu-trap')
+  }
+  inTrap()
+  const root = body()
+  await press('pane-menu-interval')
+  inTrap()
+  expect(body()).not.toBe(root)
+  expect(screen.getByTestId('pane-menu-interval-15m').props.hasTVPreferredFocus).toBe(true)
+  const interval = body()
+  expect(await pressBack()).toBe(true)
+  expect(body()).not.toBe(interval)
+  // a study's settings and its colours: the same
+  await press('pane-menu-indicators')
+  await press('pane-menu-settings')
+  await press('pane-menu-settings-h1')
+  inTrap()
+  const settings = body()
+  await press('study-input-upColor')
+  inTrap()
+  expect(body()).not.toBe(settings)
+})
+
+test('a study change calls markTvChange; Reset view and Full screen do not', async () => {
+  await open()
+  await press('pane-menu-reset')
+  expect(posted).toEqual([{ op: 'fit', pane: 'p1' }])
+  expect(onClose).toHaveBeenCalledTimes(1)
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(10_000)
+  })
+  expect(chartSync.tvChanges).toBe(0)
+  await cleanup()
+  await open()
+  await press('pane-menu-fullscreen')
+  expect(posted.at(-1)).toEqual({ op: 'maximize', pane: 'p1' })
+  expect(chartSync.tvChanges).toBe(0)
+  await cleanup()
+  seed({ maximized: 'p1' })
+  await open()
+  await press('pane-menu-fullscreen')
+  expect(posted.at(-1)).toEqual({ op: 'maximize', pane: null })
+  await cleanup()
+  await open('indicators')
+  await press('pane-menu-remove')
+  await press('pane-menu-remove-j1')
+  expect(chartSync.tvChanges).toBe(1)
+})
+
+test('until the chart is ready a pick changes nothing', async () => {
+  controls.ready = false
+  await open('interval')
+  await press('pane-menu-interval-1h')
+  expect(posted).toEqual([])
+  expect(onClose).toHaveBeenCalledTimes(1)
+})
+
+test('intervals in plain words', () => {
+  expect(
+    ['1s', '30s', '1m', '3m', '1h', '4h', 'D', 'W', 'M', '3M', '2W', '7x'].map(intervalName),
+  ).toEqual([
+    '1 second',
+    '30 seconds',
+    '1 minute',
+    '3 minutes',
+    '1 hour',
+    '4 hours',
+    '1 day',
+    '1 week',
+    '1 month',
+    '3 months',
+    '2 weeks',
+    '7x',
+  ])
+})
+
+// ── task 9b: carried from task 9a's review (design 5.0) ─────────────────────────────────────────
+
+/** A view's style, flattened. */
+const look = (id: string) =>
+  Object.assign({}, ...[screen.getByTestId(id).props.style].flat(9)) as Record<string, unknown>
+const openSettings = async (instanceId = 'h1') => {
+  await open('indicators')
+  await press('pane-menu-settings')
+  await press(`pane-menu-settings-${instanceId}`)
+}
+
+test('each settings row looks like its control: a number and a choice have Left and Right arrows drawn as shapes (dimmed at a bound), a switch its track and knob, a colour its swatch (task 9b, C3)', async () => {
+  await openSettings()
+  for (const key of ['amplitude', 'channelDeviation', 'source']) {
+    for (const side of ['less', 'more']) {
+      const id = `study-${side}-${key}`
+      // a shape, not a glyph in the text
+      expect([id, textOf(screen.getByTestId(id))]).toEqual([id, ''])
+    }
+  }
+  // the value sits between its arrows
+  const row = screen.getByTestId('study-input-amplitude')
+  const order = (n: unknown): string[] => {
+    const node = n as { props?: { testID?: string }; children?: unknown[] }
+    const own = node.props?.testID ? [node.props.testID] : []
+    return [...own, ...(node.children ?? []).flatMap(order)]
+  }
+  const parts = order(row).filter((id) => /^study-.*amplitude/.test(id))
+  expect(parts.filter((id) => id !== 'study-input-amplitude')).toEqual([
+    'study-less-amplitude',
+    'study-input-amplitude-value',
+    'study-more-amplitude',
+  ])
+  // at its lowest the Left arrow is dimmed: Left can go no further
+  await focus('study-input-amplitude')
+  await tv('left')
+  expect(text('study-input-amplitude-value')).toBe('1')
+  expect(look('study-less-amplitude').opacity as number).toBeLessThan(1)
+  expect(look('study-more-amplitude').opacity ?? 1).toBe(1)
+  // a choice wraps around, so neither arrow is ever dimmed
+  expect(look('study-less-source').opacity ?? 1).toBe(1)
+  // a switch: its words, a track and a knob that moves with it
+  expect(text('study-input-showLabels-value')).toBe('On')
+  expect(look('study-knob-showLabels').alignSelf).toBe('flex-end')
+  const onTrack = look('study-switch-showLabels').backgroundColor
+  await press('study-input-showLabels')
+  expect(text('study-input-showLabels-value')).toBe('Off')
+  expect(look('study-knob-showLabels').alignSelf).toBe('flex-start')
+  expect(look('study-switch-showLabels').backgroundColor).not.toBe(onTrack)
+  // a colour: its swatch beside its name
+  expect(look('study-swatch-upColor')).toMatchObject({ backgroundColor: '#2962ff' })
+  expect(text('study-input-upColor-value')).toBe('Blue')
+})
+
+test('OK on a number or a choice that has not changed keeps the menu and posts nothing; once something changed, OK applies (task 9b, C3)', async () => {
+  await openSettings()
+  await focus('study-input-amplitude')
+  await press('study-input-amplitude')
+  await focus('study-input-source')
+  await press('study-input-source')
+  expect(onClose).not.toHaveBeenCalled()
+  expect(posted).toEqual([])
+  expect(screen.getByTestId('study-input-source')).toBeTruthy()
+  // a step there and back is no change either
+  await tv('right')
+  await tv('left')
+  await press('study-input-source')
+  expect(onClose).not.toHaveBeenCalled()
+  await tv('right')
+  await press('study-input-source')
+  expect(posted).toEqual([
+    { op: 'studySettings', pane: 'p1', instanceId: 'h1', settings: { source: 'open' } },
+  ])
+  expect(onClose).toHaveBeenCalledTimes(1)
+})
+
+test("a row's focus grow fits inside the panel: each list insets its rows by at least what 1.05 adds, so the ring is never cut (task 9b, C6)", async () => {
+  const fits = (id: string) => {
+    const pad = Object.assign(
+      {},
+      ...[screen.getByTestId(id).props.contentContainerStyle].flat(9),
+    ) as Record<string, number>
+    const inset = pad.paddingHorizontal ?? 0
+    const width = PANE_MENU_WIDTH - 2 * spacing.md - 2 * inset
+    // half of what the grow adds to the row's width, on each side, and as much for its height
+    expect([id, inset >= (width * (FOCUS.scale - 1)) / 2]).toEqual([id, true])
+    expect([id, (pad.paddingVertical ?? 0) >= (56 * (FOCUS.scale - 1)) / 2]).toEqual([id, true])
+  }
+  await open()
+  fits('pane-menu-list')
+  await press('pane-menu-indicators')
+  await press('pane-menu-settings')
+  await press('pane-menu-settings-h1')
+  fits('study-list')
+})
+
+// Final review, finding 1. Inside the menu's trap Android's FocusFinder searches the trap's
+// children only (ReactViewGroup.focusSearch). The rows sit inset by ROW_INSET; Apply and Back sat
+// at the panel's left edge in a row of their own, so FOCUS_LEFT from any row found Apply (its left
+// and right edges are both left of the row's: FocusFinder.isCandidate), and Down from the last row
+// found Back (its centre is nearer the row's). Left on a number stepped it and also moved the focus
+// to Apply; Down then OK threw the change away. Now Apply and Back sit in one focus guide across the
+// panel's width, inset as the rows are, whose destination is Apply. From a row Android sees the
+// guide alone (react-native-tvos adds a guide with destinations as one focusable while the focus is
+// outside it): its rect spans the panel, so it is never left or right of a row, and Down from the
+// last row enters it at Apply. Inside it, Left and Right move between Apply and Back.
+test('Apply and Back are one focus guide across the panel, inset as the rows are, entered at Apply: Left and Right stay on a row, Down from the last row enters at Apply (final review, finding 1)', async () => {
+  await openSettings()
+  const guide = screen.getByTestId('study-buttons')
+  // its destination is Apply (react-native-tvos sends it by a command; the test sees the prop)
+  const to = (guide.props.testOnlyDestinations ?? []) as Array<{ props?: { testID?: string } }>
+  expect(to.map((d) => d.props?.testID)).toEqual(['study-apply'])
+  // across the panel's width, its buttons inset as the rows are
+  expect(look('study-buttons')).toMatchObject({
+    alignSelf: 'stretch',
+    paddingHorizontal: ROW_INSET,
+  })
+  const rows = Object.assign(
+    {},
+    ...[screen.getByTestId('study-list').props.contentContainerStyle].flat(9),
+  ) as Record<string, number>
+  expect(rows.paddingHorizontal).toBe(ROW_INSET)
+  // Apply and Back are inside it, Apply first
+  const inGuide = (id: string) => {
+    let p = screen.getByTestId(id).parent
+    while (p !== null && p.props.testID !== 'study-buttons') p = p.parent
+    return p !== null
+  }
+  expect([inGuide('study-apply'), inGuide('study-back')]).toEqual([true, true])
+  // FocusFinder's rule for Left and Right (isCandidate) over the rects the styles give, in the
+  // trap's width: a row spans [ROW_INSET, W - ROW_INSET], the guide [0, W]
+  const W = PANE_MENU_WIDTH - 1 - 2 * spacing.md
+  const row = { left: ROW_INSET, right: W - ROW_INSET }
+  const buttons = { left: 0, right: W }
+  const leftOf = (src: typeof row, dest: typeof row) =>
+    (src.right > dest.right || src.left >= dest.right) && src.left > dest.left
+  const rightOf = (src: typeof row, dest: typeof row) =>
+    (src.left < dest.left || src.right <= dest.left) && src.right < dest.right
+  expect([leftOf(row, buttons), rightOf(row, buttons)]).toEqual([false, false])
+})
+
+// Task 11a (the final review's re-review): react-native-tvos sends a guide's destinations to Android
+// by a command each time it is handed a new array. Stepping a value renders the panel again; the
+// guide keeps the array it had, so no command goes for a destination that did not change.
+test('the guide is handed the same destinations on every render: stepping a value sends Android nothing new (task 11a)', async () => {
+  await openSettings()
+  const before = screen.getByTestId('study-buttons').props.testOnlyDestinations as unknown[]
+  expect(before).toHaveLength(1)
+  await focus('study-input-amplitude')
+  await tv('right')
+  await tv('right')
+  expect(lastHint()).toBe(HINT_COPY.stepperApply)
+  // compared by identity (printing a host view on a mismatch would never end)
+  const same = screen.getByTestId('study-buttons').props.testOnlyDestinations === before
+  expect(same).toBe(true)
+})
+
+test('once a setting changed, the hint says Back cancels the changes, on a row and on Back (final review, finding 1)', async () => {
+  await openSettings()
+  await focus('study-input-amplitude')
+  expect(lastHint()).toBe(HINT_COPY.stepper)
+  await focus('study-back')
+  expect(lastHint()).toBe(HINT_COPY.back)
+  expect(HINT_COPY.back).toBe('OK: go back')
+  await focus('study-input-amplitude')
+  await tv('right')
+  expect(lastHint()).toBe(HINT_COPY.stepperApply)
+  expect(HINT_COPY.stepperApply).toBe('Left/Right: change · OK: apply · Back: cancel changes')
+  await focus('study-input-showLabels')
+  expect(lastHint()).toBe(HINT_COPY.toggleChanged)
+  expect(HINT_COPY.toggleChanged).toBe('OK: switch · Back: cancel changes')
+  await focus('study-input-upColor')
+  expect(lastHint()).toBe(HINT_COPY.colourChanged)
+  await focus('study-apply')
+  expect(lastHint()).toBe(HINT_COPY.applyChanged)
+  expect(HINT_COPY.applyChanged).toBe('OK: apply · Back: cancel changes')
+  await focus('study-back')
+  expect(lastHint()).toBe(HINT_COPY.backChanged)
+  expect(HINT_COPY.backChanged).toBe('OK: cancel changes')
+  // OK there lets the change go, as the hint said
+  await press('study-back')
+  await press('pane-menu-settings-h1')
+  expect(text('study-input-amplitude-value')).toBe('2')
+  expect(posted).toEqual([])
+})
+
+const LABELS: PaneStudy = {
+  instanceId: 'o1',
+  indicatorId: 'openscript:labels',
+  name: 'Labels',
+  inputs: [
+    { key: 'showLabels', label: 'Show labels', kind: 'boolean', value: false },
+    {
+      key: 'labelColor',
+      label: 'Label colour',
+      kind: 'color',
+      value: '#2962ff',
+      active: false,
+      when: { key: 'showLabels', is: true },
+    },
+    {
+      key: 'size',
+      label: 'Size',
+      kind: 'number',
+      value: 2,
+      min: 1,
+      max: 5,
+      active: false,
+      // a setting the TV does not show decides it: the page's word stands
+      when: { key: 'style', is: 'big' },
+    },
+  ],
+}
+
+test('a setting whose condition is false shows as disabled: dimmed, OK and Left/Right change nothing, the hint says why; turning its switch on in the draft enables it (task 9b, C7)', async () => {
+  seed({ panes: { p0: pane({ id: 'p0' }), p1: { ...P1, studies: [LABELS] } } })
+  await openSettings('o1')
+  // what the row says is dimmed (task 10, C4: never its focus ring)
+  expect(look('content-study-input-labelColor').opacity as number).toBeLessThan(1)
+  expect(look('content-study-input-size').opacity as number).toBeLessThan(1)
+  expect(look('content-study-input-showLabels').opacity ?? 1).toBe(1)
+  await focus('study-input-labelColor')
+  expect(lastHint()).toBe(HINT_COPY.inactive)
+  expect(HINT_COPY.inactive).toBe('Off with these settings · Back: go back')
+  await press('study-input-labelColor')
+  expect(screen.queryByTestId('study-colour-Blue')).toBeNull()
+  await focus('study-input-size')
+  await tv('right')
+  expect(text('study-input-size-value')).toBe('2')
+  // Show labels on: the colour can be changed now, before Apply
+  await focus('study-input-showLabels')
+  await press('study-input-showLabels')
+  expect(look('content-study-input-labelColor').opacity ?? 1).toBe(1)
+  await focus('study-input-labelColor')
+  // the switch turned: Back would let that go
+  expect(lastHint()).toBe(HINT_COPY.colourChanged)
+  await press('study-input-labelColor')
+  expect(screen.getByTestId('study-colour-Blue')).toBeTruthy()
+  await press('study-colour-Red')
+  // the size still waits for a setting the TV cannot change
+  expect(look('content-study-input-size').opacity as number).toBeLessThan(1)
+  await press('study-apply')
+  expect(posted).toEqual([
+    {
+      op: 'studySettings',
+      pane: 'p1',
+      instanceId: 'o1',
+      settings: { showLabels: true, labelColor: NAMED_COLOURS[1]?.hex },
+    },
+  ])
+})
+
+test("a change the page refuses says so on one line, 'Could not change the interval' and the like; a pane error with no change waiting says nothing (task 9b, C5)", async () => {
+  /** The page: it refuses every change, as an error of that pane. */
+  const refusing = (c: GridCommand) => {
+    posted.push(c)
+    if (!('pane' in c) || c.pane === null) return
+    const pane = c.pane
+    void Promise.resolve().then(() =>
+      useGridStore
+        .getState()
+        .fromEvent({ v: 1, kind: 'event', name: 'error', message: 'No.', pane }),
+    )
+  }
+  controls.post.mockImplementation(refusing)
+  const said = () => useGridStore.getState().said?.line ?? null
+  // a pane's error that no change waits for (older history that did not load)
+  useGridStore
+    .getState()
+    .fromEvent({ v: 1, kind: 'event', name: 'error', message: 'Could not load', pane: 'p1' })
+  expect(said()).toBeNull()
+  const cases: Array<[PanePanel, string, string]> = [
+    ['interval', 'pane-menu-interval-1h', 'Could not change the interval'],
+    ['chartType', 'pane-menu-charttype-heikin-ashi', 'Could not change the chart type'],
+  ]
+  for (const [start, id, line] of cases) {
+    await open(start)
+    await press(id)
+    expect([id, said()]).toEqual([id, line])
+    await cleanup()
+  }
+  await open('indicators')
+  await press('pane-menu-add')
+  await press('pane-menu-category-Momentum')
+  await press('pane-menu-study-rsi')
+  expect(said()).toBe('Could not change the indicators')
+  await cleanup()
+  await openSettings()
+  await focus('study-input-amplitude')
+  await tv('right')
+  await press('study-apply')
+  expect(said()).toBe('Could not change the HalfTrend settings')
+  // none of them was the TV's change
+  expect(chartSync.tvChanges).toBe(0)
+})
+
+// ── task 10: carried from task 9b's review (design 5.0) ─────────────────────────────────────
+
+test('an option or a future never looks like another: the Symbol value and the title keep its strike, side and expiry, and may take two lines (task 10, C2)', async () => {
+  seed({
+    panes: {
+      p0: pane({ id: 'p0' }),
+      p1: { ...P1, symbol: 'BANKNIFTY30DEC2656000CE', exchange: 'NFO' },
+    },
+  })
+  await open()
+  expect(text('pane-menu-symbol')).toBe('SymbolBANKNIFTY 56000 CE 30 Dec')
+  const value = screen.getByTestId('pane-menu-symbol-value')
+  expect(value.props.numberOfLines).toBe(2)
+  expect(Object.assign({}, ...[value.props.style].flat(9)).maxWidth ?? Infinity).toBeGreaterThan(
+    160,
+  )
+  expect(text('pane-menu-title')).toBe('BANKNIFTY 56000 CE 30 Dec · 15m · Line')
+  expect(screen.getByTestId('pane-menu-title').props.numberOfLines).toBe(2)
+})
+
+test('an inactive setting dims what it says, never its focus ring (task 10, C4)', async () => {
+  seed({ panes: { p0: pane({ id: 'p0' }), p1: { ...P1, studies: [LABELS] } } })
+  await openSettings('o1')
+  // the row itself keeps full strength: the ring drawn on it is the app's large ring
+  expect(look('study-input-labelColor').opacity ?? 1).toBe(1)
+  expect(look('content-study-input-labelColor').opacity as number).toBeLessThan(1)
+  expect(look('content-study-input-showLabels').opacity ?? 1).toBe(1)
+  await focus('study-input-labelColor')
+  expect(look('study-input-labelColor')).toMatchObject({ borderWidth: FOCUS.ringWidth })
+  expect(look('study-input-labelColor').opacity ?? 1).toBe(1)
+})
+
+test.each(['dark', 'light'] as const)(
+  'in the %s theme Black and White have an outline that reads at 3 m, in the list and on the row (task 10, C7)',
+  async (scheme) => {
+    usePrefs.setState({ theme: scheme })
+    const { c } = buildTheme(scheme)
+    try {
+      await openSettings()
+      const swatch = look('study-swatch-upColor')
+      expect(swatch).toMatchObject({ borderWidth: 2, borderColor: c.mutedForeground })
+      await press('study-input-upColor')
+      for (const name of ['Black', 'White']) {
+        const s = Object.assign(
+          {},
+          ...[screen.getByTestId(`swatch-study-colour-${name}`).props.style].flat(9),
+        )
+        expect([name, s.borderWidth, s.borderColor]).toEqual([name, 2, c.mutedForeground])
+      }
+    } finally {
+      await cleanup()
+      usePrefs.setState({ theme: 'dark' })
+    }
+  },
+)

@@ -25,6 +25,8 @@ dist/
 /openalgo/
 .expo/
 dist-export/
+# scripts/tv-check.mjs writes its screenshots, logs and meminfo here; CI APKs are downloaded here
+dist-tv/
 # scripts/release-check.mjs writes the checked release APK and its .sha256 here
 dist-release/
 coverage/

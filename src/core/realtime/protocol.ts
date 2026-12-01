@@ -92,7 +92,6 @@ export type Inbound =
   | { t: 'sub_ack'; entries: { symbol: string; exchange: string; ok: boolean; depth?: number }[] }
   | { t: 'unsub_ack'; status: string }
   | { t: 'tick'; symbol: string; exchange: string; mode: number; data: TickData }
-  | { t: 'orders_ack' }
   | ({ t: 'order_update' } & z.infer<typeof OrderUpdateSchema>)
   | { t: 'pong' }
 export type OrderUpdate = Extract<Inbound, { t: 'order_update' }>
@@ -134,8 +133,6 @@ export const parseInbound = (raw: string): Inbound | null => {
     }
     case 'unsubscribe':
       return { t: 'unsub_ack', status: m.status ?? '' }
-    case 'subscribe_orders':
-      return { t: 'orders_ack' }
     case 'pong':
       return { t: 'pong' }
     case 'market_data': {
@@ -188,7 +185,6 @@ export const unsubscribeMsg = (pairs: SymbolPair[], mode: Mode): string =>
     mode,
   })
 
-export const subscribeOrdersMsg = (): string => JSON.stringify({ action: 'subscribe_orders' })
 export const pingMsg = (): string => JSON.stringify({ action: 'ping' })
 
 // --- Patches and quotes ---

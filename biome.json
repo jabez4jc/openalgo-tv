@@ -5,6 +5,7 @@
     "includes": [
       "**",
       "!test/fixtures",
+      "!public/chart-runtime",
       "!assets/brand/openalgo-logo.svg",
       "!.superpowers",
       "!docs",

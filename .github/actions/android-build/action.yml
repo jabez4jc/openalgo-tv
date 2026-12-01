@@ -65,8 +65,18 @@ runs:
         case "$TOUCH" in *=false*|*=0x0*) ;; *) echo "::error::APK check failed: android.hardware.touchscreen must be required=false"; fail=1 ;; esac
         need "a launcher activity for the TV home screen (LEANBACK_LAUNCHER)" "$WORK/badging.txt" "leanback-launchable-activity:"
         need "the TV banner" "$WORK/badging.txt" "banner='res/"
+        # The APK never asks for the microphone and never starts voice input: in-app voice search
+        # was removed at the owner's request (ruling M2-R21). RECORD_AUDIO is refused in aapt's
+        # report and in the merged manifest, and so is a query for Google's recognizer
+        # (RecognizerIntent) in the merged manifest (scripts/no-voice-input.test.mjs pins all three).
         if grep -qF "android.permission.RECORD_AUDIO" "$WORK/badging.txt"; then
           echo "::error::APK check failed: android.permission.RECORD_AUDIO is declared"; fail=1
+        fi
+        if grep -qF "android.permission.RECORD_AUDIO" "$WORK/manifest.txt"; then
+          echo "::error::APK check failed: the merged manifest names android.permission.RECORD_AUDIO"; fail=1
+        fi
+        if grep -qF "android.speech.action.RECOGNIZE_SPEECH" "$WORK/manifest.txt"; then
+          echo "::error::APK check failed: the merged manifest queries android.speech.action.RECOGNIZE_SPEECH"; fail=1
         fi
         for abi in armeabi-v7a arm64-v8a; do
           if ! grep -qE "lib/$abi/libhermes[^ ]*\.so" "$WORK/libs.txt"; then
@@ -75,6 +85,15 @@ runs:
         done
         if grep -q "lib/x86" "$WORK/libs.txt"; then
           echo "::error::APK check failed: an x86 library is present"; fail=1
+        fi
+        # The chart page and its OpenScript runtime file, beside it in www.bundle (TV design 6.1)
+        echo "--- the DOM page and the chart runtime"
+        grep -oE 'assets/www\.bundle/[^ ]+' "$WORK/libs.txt" | sort || true
+        if ! grep -qE 'assets/www\.bundle/[^ /]+\.html$' "$WORK/libs.txt"; then
+          echo "::error::APK check failed: no www.bundle/*.html page"; fail=1
+        fi
+        if ! grep -qE 'assets/www\.bundle/chart-runtime/openscript-0\.9\.0\.js$' "$WORK/libs.txt"; then
+          echo "::error::APK check failed: no www.bundle/chart-runtime/openscript-0.9.0.js"; fail=1
         fi
         exit "$fail"
 

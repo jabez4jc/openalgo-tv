@@ -1,19 +1,34 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native'
-import { useState } from 'react'
-import { BackHandler } from 'react-native'
+import { type ReactNode, useEffect, useState } from 'react'
+import { AppState, type AppStateStatus, BackHandler } from 'react-native'
 import AppLayout from '~/app/(app)/_layout'
-import HomeRoute from '~/app/(app)/index'
+import ChartRoute from '~/app/(app)/index'
 import SettingsRoute from '~/app/(app)/settings'
+import { SIGNED_OUT_NOTICE_KEY } from '~/core/auth/notice'
 import { createTokenStore } from '~/core/auth/tokenStore'
+import { ChartSyncContext } from '~/core/chartsync/contract'
 import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
-import { AccountProvider, SignedInProvider } from '~/features/account/context'
-import { SETTINGS_COPY } from '~/features/account/copy'
-import { tokens } from '~/ui/tokens'
+import { createProfileRepo } from '~/core/config/profile'
+import { PingSchema } from '~/core/http/schemas'
+import { useConnection } from '~/core/services/connection'
+import { PlatformProvider, type Services } from '~/core/services/services'
+import { AccountProvider, SignedInProvider, useSignedInState } from '~/features/account/context'
+import { SETTINGS_COPY, SETTINGS_HINT, SETTINGS_SIGNING_OUT } from '~/features/account/copy'
+import { EMPTY_GRID, useGridStore } from '~/features/chart/gridStore'
+import { TV_DESK_NAME } from '~/features/chart/tvDesk'
+import server2039 from './fixtures/openalgo-2.0.3.9/server.json'
+import { expectLog, keepExpectedLogs } from './helpers/consoleLogs'
+import { type FakeChartSync, fakeChartSync } from './helpers/fakeChartSync'
+import { AUTH_OK } from './helpers/fakeSocket'
 import { DEVICE_NAME, seedSignedIn } from './helpers/signedIn'
 
 const mockReplace = jest.fn()
 const mockPush = jest.fn()
+/** The services the app group's stack sees, each time it renders. */
+const mockSeen: { services: Services[] } = { services: [] }
+/** The screens the app group's stack shows; none: a marker. */
+const mockStack: { screen: (() => ReactNode) | null } = { screen: null }
 jest.mock('expo-router', () => ({
   useRouter: () => ({
     replace: mockReplace,
@@ -21,24 +36,31 @@ jest.mock('expo-router', () => ({
     back: jest.fn(),
     dismissTo: jest.fn(),
   }),
+  // The chart screen's: in front, as the app group's first screen is.
+  useIsFocused: () => true,
   Redirect: ({ href }: { href: string }) => {
     const { Text } = require('react-native')
     return <Text testID="redirect">{href}</Text>
   },
   Stack: () => {
     const { Text } = require('react-native')
-    return <Text testID="stack">stack</Text>
+    const { useServices } = require('~/core/services/services')
+    const s = useServices()
+    if (!mockSeen.services.includes(s)) mockSeen.services.push(s)
+    return mockStack.screen ? mockStack.screen() : <Text testID="stack">stack</Text>
   },
 }))
+// The grid page's own code runs in the dom project; here the chart's WebView entry renders nothing.
+jest.mock('~/features/chart/entry', () => ({ GridDom: () => null }))
 
-/** Home with Settings pushed over it, as the app group's stack has them; Back pops Settings. */
+/** The chart with Settings pushed over it, as the app group's stack has them; Back pops Settings. */
 const popSettings = { current: () => {} }
-function HomeUnderSettings() {
+function ChartUnderSettings() {
   const [settings, setSettings] = useState(true)
   popSettings.current = () => setSettings(false)
   return (
     <>
-      <HomeRoute />
+      <ChartRoute />
       {settings ? <SettingsRoute /> : null}
     </>
   )
@@ -62,115 +84,196 @@ const accountDeps = (s: Seed) => ({
 beforeEach(async () => {
   mockReplace.mockClear()
   mockPush.mockClear()
+  mockSeen.services = []
+  mockStack.screen = null
+  useConnection.getState().reset()
+  // the request, sign-in and feed lines (sign-out talks to the server; the app group runs a feed),
+  // and the chart's: the fake OpenAlgo has no intervals or calendar, so the chart's defaults stand
+  keepExpectedLogs({ info: /\[(http|ws|device|chart)\]/, debug: /\[ws\]/ })
   await AsyncStorage.clear()
   usePrefs.setState({ ...PREFS_DEFAULTS })
+  useGridStore.setState({ ...EMPTY_GRID, pick: null })
 })
 afterEach(() => jest.restoreAllMocks())
+
+/**
+ * The app group as the root layout mounts it: the account's deps and the platform's (`fetch` in
+ * place of the fake OpenAlgo's own, to hold or watch a request).
+ */
+const appGroup = (s: Seed, fetch?: typeof globalThis.fetch) => (
+  <PlatformProvider value={fetch ? { ...s.platform, fetch } : s.platform}>
+    <AccountProvider deps={accountDeps(s)}>
+      <AppLayout />
+    </AccountProvider>
+  </PlatformProvider>
+)
+
+/**
+ * `screens` inside the signed-in app group, as its stack shows them, once its services have
+ * cold-started (the broker check is the last step).
+ */
+async function inAppGroup(s: Seed, screens: () => ReactNode, fetch?: typeof globalThis.fetch) {
+  mockStack.screen = screens
+  const app = await render(appGroup(s, fetch))
+  await waitFor(() => expect(s.fake.stats.lastAuth.ping).toBe('bearer'))
+  return app
+}
 
 describe('cold start (the app group)', () => {
   test('no profile opens /server', async () => {
     const s = await seedSignedIn()
     s.kv.data.clear()
-    await render(
-      <AccountProvider deps={accountDeps(s)}>
-        <AppLayout />
-      </AccountProvider>,
-    )
+    await render(appGroup(s))
     expect(await screen.findByTestId('redirect')).toHaveTextContent('/server')
+    expect(mockSeen.services).toEqual([])
   })
 
   test('a profile whose tokens were deleted opens /server', async () => {
     const s = await seedSignedIn()
     await createTokenStore(s.secure, s.kv, s.profile.id).clear()
-    await render(
-      <AccountProvider deps={accountDeps(s)}>
-        <AppLayout />
-      </AccountProvider>,
-    )
+    await render(appGroup(s))
     expect(await screen.findByTestId('redirect')).toHaveTextContent('/server')
+    expect(mockSeen.services).toEqual([])
   })
 
-  test('a signed-in profile opens the app (Home)', async () => {
+  test('a signed-in profile opens the app (the chart) inside its services', async () => {
     const s = await seedSignedIn()
-    await render(
-      <AccountProvider deps={accountDeps(s)}>
-        <AppLayout />
-      </AccountProvider>,
-    )
+    await render(appGroup(s))
     expect(await screen.findByTestId('stack')).toBeTruthy()
     expect(screen.queryByTestId('redirect')).toBeNull()
+    expect(mockSeen.services).toHaveLength(1)
+    // the cold start unlocked the stored sign-in and checked the broker with it
+    await waitFor(() => expect(s.fake.stats.lastAuth.ping).toBe('bearer'))
+    expect(mockSeen.services[0]?.session.has()).toBe(true)
   })
 })
 
-describe('Home', () => {
-  async function home() {
+describe('the services (the app group)', () => {
+  const WS_URL = 'ws://192.168.1.6:8765'
+
+  test('built once: the cold start opens the live feed with the stored token; unmount closes it', async () => {
+    const s = await seedSignedIn({ wsUrl: WS_URL })
+    const app = await render(appGroup(s))
+    await screen.findByTestId('stack')
+    await waitFor(() => expect(s.ws.sockets).toHaveLength(1))
+    const sock = s.ws.last()
+    expect(sock.url).toBe(WS_URL)
+    await act(async () => sock.serverOpen())
+    expect(sock.frames()).toEqual([{ action: 'authenticate', access_token: s.tokens.accessToken }])
+    await act(async () => sock.serverSend(AUTH_OK))
+    expect(mockSeen.services[0]?.realtime.status().state).toBe('live')
+    expect(mockSeen.services).toHaveLength(1)
+    await app.unmount()
+    expect(sock.closeCode).toBe(1000)
+    expect(mockSeen.services[0]?.session.has()).toBe(false)
+  })
+
+  test('AppState changes reach the services; the listener goes with the group', async () => {
+    let listeners: Array<(s: AppStateStatus) => void> = []
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_e, h) => {
+      listeners.push(h as (s: AppStateStatus) => void)
+      return {
+        remove: () => {
+          listeners = listeners.filter((x) => x !== h)
+        },
+      }
+    })
     const s = await seedSignedIn()
+    const app = await render(appGroup(s))
+    await screen.findByTestId('stack')
+    const services = mockSeen.services[0]
+    expect(listeners).toHaveLength(1)
+    await act(async () => listeners[0]?.('background'))
+    expect(services?.scheduler.stats().paused).toBe(true)
+    await act(async () => listeners[0]?.('active'))
+    expect(services?.scheduler.stats().paused).toBe(false)
+    await app.unmount()
+    expect(listeners).toEqual([])
+  })
+
+  test('the server ending the sign-in sends the TV to /server', async () => {
+    const s = await seedSignedIn()
+    await render(appGroup(s))
+    await screen.findByTestId('stack')
+    await waitFor(() => expect(s.fake.stats.lastAuth.ping).toBe('bearer'))
+    const signedOut = expectLog('warn', /\[auth\] the server ended this sign-in/)
+    s.fake.revokeAll()
+    const e = await act(async () =>
+      mockSeen.services[0]?.api.call('ping', {}, PingSchema).catch((x: unknown) => x),
+    )
+    expect(e).toMatchObject({ kind: 'SignedOut' })
+    expect(mockReplace).toHaveBeenCalledTimes(1)
+    expect(mockReplace).toHaveBeenCalledWith('/server')
+    expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(false)
+    expect(signedOut).toHaveLength(1)
+  })
+})
+
+describe('the chart (the landing screen)', () => {
+  test('a signed-in profile opens the chart (`chart-screen`), and Settings is in its top bar', async () => {
+    const s = await seedSignedIn()
+    await inAppGroup(s, () => <ChartRoute />)
+    expect(screen.getByTestId('chart-screen')).toBeTruthy()
+    expect(screen.getByTestId('chart-dom')).toBeTruthy()
+    expect(screen.queryByTestId('redirect')).toBeNull()
+    // the M1 Home line is gone with Home
+    expect(screen.queryByTestId('home-signed-in')).toBeNull()
+    expect(screen.queryByText(/come in the next update/)).toBeNull()
+    // the pane holds the first focus; Settings is one press up, in the top bar
+    expect(screen.getByTestId('pane-overlay').props.hasTVPreferredFocus).toBe(true)
+    expect(screen.getByTestId('top-settings').props.hasTVPreferredFocus).toBeFalsy()
+    await fireEvent.press(screen.getByTestId('top-settings'))
+    expect(mockPush).toHaveBeenCalledWith('/settings')
+  })
+
+  test('Back on the chart, in the grid with nothing maximized, is not handled (Android leaves the app) and signs nothing out', async () => {
     const backs: Array<() => boolean> = []
     jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_e, h) => {
       backs.push(h as () => boolean)
       return { remove: () => {} }
     })
+    const s = await seedSignedIn()
+    await inAppGroup(s, () => <ChartRoute />)
+    expect(screen.getByTestId('chart-screen')).toBeTruthy()
+    // the chart's remote (task 8) listens, and passes Back on from the grid
+    expect(backs).toHaveLength(1)
+    let handled: boolean | undefined
+    await act(async () => {
+      handled = backs[0]?.()
+    })
+    expect(handled).toBe(false)
+    expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(true)
+    expect(s.fake.stats.revokes).toBe(0)
+    expect(mockReplace).not.toHaveBeenCalled()
+  })
+
+  test('a signed-out session never shows a blank chart: the route sends the TV to /server', async () => {
+    const s = await seedSignedIn()
     await render(
       <AccountProvider deps={accountDeps(s)}>
         <SignedInProvider profile={s.profile}>
-          <HomeRoute />
+          <WipedThenChart />
         </SignedInProvider>
       </AccountProvider>,
     )
-    return { s, backs }
-  }
-
-  test('says which server it is signed in to, with the top bar', async () => {
-    await home()
-    expect(screen.getByTestId('home-signed-in')).toHaveTextContent('Signed in to 192.168.1.6:5000')
-    for (const id of ['top-watchlist', 'top-chart', 'top-option-chain', 'top-settings']) {
-      expect(screen.getByTestId(id)).toBeTruthy()
-    }
-  })
-
-  test('Watchlist, Chart and Option chain are shown but not selectable; Settings opens Settings', async () => {
-    await home()
-    for (const id of ['top-watchlist', 'top-chart', 'top-option-chain']) {
-      await fireEvent.press(screen.getByTestId(id))
-    }
-    expect(mockPush).not.toHaveBeenCalled()
-    expect(screen.getByTestId('top-watchlist').props.accessibilityState?.disabled).toBe(true)
-    await fireEvent.press(screen.getByTestId('top-settings'))
-    expect(mockPush).toHaveBeenCalledWith('/settings')
-  })
-
-  test('a muted line under the top bar says Watchlist, Chart and Option chain come next', async () => {
-    await home()
-    const line = screen.getByTestId('home-coming')
-    expect(line.props.children).toBe('Watchlist, Chart and Option chain come in the next update.')
-    // muted, as the disabled items are (the theme is dark by default)
-    expect(line).toHaveStyle({ color: tokens.dark.mutedForeground })
-  })
-
-  test('Settings has the one preferred focus', async () => {
-    await home()
-    expect(screen.getByTestId('top-settings').props.hasTVPreferredFocus).toBe(true)
-    expect(screen.getByTestId('top-chart').props.hasTVPreferredFocus).toBeFalsy()
-  })
-
-  test('Back on Home is the system default: no handler, no sign-out', async () => {
-    const { s, backs } = await home()
-    expect(backs).toEqual([])
-    expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(true)
-    expect(s.fake.stats.revokes).toBe(0)
+    expect(screen.getByTestId('redirect')).toHaveTextContent('/server')
+    expect(screen.queryByTestId('chart-screen')).toBeNull()
   })
 })
+
+/** The app group's state after a sign-out (`wiped`), then the chart route. */
+function WipedThenChart() {
+  const { markWiped, wiped } = useSignedInState()
+  useEffect(() => {
+    if (!wiped) markWiped()
+  }, [markWiped, wiped])
+  return wiped ? <ChartRoute /> : null
+}
 
 describe('Settings', () => {
   async function settings(version: string | null = '2.0.3.7') {
     const s = await seedSignedIn({ version })
-    await render(
-      <AccountProvider deps={accountDeps(s)}>
-        <SignedInProvider profile={s.profile}>
-          <SettingsRoute />
-        </SignedInProvider>
-      </AccountProvider>,
-    )
+    await inAppGroup(s, () => <SettingsRoute />)
     return s
   }
 
@@ -183,9 +286,59 @@ describe('Settings', () => {
     expect(screen.getByTestId('settings-sign-out')).toBeTruthy()
   })
 
-  test('an OpenAlgo that named no version reads as unknown', async () => {
+  test('an OpenAlgo that names no version, at the sign-in or now, reads as unknown', async () => {
     await settings(null)
-    expect(screen.getByTestId('settings-openalgo')).toHaveTextContent(SETTINGS_COPY.unknown)
+    await waitFor(() =>
+      expect(screen.getByTestId('settings-openalgo')).toHaveTextContent(SETTINGS_COPY.unknown),
+    )
+    expect(SETTINGS_COPY.unknown).toBe('Unknown')
+  })
+
+  // Task 11a, the owner's TV on 2026-12-01: "OpenAlgo version: Unknown" against OpenAlgo 2.0.3.9.
+  // The sign-in had kept no version, and nothing asked the server again.
+  test('OpenAlgo 2.0.3.9: Settings shows 2.0.3.9 though the sign-in kept no version, and keeps it', async () => {
+    const s = await seedSignedIn({
+      version: null,
+      routes: { 'GET /auth/app-info': { status: 200, body: server2039.appInfo } },
+    })
+    await inAppGroup(s, () => <SettingsRoute />)
+    await waitFor(() =>
+      expect(screen.getByTestId('settings-openalgo')).toHaveTextContent('2.0.3.9'),
+    )
+    expect((await createProfileRepo(s.kv).load())?.serverVersion).toBe('2.0.3.9')
+  })
+
+  test('a server upgraded since the sign-in: Settings shows the version it runs now', async () => {
+    const s = await seedSignedIn({
+      version: '2.0.3.7',
+      routes: { 'GET /auth/app-info': { status: 200, body: server2039.appInfo } },
+    })
+    await inAppGroup(s, () => <SettingsRoute />)
+    await waitFor(() =>
+      expect(screen.getByTestId('settings-openalgo')).toHaveTextContent('2.0.3.9'),
+    )
+  })
+
+  test('while the server is asked, a TV that kept no version says it is checking, never Unknown', async () => {
+    const s = await seedSignedIn({
+      version: null,
+      routes: { 'GET /auth/app-info': { status: 200, body: server2039.appInfo } },
+    })
+    let release = () => {}
+    const held = new Promise<void>((r) => {
+      release = r
+    })
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/auth/app-info')) await held
+      return s.fake.fetch(input, init)
+    }) as typeof globalThis.fetch
+    await inAppGroup(s, () => <SettingsRoute />, fetch)
+    expect(screen.getByTestId('settings-openalgo')).toHaveTextContent(SETTINGS_COPY.checking)
+    expect(SETTINGS_COPY.checking).toBe('Checking…')
+    await act(async () => release())
+    await waitFor(() =>
+      expect(screen.getByTestId('settings-openalgo')).toHaveTextContent('2.0.3.9'),
+    )
   })
 
   test('the theme toggles between Dark and Light and is persisted', async () => {
@@ -260,10 +413,87 @@ describe('Settings', () => {
     expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(true)
   })
 
+  // Final review (task 10 carry): the only destructive flow's hint said something false. With the
+  // confirm open, Back cancels it wherever the focus is, yet the theme's hint said "Back: return to
+  // chart". While the sign-out ran, the hint said "Back: stay signed in", Back left Settings, and
+  // the sign-out went on to the server step (and, with OpenAlgo unreachable, its notice naming the
+  // device to remove on the web never showed).
+  test('with the confirm open, every hint says Back keeps the TV signed in (final review)', async () => {
+    const s = await seedSignedIn()
+    await inAppGroup(s, () => (
+      <ChartSyncContext.Provider value={fakeChartSync()}>
+        <SettingsRoute />
+      </ChartSyncContext.Provider>
+    ))
+    const hint = () => screen.getByTestId('settings-hint')
+    await fireEvent.press(screen.getByTestId('settings-sign-out'))
+    await fireEvent(screen.getByTestId('settings-cancel'), 'focus')
+    expect(hint()).toHaveTextContent(SETTINGS_HINT.cancel)
+    await fireEvent(screen.getByTestId('settings-theme'), 'focus')
+    expect(hint()).toHaveTextContent(SETTINGS_HINT.themeConfirming)
+    expect(SETTINGS_HINT.themeConfirming).toBe(
+      'OK: switch theme · Down: move · Back: stay signed in',
+    )
+    await fireEvent(screen.getByTestId('settings-sync-now'), 'focus')
+    expect(hint()).toHaveTextContent(SETTINGS_HINT.syncNowConfirming)
+    expect(SETTINGS_HINT.syncNowConfirming).toBe(
+      'OK: sync now · Up/Down: move · Back: stay signed in',
+    )
+    // cancelled: the hints say Back returns to the chart again
+    await fireEvent.press(screen.getByTestId('settings-cancel'))
+    await fireEvent(screen.getByTestId('settings-theme'), 'focus')
+    expect(hint()).toHaveTextContent(SETTINGS_HINT.theme)
+  })
+
+  test('while the sign-out runs, the hint says so and Back waits for it: its result always shows (final review)', async () => {
+    let backs: Array<() => boolean> = []
+    jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_e, h) => {
+      backs.push(h as () => boolean)
+      return {
+        remove: () => {
+          backs = backs.filter((x) => x !== h)
+        },
+      }
+    })
+    const s = await seedSignedIn()
+    // the revoke waits until the test lets it go, then finds no server
+    let release = () => {}
+    const held = new Promise<void>((r) => {
+      release = r
+    })
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (String(input).endsWith('/oauth/device/revoke')) {
+        await held
+        throw new TypeError('Network request failed')
+      }
+      return s.fake.fetch(input, init)
+    }
+    await inAppGroup(s, () => <SettingsRoute />, fetch)
+    await signOutConfirmed()
+    expect(screen.getByTestId('settings-confirm-sign-out')).toHaveTextContent(
+      SETTINGS_COPY.signingOut,
+    )
+    expect(screen.getByTestId('settings-hint')).toHaveTextContent(SETTINGS_SIGNING_OUT)
+    expect(SETTINGS_SIGNING_OUT).toBe('Signing out of this TV…')
+    // Back is Settings' while it runs: nothing leaves, nothing is cancelled
+    expect(backs).toHaveLength(1)
+    let handled: boolean | undefined
+    await act(async () => {
+      handled = backs.at(-1)?.()
+    })
+    expect(handled).toBe(true)
+    expect(screen.getByTestId('settings-confirm-sign-out')).toBeTruthy()
+    await act(async () => release())
+    // the result shows: the device's name to remove on the web
+    expect(await screen.findByTestId('settings-unreachable')).toBeTruthy()
+    expect(mockReplace).not.toHaveBeenCalled()
+  })
+
   test('Sign out revokes at the server, deletes the tokens and opens /server', async () => {
     const s = await settings()
     await signOutConfirmed()
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/server'))
+    expect(mockReplace).toHaveBeenCalledTimes(1)
     expect(s.fake.stats.revokes).toBe(1)
     expect([...s.secure.data.keys()]).toEqual([])
     expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(false)
@@ -287,7 +517,7 @@ describe('Settings', () => {
     expect(mockReplace).toHaveBeenCalledWith('/server')
   })
 
-  test('Back on the unreachable notice goes to /server and Home no longer looks signed in', async () => {
+  test('Back on the unreachable notice goes to /server and the chart no longer shows', async () => {
     const s = await seedSignedIn()
     let backs: Array<() => boolean> = []
     jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_e, h) => {
@@ -298,26 +528,24 @@ describe('Settings', () => {
         },
       }
     })
-    await render(
-      <AccountProvider deps={accountDeps(s)}>
-        <SignedInProvider profile={s.profile}>
-          <HomeRoute />
-          <SettingsRoute />
-        </SignedInProvider>
-      </AccountProvider>,
-    )
-    expect(screen.getByTestId('home-signed-in')).toBeTruthy()
+    await inAppGroup(s, () => (
+      <>
+        <ChartRoute />
+        <SettingsRoute />
+      </>
+    ))
+    expect(screen.getByTestId('chart-screen')).toBeTruthy()
     s.fake.control.failNext.set('/oauth/device/revoke', 'throw')
     await signOutConfirmed()
     await screen.findByTestId('settings-unreachable')
-    expect(screen.queryByTestId('home-signed-in')).toBeNull()
+    expect(screen.queryByTestId('chart-screen')).toBeNull()
     expect(screen.getByTestId('redirect')).toHaveTextContent('/server')
     const back = backs.at(-1)
     expect(back?.()).toBe(true)
     expect(mockReplace).toHaveBeenCalledWith('/server')
   })
 
-  test('Back while the sign-out is in flight: once the tokens are gone Home opens /server, not a blank screen', async () => {
+  test('Settings gone while the sign-out is in flight (never by Back, which waits for it since the final review): once the tokens are gone the chart opens /server, not a blank screen', async () => {
     const s = await seedSignedIn()
     // the revoke waits until the test lets it go, then finds no server
     let release = () => {}
@@ -331,34 +559,35 @@ describe('Settings', () => {
       }
       return s.fake.fetch(input, init)
     }
-    await render(
-      <AccountProvider deps={{ ...accountDeps(s), fetch }}>
-        <SignedInProvider profile={s.profile}>
-          <HomeUnderSettings />
-        </SignedInProvider>
-      </AccountProvider>,
-    )
+    await inAppGroup(s, () => <ChartUnderSettings />, fetch)
     await signOutConfirmed()
     expect(screen.getByTestId('settings-confirm-sign-out')).toHaveTextContent(
       SETTINGS_COPY.signingOut,
     )
-    // Back pops Settings while the revoke is out: Home is on screen again
+    // Settings goes while the revoke is out: the chart is on screen again
     await act(async () => popSettings.current())
     expect(screen.queryByTestId('settings-confirm-sign-out')).toBeNull()
-    expect(screen.getByTestId('home-signed-in')).toBeTruthy()
+    expect(screen.getByTestId('chart-screen')).toBeTruthy()
     await act(async () => release())
     await waitFor(async () =>
       expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(false),
     )
-    // nothing signed in shows, and Home sends the TV to the server step itself (Settings, gone,
-    // could not show its notice or navigate)
+    // nothing signed in shows, and the chart route sends the TV to the server step itself
+    // (Settings, gone, could not show its notice or navigate)
     expect(await screen.findByTestId('redirect')).toHaveTextContent('/server')
-    expect(screen.queryByTestId('home-signed-in')).toBeNull()
+    expect(screen.queryByTestId('chart-screen')).toBeNull()
     expect(mockReplace).not.toHaveBeenCalled()
   })
 
   test('with no refresh token nothing is sent and the unreachable sentence is not shown', async () => {
-    const s = await settings()
+    const s = await seedSignedIn()
+    // the cold start could not read the stored sign-in, and it is gone since
+    jest.spyOn(s.secure, 'get').mockRejectedValueOnce(new Error('keystore'))
+    const unread = expectLog('warn', /\[services\] could not read the stored sign-in/)
+    mockStack.screen = () => <SettingsRoute />
+    await render(appGroup(s))
+    await screen.findByTestId('settings-sign-out')
+    await waitFor(() => expect(unread).toHaveLength(1))
     s.secure.data.clear()
     await signOutConfirmed()
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/server'))
@@ -374,5 +603,237 @@ describe('Settings', () => {
     expect(await screen.findByTestId('settings-error')).toHaveTextContent(SETTINGS_COPY.failed)
     expect(mockReplace).not.toHaveBeenCalled()
     await act(async () => {})
+  })
+})
+
+describe("Settings: the chart's setup from OpenAlgo web (task 10, ruling M2-R18)", () => {
+  /** Settings in the app group, over a chart sync the test drives. */
+  async function settingsOver(sync: FakeChartSync) {
+    const s = await seedSignedIn()
+    await inAppGroup(s, () => (
+      <ChartSyncContext.Provider value={sync}>
+        <SettingsRoute />
+      </ChartSyncContext.Provider>
+    ))
+    return s
+  }
+  const textOf = (id: string) => {
+    const walk = (n: unknown): string =>
+      typeof n === 'string'
+        ? n
+        : ((n as { children?: unknown[] }).children ?? []).map(walk).join('')
+    return walk(screen.getByTestId(id))
+  }
+
+  test('Chart setup says where the chart setup comes from and when it synced; Sync now calls syncNow and reads Syncing… until it settles', async () => {
+    const at = Date.now() - 60_000
+    const sync = fakeChartSync({ status: { kind: 'synced', asOf: null }, syncedAt: at })
+    let release = () => {}
+    sync.syncNow = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        }),
+    )
+    await settingsOver(sync)
+    expect(textOf('settings-chart-setup')).toBe('Chart setup comes from OpenAlgo web')
+    expect(textOf('settings-chart-when')).toBe(SETTINGS_COPY.syncedAt(at, Date.now()))
+    expect(textOf('settings-sync-now')).toBe('Sync now')
+    // a pill, as the chart's buttons are
+    const pill = Object.assign({}, ...[screen.getByTestId('settings-sync-now').props.style].flat(9))
+    expect(pill).toMatchObject({ borderRadius: 999, borderWidth: 3 })
+    await fireEvent.press(screen.getByTestId('settings-sync-now'))
+    expect(sync.syncNow).toHaveBeenCalledTimes(1)
+    expect(textOf('settings-sync-now')).toBe('Syncing…')
+    expect(SETTINGS_COPY.syncing).toBe('Syncing\u2026')
+    // a second press while it runs starts nothing more
+    await fireEvent.press(screen.getByTestId('settings-sync-now'))
+    expect(sync.syncNow).toHaveBeenCalledTimes(1)
+    await act(async () => release())
+    expect(textOf('settings-sync-now')).toBe('Sync now')
+  })
+
+  test('Sync now is absent when chart sync is off, and for a device without Charts', async () => {
+    // the fake OpenAlgo names no chart sync: the real controller is off
+    const s = await seedSignedIn()
+    const app = await inAppGroup(s, () => <SettingsRoute />)
+    expect(screen.queryByTestId('settings-sync-now')).toBeNull()
+    expect(screen.queryByTestId('settings-chart-setup')).toBeNull()
+    await app.unmount()
+    const noScope = fakeChartSync({ status: { kind: 'no_scope', message: null } })
+    await settingsOver(noScope)
+    expect(textOf('settings-chart-setup')).toBe(
+      'This device was not allowed to read charts. Sign it out and sign it in again with Charts ticked.',
+    )
+    expect(screen.queryByTestId('settings-sync-now')).toBeNull()
+  })
+
+  test('Sync now is absent for an app too old for the web setup: nothing it could load (task 10 fix round 1, finding 2)', async () => {
+    const sync = fakeChartSync({ status: { kind: 'update_app' } })
+    await settingsOver(sync)
+    expect(textOf('settings-chart-setup')).toBe(
+      'Update the app to use your chart setup from OpenAlgo web',
+    )
+    expect(screen.queryByTestId('settings-sync-now')).toBeNull()
+  })
+
+  test("the left-out list shows rsi_div (could not be compiled) on p0 and 'Showing 4 of the 8 charts…', and the drawings that stayed on the web", async () => {
+    useGridStore.setState({
+      panes: {
+        p0: {
+          id: 'p0',
+          symbol: 'NIFTY',
+          exchange: 'NSE_INDEX',
+          interval: '5m',
+          chartType: 'candlestick',
+          studies: [],
+          status: 'ready',
+        },
+      },
+      order: ['p0'],
+      dropped: [{ id: 'rsi_div', reason: 'script_error', pane: 'p0' }],
+    })
+    const sync = fakeChartSync({
+      report: { drawingsLeftOnWeb: 3, skippedModules: [], panesOnWeb: 8, panesShown: 4 },
+    })
+    await settingsOver(sync)
+    expect(textOf('settings-left-out-title')).toBe('Left out on this TV')
+    expect(
+      screen.getAllByTestId(/^settings-left-out-\d+$/).map((n) => textOf(n.props.testID)),
+    ).toEqual([
+      'rsi_div (could not be compiled) on NIFTY',
+      'Showing 4 of the 8 charts in your OpenAlgo web layout',
+      'Drawings on 3 instruments stayed on OpenAlgo web.',
+    ])
+  })
+
+  // Final review (task 10 carry): a layout the TV picked (ruling M2-R13, kept across app opens)
+  // shows what it shows; the sentence about the web layout's charts belongs to the web's layout
+  // only, as on the chart's sync line.
+  test("over a layout the TV picked, the left-out list does not say 'Showing 4 of the 8 charts…' (final review)", async () => {
+    useGridStore.setState({ tvLayout: '2x2' })
+    const sync = fakeChartSync({
+      report: { drawingsLeftOnWeb: 3, skippedModules: [], panesOnWeb: 8, panesShown: 4 },
+    })
+    await settingsOver(sync)
+    expect(
+      screen.getAllByTestId(/^settings-left-out-\d+$/).map((n) => textOf(n.props.testID)),
+    ).toEqual(['Drawings on 3 instruments stayed on OpenAlgo web.'])
+  })
+
+  test("with the TV's changes on screen, Chart setup says what they were made over; a newer web setup says to Sync now", async () => {
+    const at = Date.now() - 3_600_000
+    const sync = fakeChartSync({
+      status: { kind: 'changed' },
+      syncedAt: Date.now(),
+      tv: { revision: 7, storeId: 'store-1', at },
+    })
+    await settingsOver(sync)
+    expect(textOf('settings-chart-setup')).toBe(
+      'Chart setup changed on OpenAlgo web. Select Sync now to see it.',
+    )
+    expect(textOf('settings-chart-when')).toBe(SETTINGS_COPY.tvChanges(at, Date.now()))
+    expect(screen.queryByTestId('settings-left-out-title')).toBeNull()
+  })
+
+  test('the hint line says what the keys do where the focus is', async () => {
+    await settingsOver(fakeChartSync())
+    expect(textOf('settings-hint')).toBe(SETTINGS_HINT.theme)
+    await fireEvent(screen.getByTestId('settings-sync-now'), 'focus')
+    expect(textOf('settings-hint')).toBe(SETTINGS_HINT.syncNow)
+    await fireEvent(screen.getByTestId('settings-sign-out'), 'focus')
+    expect(textOf('settings-hint')).toBe(SETTINGS_HINT.signOut)
+    await fireEvent.press(screen.getByTestId('settings-sign-out'))
+    await fireEvent(screen.getByTestId('settings-cancel'), 'focus')
+    expect(textOf('settings-hint')).toBe(SETTINGS_HINT.cancel)
+    await fireEvent(screen.getByTestId('settings-confirm-sign-out'), 'focus')
+    expect(textOf('settings-hint')).toBe(SETTINGS_HINT.confirm)
+    for (const line of Object.values(SETTINGS_HINT)) expect(line).toMatch(/Back: /)
+  })
+
+  test("Sign out deletes this profile's TV desk", async () => {
+    const s = await seedSignedIn()
+    const key = `oa.${s.profile.id}.${TV_DESK_NAME}`
+    await s.kv.set(key, JSON.stringify({ v: 1, signIn: s.profile.auth.signedInAt }))
+    await inAppGroup(s, () => <SettingsRoute />)
+    await signOutConfirmed()
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/server'))
+    expect(await s.kv.get(key)).toBeNull()
+  })
+})
+
+describe('Sign out with the live feed on (ruling M2-R5)', () => {
+  const WS_URL = 'ws://192.168.1.6:8765'
+  const ROTATION = /(?:^|&)grant_type=refresh_token(?:&|$)/
+
+  /** Lets what the server does after the revoke play out (its close, a refresh, a sign-out). */
+  const settle = () => act(async () => new Promise<void>((r) => setTimeout(r, 30)))
+
+  test("OpenAlgo's 4403 close during the revoke: exactly one replace('/server'), no signed-out notice, and the secure store empty after dispose", async () => {
+    const s = await seedSignedIn({ wsUrl: WS_URL })
+    // OpenAlgo closes a revoked device's socket with 4403 before it answers the revoke
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (String(input).endsWith('/oauth/device/revoke')) s.ws.last().serverClose(4403)
+      return s.fake.fetch(input, init)
+    }
+    const app = await inAppGroup(s, () => <SettingsRoute />, fetch)
+    await waitFor(() => expect(s.ws.sockets).toHaveLength(1))
+    await act(async () => s.ws.last().serverOpen())
+    await act(async () => s.ws.last().serverSend(AUTH_OK))
+    expect(mockSeen.services[0]?.realtime.status().state).toBe('live')
+    await signOutConfirmed()
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/server'))
+    await settle()
+    expect(mockReplace).toHaveBeenCalledTimes(1)
+    expect(s.fake.stats.revokes).toBe(1)
+    expect(s.fake.grants()[0]?.revoked).toBe(true)
+    expect(s.kv.data.has(SIGNED_OUT_NOTICE_KEY)).toBe(false)
+    // the services never asked the server about the close: their session was leaving
+    expect(s.fake.stats.refreshes).toBe(0)
+    await app.unmount()
+    await settle()
+    expect([...s.secure.data.keys()]).toEqual([])
+    expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(false)
+  })
+
+  test('with a refresh in flight the revoke carries the newest refresh token', async () => {
+    const s = await seedSignedIn()
+    let hold = false
+    let release = () => {}
+    const held = new Promise<void>((r) => {
+      release = r
+    })
+    let rotated: string | null = null
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const refresh = ROTATION.test(String(init?.body))
+      if (hold && refresh) await held
+      const res = await s.fake.fetch(input, init)
+      if (refresh && res.status === 200) rotated = JSON.parse(await res.text()).refresh_token
+      return res
+    }
+    const app = await inAppGroup(s, () => <SettingsRoute />, fetch)
+    // the access token lapses on the server: the next read's 401 starts a refresh, held
+    hold = true
+    s.fake.expireAccess()
+    const read = mockSeen.services[0]?.api.call('ping', {}, PingSchema).catch((e: unknown) => e)
+    await settle()
+    await signOutConfirmed()
+    await settle()
+    expect(s.fake.stats.revokes).toBe(0)
+    await act(async () => release())
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/server'))
+    await read
+    await settle()
+    expect(rotated).not.toBeNull()
+    expect(rotated).not.toBe(s.tokens.refreshToken)
+    const revoke = s.fake.fetch.calls.find((c) => c.url.endsWith('/oauth/device/revoke'))
+    expect(String(revoke?.body)).toContain(`token=${encodeURIComponent(rotated ?? '')}`)
+    expect(s.fake.grants()[0]?.revoked).toBe(true)
+    expect(mockReplace).toHaveBeenCalledTimes(1)
+    expect(s.kv.data.has(SIGNED_OUT_NOTICE_KEY)).toBe(false)
+    await app.unmount()
+    await settle()
+    // the rotation the refresh stored is gone with the rest
+    expect([...s.secure.data.keys()]).toEqual([])
   })
 })

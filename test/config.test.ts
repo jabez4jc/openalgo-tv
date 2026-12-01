@@ -20,7 +20,7 @@ describe('app.config', () => {
     ])
   })
 
-  it('never asks for the microphone', () => {
+  it('never asks for the microphone (no voice search in the app, ruling M2-R21)', () => {
     expect(config.android?.blockedPermissions).toContain('android.permission.RECORD_AUDIO')
   })
 })

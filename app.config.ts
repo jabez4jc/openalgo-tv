@@ -14,8 +14,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     package: 'in.openalgo.tv',
     versionCode: 1,
     allowBackup: false,
-    // Voice search uses RecognizerIntent, never the microphone permission (design 5.6). The rest
-    // are added by libraries and used by nothing.
+    // The app never records (in-app voice search was removed, ruling M2-R21): the microphone is
+    // blocked should any library ask for it. The rest are added by libraries and used by nothing.
     blockedPermissions: [
       'android.permission.RECORD_AUDIO',
       'android.permission.READ_EXTERNAL_STORAGE',
@@ -46,6 +46,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ],
     // GWP-ASan off: its free-site stack walk faults on Hermes' own stacks (plugins/gwpAsan.js)
     './plugins/withGwpAsanNever',
+    // The remote's key downs reach JS, not only its key ups (plugins/keyDownEvents.js)
+    './plugins/withKeyDownEvents',
     // Plain HTTP to an OpenAlgo server on the LAN (design 3); the URL rule in app code gates the rest.
     ['expo-build-properties', { android: { usesCleartextTraffic: true } }],
   ],

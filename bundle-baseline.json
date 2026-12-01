@@ -1,0 +1,13 @@
+{
+  "growth": 0.05,
+  "limits": {
+    "android": 7000000,
+    "chartDom": 2330000,
+    "chartRuntime": 742835
+  },
+  "baseline": {
+    "android": 3701733,
+    "chartDom": 2153596,
+    "chartRuntime": 707461
+  }
+}

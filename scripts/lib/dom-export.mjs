@@ -1,0 +1,208 @@
+// The DOM page `expo export` writes under `<dir>/www.bundle/`: an html page with its JS and CSS.
+// OpenAlgo TV has one, the chart grid (src/dom/chart/GridDom.tsx), told apart by the literal its JS
+// holds (src/dom/chart/marker.ts DOM_BUNDLE), and held to DOM_CSP (TV design 6.1: no `blob:`
+// script, no worker). Beside it, the OpenScript runtime file (the phone's chart sync design 11.3),
+// which the page loads only when its setup needs it.
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { JSDOM, VirtualConsole } from 'jsdom'
+import { RUNTIME_DIR, RUNTIME_FILES } from '../gen-chart-runtime.mjs'
+
+const APP_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+
+/** A policy declaration of src/dom/web/csp.ts, its quoted parts joined. */
+function policyOf(csp, name) {
+  const decl = new RegExp(`export const ${name} =([\\s\\S]*?)\\n\\n`).exec(csp)
+  if (!decl) throw new Error(`src/dom/web/csp.ts: no ${name} declaration`)
+  return [...decl[1].matchAll(/"([^"]*)"/g)].map((m) => m[1]).join('')
+}
+
+/** What the prelude puts in the page (the phone's design 7.7), read from the app's own source:
+ *  the release policy (src/dom/web/csp.ts DOM_CSP) and the prelude's literal
+ *  (src/dom/web/prelude.ts). */
+export function preludeNeedles(root = APP_ROOT) {
+  const csp = readFileSync(join(root, 'src/dom/web/csp.ts'), 'utf8')
+  const prelude = /export const PRELUDE = '([^']+)'/.exec(
+    readFileSync(join(root, 'src/dom/web/prelude.ts'), 'utf8'),
+  )
+  if (!prelude) throw new Error('src/dom/web/prelude.ts: no PRELUDE literal')
+  return { policy: policyOf(csp, 'DOM_CSP'), prelude: prelude[1] }
+}
+
+/** The import.meta.env seed (src/dom/web/env.ts VITE_ENV): the frontend's api/client reads
+ *  `import.meta.env.VITE_API_URL` while it first evaluates, so a page without it throws at load. */
+const ENV_SEED = /VITE_API_URL:\s*(?:''|"")/
+
+export const DOM_MARKERS = { chartDom: 'oa-dom:chart' }
+
+const WWW = 'www.bundle'
+const WEB_CHUNK = '_expo/static/js/web/'
+
+const assets = (html, re) => [...html.matchAll(re)].map((m) => m[1])
+const SCRIPT_SRC = /<script\b[^>]*\bsrc="([^"]+)"/g
+const STYLE_HREF = /<link\b[^>]*\brel="stylesheet"[^>]*\bhref="([^"]+)"/g
+
+function sized(base, ref) {
+  const file = ref.replace(/^\.\//, '')
+  const path = join(base, file)
+  return { file, bytes: existsSync(path) ? statSync(path).size : 0 }
+}
+
+function markerOf(base, scripts) {
+  for (const s of scripts) {
+    const path = join(base, s.file)
+    if (!existsSync(path)) continue
+    const js = readFileSync(path, 'utf8')
+    for (const [name, literal] of Object.entries(DOM_MARKERS)) {
+      if (js.includes(literal)) return name
+    }
+  }
+  return null
+}
+
+/** Every *.html page under `<dir>/www.bundle`: its scripts and styles (file, bytes) and its marker. */
+export function domPages(dir) {
+  const base = join(dir, WWW)
+  if (!existsSync(base)) return []
+  return readdirSync(base)
+    .filter((f) => f.endsWith('.html'))
+    .sort()
+    .map((name) => {
+      const html = readFileSync(join(base, name), 'utf8')
+      const scripts = assets(html, SCRIPT_SRC).map((r) => sized(base, r))
+      const styles = assets(html, STYLE_HREF).map((r) => sized(base, r))
+      return { name, html, scripts, styles, marker: markerOf(base, scripts) }
+    })
+}
+
+function walk(dir) {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)],
+  )
+}
+
+/** Problems that would break the DOM page on the device: it loads from file://, so it must be one
+ *  self-contained script. `__loadBundleAsync` is not one: every DOM bundle sets it. The bytes that
+ *  ship must also hold what the prelude does: the release CSP, the env seed and the prelude's own
+ *  literal (a tree-shaken export once dropped the prelude from every page; prelude.ts). The TV
+ *  ships the chart page alone: any other page is a problem. */
+export function checkDomExport(dir, needles = preludeNeedles()) {
+  const problems = []
+  const base = join(dir, WWW)
+  for (const p of domPages(dir)) {
+    if (p.scripts.length !== 1) {
+      problems.push(`${p.name}: ${p.scripts.length} scripts, expected exactly 1`)
+    }
+    if (p.scripts.length > 0 && p.marker !== 'chartDom') {
+      problems.push(`${p.name}: not the chart page (no ${DOM_MARKERS.chartDom})`)
+      continue
+    }
+    let js = ''
+    for (const s of p.scripts) {
+      const path = join(base, s.file)
+      if (!existsSync(path)) continue
+      const text = readFileSync(path, 'utf8')
+      js += text
+      if (text.includes(WEB_CHUNK)) {
+        problems.push(
+          `${p.name}: ${s.file} names a ${WEB_CHUNK} chunk, which a file:// page cannot load`,
+        )
+      }
+    }
+    if (p.scripts.length === 0) continue
+    if (!js.includes(needles.policy)) {
+      problems.push(`${p.name}: its JS holds no release Content-Security-Policy (DOM_CSP)`)
+    }
+    if (!ENV_SEED.test(js)) {
+      problems.push(`${p.name}: its JS holds no import.meta.env seed (VITE_ENV)`)
+    }
+    if (!js.includes(needles.prelude)) {
+      problems.push(`${p.name}: its JS holds no prelude (${needles.prelude})`)
+    }
+  }
+  for (const f of walk(base)) {
+    if (f.split('/').pop().includes('__common')) {
+      problems.push(`${f.slice(base.length + 1)}: a __common chunk in the DOM export`)
+    }
+  }
+  return problems
+}
+
+/** Where the chart page finds its runtime file, beside the page (src/dom/chart/runtime.ts). */
+export const CHART_RUNTIME = 'chart-runtime'
+
+/** Runs `code` in a fresh jsdom window; what it threw, and the window. */
+function evaluate(code) {
+  const vc = new VirtualConsole()
+  const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', {
+    runScripts: 'outside-only',
+    virtualConsole: vc,
+  })
+  let thrown = null
+  try {
+    dom.window.eval(code)
+  } catch (e) {
+    thrown = String(e?.message ?? e)
+  }
+  return { w: dom.window, thrown }
+}
+
+/** A one-line study, through the compiler as the chart page compiles one (dom/chart/openscript.ts). */
+const CHECK_STUDY = 'version 1\nstudy("check")\nplot(close, "Close")\n'
+
+/**
+ * The OpenScript runtime file in `<dir>/www.bundle/chart-runtime/`: the one the generator names, as
+ * committed in public/chart-runtime/ (unless `committed` is false), loaded in jsdom as the page
+ * loads it, where its compiler compiles a study. A file there the generator does not write is a
+ * problem (the phone's indicator worker is not the TV's). Sizes are for the report.
+ */
+export async function checkChartRuntime(dir, { committed = true, root = APP_ROOT } = {}) {
+  const problems = []
+  const files = []
+  const loaded = {}
+  const base = join(dir, 'www.bundle', CHART_RUNTIME)
+  const names = new Set(Object.values(RUNTIME_FILES))
+  for (const [kind, name] of Object.entries(RUNTIME_FILES)) {
+    const path = join(base, name)
+    const label = `${CHART_RUNTIME}/${name}`
+    if (!existsSync(path)) {
+      problems.push(`${label} is not in the export`)
+      continue
+    }
+    const text = readFileSync(path, 'utf8')
+    files.push({ name, bytes: statSync(path).size })
+    const source = join(root, RUNTIME_DIR, name)
+    if (committed && (!existsSync(source) || readFileSync(source, 'utf8') !== text)) {
+      problems.push(`${label} differs from ${RUNTIME_DIR}/${name}`)
+      continue
+    }
+    const { w, thrown } = evaluate(text)
+    if (thrown !== null) {
+      problems.push(`${label}: threw while it loaded: ${thrown}`)
+      w.close()
+      continue
+    }
+    if (kind === 'openscript') {
+      try {
+        const R = w.OpenAlgoScriptRuntime
+        const src = R.sourceFile('check.oscript', CHECK_STUDY)
+        const bag = new R.DiagnosticBag()
+        const checked = R.check(src, R.parseTokens(src, R.lex(src, bag), bag), bag)
+        const { program } = R.emit(src, checked, bag, {})
+        loaded.openscript = R.descriptorFor(program, { id: 'openscript:check' }).id
+      } catch (e) {
+        problems.push(
+          `${label}: OpenAlgoScriptRuntime did not compile a study (${String(e?.message ?? e)})`,
+        )
+      }
+    }
+    w.close()
+  }
+  const held = existsSync(base) ? readdirSync(base).sort() : []
+  for (const name of held) {
+    if (!names.has(name)) problems.push(`${CHART_RUNTIME}/${name} is not a generated runtime file`)
+  }
+  return { problems, files, loaded }
+}

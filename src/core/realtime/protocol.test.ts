@@ -5,7 +5,6 @@ import {
   pingMsg,
   quoteKey,
   subscribeMsg,
-  subscribeOrdersMsg,
   tickToPatch,
   tokenAuthMsg,
   unsubscribeMsg,
@@ -91,8 +90,7 @@ describe('parseInbound', () => {
     expect(m.data.depth?.buy[0]).toEqual({ price: 1423.9, quantity: 10, orders: 2 })
   })
 
-  test('orders ack, pong and order_update', () => {
-    expect(parse({ type: 'subscribe_orders', status: 'success' })).toEqual({ t: 'orders_ack' })
+  test('pong and order_update', () => {
     expect(parse({ type: 'pong', status: 'success', server_timestamp: 1 })).toEqual({ t: 'pong' })
     const m = parse({
       type: 'order_update',
@@ -123,10 +121,9 @@ describe('parseInbound', () => {
 
 describe('builders', () => {
   const pairs = [{ symbol: 'RELIANCE', exchange: 'NSE' }]
-  test('auth, ping, orders', () => {
+  test('auth, ping', () => {
     expect(tokenAuthMsg('t')).toBe('{"action":"authenticate","access_token":"t"}')
     expect(pingMsg()).toBe('{"action":"ping"}')
-    expect(subscribeOrdersMsg()).toBe('{"action":"subscribe_orders"}')
   })
   test('subscribe sends depth only in mode 3, default 5', () => {
     expect(subscribeMsg(pairs, 2)).toBe(
