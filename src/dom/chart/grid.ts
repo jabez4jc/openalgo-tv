@@ -59,6 +59,7 @@ import {
   type Registration,
 } from './setup'
 import { chartTheme } from './theme'
+import { createViewKeeper } from './viewport'
 
 type Scheme = 'dark' | 'light'
 
@@ -286,6 +287,8 @@ export function openGridPage(
     return { status: 'stale', message }
   }
 
+  const openView = createViewKeeper()
+
   /**
    * A pane's loads, from its chart's data events: settled once its first load has (ready, empty
    * or in error with its message). After ready, a pane whose status changed says so: once per
@@ -297,6 +300,10 @@ export function openGridPage(
     return new Promise<void>((resolve) => {
       firstSettled.set(cell.id, resolve)
       const off = cell.widget.on('data', (e) => {
+        // The web's first view, once for each symbol and interval the pane opens on.
+        if (e.bars > 0 && e.error === undefined) {
+          openView(cell.widget.chart, `${e.symbol}|${e.interval}`)
+        }
         const next = statusFrom(cell, e)
         const was = statuses.get(cell.id)
         statuses.set(cell.id, next)

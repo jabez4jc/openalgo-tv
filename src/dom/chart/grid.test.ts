@@ -1828,3 +1828,124 @@ test('a symbol change in the pane widens its first load again, and so does an in
   expect(historyOf(wider)).toMatchObject({ symbol: 'BANKNIFTY29DEC26FUT', interval: '15m' })
   expect(bodyOf(wider).start_date).toBe('2026-10-02')
 })
+
+// ── the first view matches OpenAlgo web's (task 7c fix round 1) ─────────────────────────────────
+// The web opens on the latest 120 bars with a 4-bar pad (terminal.ts VISIBLE_BARS, RIGHT_PAD_BARS,
+// applyDefaultViewport), with at most 14 px a bar when there are fewer. A web setting such as
+// `navigation.defaultVisibleBars` 0 ("all") clears the widget's own default spacing and fits every
+// bar, which is how a 1,075-bar pane opened on the TV with candles a few pixels wide.
+
+/** The WebView's size: the chart needs a plot width to have a view at all. */
+function sizeCells() {
+  jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200)
+  jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500)
+}
+/** The web's setting that fits every bar, as a synced pane can carry it. */
+function fitsAllBars() {
+  const real = gridOptionsModule.gridOptions
+  jest.spyOn(gridOptionsModule, 'gridOptions').mockImplementation((init, o) => ({
+    ...real(init, o),
+    navigation: { defaultVisibleBars: 0 },
+  }))
+}
+const chartOf = (page: Page) => (page.grid().cells()[0] as ChartGridCell).widget.chart
+/** The web's default window over `n` bars: the last 120 and a 4-bar pad. */
+const webView = (n: number) => ({ from: n - 1 + 4 - 120, to: n - 1 + 4 })
+const near = (a: { from: number; to: number }, b: { from: number; to: number }) => {
+  expect(a.from).toBeCloseTo(b.from, 1)
+  expect(a.to).toBeCloseTo(b.to, 1)
+}
+
+describe.each([
+  ['the widget default spacing', () => {}],
+  ['a web setting that fits all bars', fitsAllBars],
+])('the first view with %s', (_name, setting) => {
+  test('opens on the latest 120 bars and a 4-bar pad', async () => {
+    setClock(OWNER_0950)
+    sizeCells()
+    setting()
+    const page = await mountGrid({ answer: futuresHistory })
+    page.push(GRID_TOPICS.init, FUT_ONLY)
+    await waitFor(page.ready)
+    const n = chartOf(page).primaryBars().length
+    expect(n).toBeGreaterThan(900)
+    near(chartOf(page).getVisibleLogicalRange(), webView(n))
+  })
+
+  test('with fewer than 120 bars a bar is at most 14 px wide', async () => {
+    setClock(OWNER_0950)
+    sizeCells()
+    setting()
+    const few = (m: DomToNative) => {
+      const r = futuresHistory(m)
+      if (r === undefined || r.body === null) return r
+      const data = (r.body as { data: unknown[] }).data
+      return ok(data.slice(-40) as JSONValue)
+    }
+    const page = await mountGrid({ answer: few })
+    page.push(GRID_TOPICS.init, FUT_ONLY)
+    await waitFor(page.ready)
+    expect(chartOf(page).primaryBars().length).toBe(40)
+    expect(chartOf(page).timeScale.barSpacing).toBeLessThanOrEqual(14)
+  })
+})
+
+test('a refresh, a scroll-back and a zoom keep the view; a symbol or interval change opens the default again', async () => {
+  setClock(OWNER_0950)
+  sizeCells()
+  fitsAllBars()
+  const page = await mountGrid({ answer: futuresHistory })
+  page.push(
+    GRID_TOPICS.init,
+    fixtureGridInit({
+      source: 'none',
+      workspace: null,
+      settings: {},
+      drawings: {},
+      setup: null,
+      intervals: ['5m', '15m'],
+      fallback: FUT,
+      calendars: { NSE, NFO: NSE },
+    }) as unknown as JSONValue,
+  )
+  await waitFor(page.ready)
+  const cell = page.grid().cells()[0] as ChartGridCell
+  const chart = cell.widget.chart
+  const controller = cell.widget.dataController
+  const n = () => chart.primaryBars().length
+  near(chart.getVisibleLogicalRange(), webView(n()))
+
+  // the remote's zoom
+  chart.timeScale.setBarSpacing(20)
+  const zoomed = chart.getVisibleLogicalRange()
+  await act(async () => {
+    await controller?.refresh()
+  })
+  expect(chart.timeScale.barSpacing).toBeCloseTo(20, 1)
+  near(chart.getVisibleLogicalRange(), zoomed)
+
+  // scrolling back loads older bars; the view stays on the bars it showed
+  const first = chart.primaryBars()[0]?.time ?? 0
+  await act(async () => {
+    await controller?.loadMore()
+  })
+  expect(chart.primaryBars()[0]?.time).toBeLessThan(first)
+  expect(chart.timeScale.barSpacing).toBeCloseTo(20, 1)
+
+  // a symbol change, and an interval change, each open the default view
+  const asked = histories(page).length
+  await act(async () => {
+    cell.widget.setSymbol('BANKNIFTY29DEC26FUT', 'NFO')
+  })
+  await waitFor(() => histories(page).length > asked && n() > 120)
+  await settle(50)
+  near(chart.getVisibleLogicalRange(), webView(n()))
+  chart.timeScale.setBarSpacing(20)
+  const again = histories(page).length
+  await act(async () => {
+    cell.widget.setInterval('15m')
+  })
+  await waitFor(() => histories(page).length > again && n() > 120)
+  await settle(50)
+  near(chart.getVisibleLogicalRange(), webView(n()))
+})
