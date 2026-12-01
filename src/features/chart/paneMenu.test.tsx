@@ -3,7 +3,7 @@
 // shows is the TV's own (markTvChange) once the page shows it. The page is played by the test: it
 // answers a command with the pane as it is after it.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native'
-import { BackHandler, TVEventHandler } from 'react-native'
+import { BackHandler, TextInput, TVEventHandler } from 'react-native'
 import { ChartSyncContext, type ChartSyncStatus } from '~/core/chartsync/contract'
 import { usePrefs } from '~/core/config/prefs'
 import { type Services, ServicesProvider } from '~/core/services/services'
@@ -647,9 +647,9 @@ test('Back steps out one level', async () => {
 // Task 9a fix round 1 (finding 3): a panel that changes takes the focused row away. On the TV,
 // Android then gives the focus to the first focusable on screen (the top bar's symbol) unless a
 // focus guide above the removed view parks it (react-native-tvos's recoverFocus: only for a guide
-// with autoFocus or destinations, and only when the removed child is a plain view, not a
-// ScrollView). So the trap is such a guide, and each panel is one plain view of its own, never
-// flattened away, made again for each panel; the new panel's preferred row then takes the focus.
+// with autoFocus or destinations). So the trap is such a guide, and each panel is one plain view
+// of its own, never flattened away, made again for each panel; the new panel's preferred view then
+// takes the focus (it must be a View: task 11c, below).
 test('the focus stays in the menu as a panel changes: the trap parks it (autoFocus) and each panel is one view of its own, made again for each panel', async () => {
   await open()
   const trap = screen.getByTestId('pane-menu-trap')
@@ -1117,7 +1117,7 @@ test('Add indicator has a Type to find field at the top, first in focus; the gro
   await press('pane-menu-add')
   const field = screen.getByTestId('pane-menu-find')
   expect(field.props.hasTVPreferredFocus).toBe(true)
-  expect(field.props.accessibilityLabel).toBe(MENU_COPY.find)
+  expect(screen.getByTestId('pane-menu-find-input').props.accessibilityLabel).toBe(MENU_COPY.find)
   expect(MENU_COPY.find).toBe('Type to find')
   expect(items('pane-menu-category-')).toEqual([
     'pane-menu-category-Trend',
@@ -1136,14 +1136,14 @@ test('typing finds studies by name across every group, whatever the case; Down g
   await open('indicators')
   await press('pane-menu-add')
   await focus('pane-menu-find')
-  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'rsi')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), 'rsi')
   await flush()
   // RSI (Momentum) and Stochastic RSI, by name; the groups make way for them
   expect(items('pane-menu-study-')).toEqual(['pane-menu-study-rsi', 'pane-menu-study-stochrsi'])
   expect(items('pane-menu-category-')).toEqual([])
   expect(lastHint()).toBe(HINT_COPY.find)
   expect(HINT_COPY.find).toBe('Type to find · Down: results')
-  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'SUPER')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), 'SUPER')
   await flush()
   expect(items('pane-menu-study-')).toEqual(['pane-menu-study-supertrend'])
   await focus('pane-menu-study-supertrend')
@@ -1157,13 +1157,13 @@ test('words that find nothing say so, and the groups come back once the field is
   await open('indicators')
   await press('pane-menu-add')
   await focus('pane-menu-find')
-  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'zzz')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), 'zzz')
   await flush()
   expect(items('pane-menu-study-')).toEqual([])
   expect(text('pane-menu-find-none')).toBe('No indicators match zzz')
   expect(lastHint()).toBe(HINT_COPY.findEmpty)
   expect(HINT_COPY.findEmpty).toBe('Type to find · Back: go back')
-  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), '')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), '')
   await flush()
   expect(items('pane-menu-category-')).toHaveLength(4)
   // Back (once the TV keyboard has closed itself) goes back to Indicators
@@ -1220,10 +1220,10 @@ test('a group the panel gave the focus back to never takes it from Type to find:
   await focus('pane-menu-category-Trend')
   // Up to the field: words that find nothing, then the field cleared to see the groups again
   await focus('pane-menu-find')
-  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'zzz')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), 'zzz')
   await flush()
   expect(items('pane-menu-category-')).toEqual([])
-  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), '')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), '')
   await flush()
   // the groups are made again, none of them as the preferred one: the focus stays in the field
   const groups = items('pane-menu-category-')
@@ -1237,7 +1237,7 @@ test('the row Page Down went to never takes the focus from Type to find as the w
   await open('indicators')
   await press('pane-menu-add')
   await focus('pane-menu-find')
-  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'trend')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), 'trend')
   await flush()
   // the 41 Trend studies and Supertrend
   const rows = items('pane-menu-study-')
@@ -1249,19 +1249,162 @@ test('the row Page Down went to never takes the focus from Type to find as the w
   await focus(target)
   // Up to the field: a typo takes every result away, and fixing it brings them back
   await focus('pane-menu-find')
-  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'trendz')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), 'trendz')
   await flush()
   expect(items('pane-menu-study-')).toEqual([])
-  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'trend')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), 'trend')
   await flush()
   expect(items('pane-menu-study-')).toEqual(rows)
   expect(preferredOf(rows)).toEqual([])
   // words that drop the row and keep others: none made while the field has the focus is preferred
-  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'super')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), 'super')
   await flush()
-  await fireEvent.changeText(screen.getByTestId('pane-menu-find'), 'trend s')
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), 'trend s')
   await flush()
   const again = items('pane-menu-study-')
   expect(again).toContain(target)
   expect(preferredOf(again)).toEqual([])
+})
+
+// ── Add indicator opens with the focus in Type to find (task 11c; ruling M2-R23, design 5.0 item 3) ─
+// On the owner's TV (215d7b6) Add indicator opened with the focus on the top bar's symbol, out of
+// the menu. A new panel takes the focused row away: react-native-tvos 0.88.1
+// (ReactViewGroup.recoverFocus) parks the focus on the trap until a view of the new panel made as
+// the preferred one takes it as it is put on screen. It applies hasTVPreferredFocus only to a View
+// (ReactViewManager.setTVPreferredFocus); ReactTextInputManager has no such prop, so the field, a
+// TextInput marked preferred, took nothing. The library then looks for a first focusable only
+// under the view the row was taken from (the old list, emptied by the same change), finds none,
+// lets the trap go, and Android gives the focus to the first focusable on screen: the top bar.
+
+/** The views made as the preferred one that Android TV gives the focus to: Views, by testID. */
+const takesFocus = () =>
+  screen
+    .queryAllByTestId(/./)
+    .filter((n) => n.type === 'View' && n.props.hasTVPreferredFocus === true)
+    .map((n) => String(n.props.testID))
+/** The nearest native view above a view (components in between are not views). */
+const hostAbove = (el: ReturnType<typeof screen.getByTestId>) => {
+  let p = el.parent
+  while (p !== null && typeof p.type !== 'string') p = p.parent
+  return p
+}
+/** What the remote types into Type to find (once OK gave the focus to its TextInput). */
+const type = async (words: string) => {
+  await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), words)
+  await flush()
+}
+const keyboardFocus = () =>
+  jest.spyOn(TextInput.prototype as unknown as { focus: () => void }, 'focus')
+
+test('Add indicator opens with the focus in Type to find: its box, a View, is the one view made as the preferred one, and no row is (task 11c)', async () => {
+  const keyboard = keyboardFocus()
+  await open('indicators')
+  await press('pane-menu-add')
+  expect(takesFocus()).toEqual(['pane-menu-find'])
+  expect(preferredOf(items('pane-menu-category-'))).toEqual([])
+  // the TextInput is inside the box: the D-pad stops at the box
+  const input = screen.getByTestId('pane-menu-find-input')
+  expect(input.type).toBe('TextInput')
+  expect(hostAbove(input)?.props.testID).toBe('pane-menu-find')
+  // the focus arriving opens no keyboard; the hint is the field's
+  await focus('pane-menu-find')
+  expect(keyboard).not.toHaveBeenCalled()
+  expect(lastHint()).toBe(HINT_COPY.findGroups)
+  // Down: the first group, and its hint
+  await focus('pane-menu-category-Trend')
+  expect(lastHint()).toBe(HINT_COPY.submenu)
+  // Up from it: the field again
+  await focus('pane-menu-find')
+  expect(lastHint()).toBe(HINT_COPY.findGroups)
+  expect(keyboard).not.toHaveBeenCalled()
+})
+
+test('OK on Type to find opens the TV keyboard: the box gives the focus to its TextInput; typing keeps the ring and makes no row preferred (task 11c)', async () => {
+  const keyboard = keyboardFocus()
+  const { focus: ringColour, c } = buildTheme('dark')
+  seed({ catalog: longCatalog() })
+  await open('indicators')
+  await press('pane-menu-add')
+  await focus('pane-menu-find')
+  await press('pane-menu-find')
+  expect(keyboard).toHaveBeenCalledTimes(1)
+  expect((keyboard.mock.contexts[0] as { props: { testID?: string } }).props.testID).toBe(
+    'pane-menu-find-input',
+  )
+  // OK there opens nothing else and closes nothing
+  expect(onClose).not.toHaveBeenCalled()
+  expect(posted).toEqual([])
+  await fireEvent(screen.getByTestId('pane-menu-find'), 'blur')
+  await focus('pane-menu-find-input')
+  expect(look('pane-menu-find').borderColor).toBe(ringColour)
+  expect(lastHint()).toBe(HINT_COPY.findGroups)
+  await type('super')
+  expect(items('pane-menu-study-')).toEqual(['pane-menu-study-supertrend'])
+  expect(lastHint()).toBe(HINT_COPY.find)
+  // only the box, made as the preferred one as the panel opened; no row the words made
+  expect(takesFocus()).toEqual(['pane-menu-find'])
+  await type('trend')
+  expect(preferredOf(items('pane-menu-study-'))).toEqual([])
+  // Down into the results: the ring goes from the field
+  await fireEvent(screen.getByTestId('pane-menu-find-input'), 'blur')
+  await focus('pane-menu-study-supertrend')
+  expect(look('pane-menu-find').borderColor).toBe(c.mutedForeground)
+  expect(lastHint()).toBe(HINT_COPY.submenu)
+})
+
+test('back on Add indicator from a group, that group takes the focus again, not Type to find; so does the row Page Down went to (task 11c, with task 11b)', async () => {
+  seed({ catalog: longCatalog() })
+  await open('indicators')
+  await press('pane-menu-add')
+  expect(takesFocus()).toEqual(['pane-menu-find'])
+  await focus('pane-menu-category-Trend')
+  await press('pane-menu-category-Trend')
+  expect(await pressBack()).toBe(true)
+  expect(takesFocus()).toEqual(['pane-menu-category-Trend'])
+  // Up to the field, OK, words: nothing preferred is made while the field has the focus
+  await focus('pane-menu-find')
+  await press('pane-menu-find')
+  await focus('pane-menu-find-input')
+  await type('trend')
+  const rows = items('pane-menu-study-')
+  expect(rows).toHaveLength(42)
+  expect(takesFocus()).toEqual([])
+  // Down, Page Down: the row a page on takes the focus, never the field
+  await focus(rows[0] as string)
+  await tv('channelDown')
+  expect(takesFocus()).toEqual([rows[PAGE_ROWS]])
+  expect(screen.getByTestId('pane-menu-find-input').props.value).toBe('trend')
+})
+
+test('every panel of the menu makes exactly one view, a View, the preferred one: the view that takes the focus as the panel changes (task 11c)', async () => {
+  await open()
+  expect(takesFocus()).toEqual(['pane-menu-symbol'])
+  await press('pane-menu-interval')
+  expect(takesFocus()).toEqual(['pane-menu-interval-15m'])
+  expect(await pressBack()).toBe(true)
+  expect(takesFocus()).toEqual(['pane-menu-interval'])
+  await press('pane-menu-charttype')
+  expect(takesFocus()).toEqual(['pane-menu-charttype-line'])
+  expect(await pressBack()).toBe(true)
+  await press('pane-menu-indicators')
+  expect(takesFocus()).toEqual(['pane-menu-add'])
+  await press('pane-menu-add')
+  expect(takesFocus()).toEqual(['pane-menu-find'])
+  await press('pane-menu-category-Trend')
+  expect(takesFocus()).toEqual(['pane-menu-study-halftrend'])
+  expect(await pressBack()).toBe(true)
+  expect(takesFocus()).toEqual(['pane-menu-category-Trend'])
+  expect(await pressBack()).toBe(true)
+  expect(takesFocus()).toEqual(['pane-menu-add'])
+  await press('pane-menu-remove')
+  expect(takesFocus()).toEqual(['pane-menu-remove-j1'])
+  expect(await pressBack()).toBe(true)
+  await press('pane-menu-settings')
+  expect(takesFocus()).toEqual(['pane-menu-settings-j1'])
+  await press('pane-menu-settings-h1')
+  expect(takesFocus()).toEqual(['study-input-amplitude'])
+  await press('study-input-upColor')
+  expect(takesFocus()).toEqual(['study-colour-Blue'])
+  // the trap stays a plain trap with autoFocus: no destinations anywhere
+  expect(screen.getByTestId('pane-menu-trap').props.testOnlyDestinations).toBeUndefined()
 })

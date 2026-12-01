@@ -26,14 +26,19 @@
 // change of the setup. Until the chart is ready a pick only closes the menu.
 // The hint line is the screen's; `onHint` tells it what the keys do where the focus is here.
 //
-// The focus never leaves the menu as a panel changes (fix round 1, finding 3). A new panel takes
-// the focused row away; with nothing to catch it, Android gives the focus to the first focusable
-// on screen (the top bar's symbol). react-native-tvos parks it on a focus guide above the removed
-// view instead (recoverFocus), but only for a guide with autoFocus (or destinations) and only when
-// the removed child is a plain view, not a ScrollView. So the trap has autoFocus, and each panel
+// The focus never leaves the menu as a panel changes (fix round 1, finding 3; task 11c). A new
+// panel takes the focused row away; with nothing to catch it, Android gives the focus to the first
+// focusable on screen (the top bar's symbol). react-native-tvos 0.88.1 parks it on the nearest
+// focus guide above a removed view that had it (ReactViewGroup.recoverFocus, for a guide with
+// autoFocus or destinations), so the trap has autoFocus; the new panel's preferred view then takes
+// it as it is put on screen. Nothing else catches it: with no preferred view the library looks for
+// a first focusable only under the view the row was taken from (the old list, emptied by the same
+// change), finds none and lets the guide go, and the focus goes to the top bar (task 11c, the
+// owner's TV). So every panel makes exactly one view the preferred one, and it is a View: Android
+// honours hasTVPreferredFocus only on a View (ReactViewManager), never on a TextInput. Each panel
 // is one plain view of its own (`collapsable={false}`, never flattened away), made again for each
-// panel: the guide holds the focus until the new panel's preferred row takes it. A row's preferred
-// flag is decided as it is made (a flag that turned true later would be a requestFocus on the TV).
+// panel. A view's preferred flag is decided as it is made (a flag that turned true later would be
+// a requestFocus on the TV).
 //
 // Task 9b (from task 9a's review, design 5.0):
 // - A settings row looks like its control: a number and a choice have their Left and Right arrows
@@ -64,12 +69,17 @@
 //
 // Task 11b (ruling M2-R23, the owner's TV: Trend lists about 41 studies, Momentum about 30, one
 // D-pad step a row):
-// - Add indicator has a Type to find field at its top, the first focus, typed with the TV keyboard:
-//   what is typed finds studies by name in every group, whatever the case, and they take the
-//   groups' place under it (Down goes into them, OK adds one); words that find nothing say so.
-//   Back closes the TV keyboard (the system's), then the panel. With the field empty the groups
-//   are as before. While the field has the focus no row is made as the preferred one, so the rows
-//   the words make never take the focus out of it (fix round 1, finding 2).
+// - Add indicator has a Type to find field at its top, typed with the TV keyboard: what is typed
+//   finds studies by name in every group, whatever the case, and they take the groups' place
+//   under it (Down goes into them, OK adds one); words that find nothing say so. Back closes the
+//   TV keyboard (the system's), then the panel. With the field empty the groups are as before.
+//   While the field has the focus no row is made as the preferred one, so the rows the words make
+//   never take the focus out of it (fix round 1, finding 2).
+// - Task 11c (the owner's TV: Add indicator opened with the focus on the top bar's symbol): the
+//   field is framed (TvTextField). Its box, a View, is the panel's preferred view as Add indicator
+//   opens, so it takes the focus there, with no keyboard; OK in it gives the focus to the field's
+//   TextInput, which opens the TV keyboard. Back on Add indicator from a group, or Page Up and
+//   Page Down there, give the focus to that row instead, not to the field.
 // - Page Up and Page Down (the channel keys, where the remote has them) move the focus a page,
 //   PAGE_ROWS rows, along a list: the row there is made again as the preferred one, as a panel
 //   that shows again gives the focus back to its row.
@@ -660,9 +670,10 @@ export function PaneMenu({
       break
   }
 
-  // Add indicator's field is its first focus; a row the panel gives the focus back to wins. While
-  // the field has the focus no row is the preferred one (fix round 1, finding 2): the words typed
-  // there make rows again, and a preferred one would take the focus out of the field as it is made.
+  // Add indicator's field is its first focus (its box is the preferred view, task 11c); a row the
+  // panel gives the focus back to wins. While the field has the focus no row is the preferred one
+  // (fix round 1, finding 2): the words typed there make rows again, and a preferred one would
+  // take the focus out of the field as it is made.
   const fieldFirst = panel.kind === 'add' && top.focus === undefined
   const preferredId =
     fieldFirst || onFind
@@ -741,6 +752,7 @@ export function PaneMenu({
                     testID="pane-menu-find"
                     label={MENU_COPY.find}
                     value={find}
+                    framed
                     preferred={fieldFirst}
                     onFocus={() => {
                       listRow.current = null
@@ -1014,7 +1026,7 @@ const styles = StyleSheet.create({
   trap: { flex: 1 },
   title: { marginBottom: spacing.sm },
   body: { flexShrink: 1 },
-  // Add indicator's field, inset as the rows are (its ring is the field's own edge)
+  // Add indicator's field, inset as the rows are (its ring is its box's own edge)
   find: { paddingHorizontal: ROW_INSET, marginBottom: spacing.xs },
   none: { marginTop: spacing.sm },
   list: { flexGrow: 0, flexShrink: 1 },
