@@ -9,8 +9,12 @@
 //   passes them by (they could change nothing); Layout and Settings work all the time.
 // - Every button is a TvButton pill (task 8 fix round 1). An option or a future names its
 //   underlying, strike and side (or FUT), then its expiry (symbolLabel, task 9b), so no two
-//   contracts look the same; any other symbol ends in an ellipsis past SYMBOL_CHARS. The symbol and
-//   chart type give up width first in a full row.
+//   contracts look the same; any other symbol ends in an ellipsis past SYMBOL_CHARS.
+// - The symbol never gives up width (task 9b fix round 1): a cut there could make two contracts
+//   look the same. In a full row (a monthly BANKNIFTY option is about 323 dp) the chart type and
+//   Indicators give it up instead, their words ending in an ellipsis: the chart shows its type and
+//   the pane menu names it. Measured in Roboto, the longest option and any chart type the library
+//   has leave Layout and Settings whole on the screen (screen.test.tsx).
 // - `focus` makes one button the preferred view again (a new `n`), so it takes the focus: the
 //   Layout menu or a pane menu panel closed, or the remote's Menu key asked for the top bar. The
 //   flag is decided as the button is made (TvButton, fix round 1): a value button dimmed while the
@@ -74,7 +78,6 @@ export function TopBar({
         testID="topbar-symbol"
         label={pane === null ? TOP_COPY.symbol : symbolLabel(pane.symbol)}
         disabled={off}
-        shrink
         onFocus={onFocus}
         onPress={() => {
           if (!off && id !== null) onSymbol(id)
@@ -105,6 +108,7 @@ export function TopBar({
         testID="topbar-indicators"
         label={TOP_COPY.indicators}
         disabled={off}
+        shrink
         onFocus={onFocus}
         onPress={panel('indicators', 'indicators')}
       />

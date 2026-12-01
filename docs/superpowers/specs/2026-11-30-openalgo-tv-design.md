@@ -179,9 +179,11 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   search for that pane (task 9b); the interval, the chart type and Indicators open the pane menu's own panels for it,
   and Back gives the focus back to the button. The buttons follow the active pane (the one the focus was last on) as
   it changes. An option or a future shows what a trader needs first: its underlying, strike and CE or PE (or FUT),
-  then its expiry as the symbol writes it (`NIFTY 26000 CE 02DEC26` for NIFTY02DEC2626000CE), so the end that a cut
-  would lose is the least needed, and two contracts never look the same (task 9b); any other symbol ends in an
-  ellipsis at 16 characters. The interval is the short code the web shows (`15m`), the menu names it in words. While
+  then its expiry as the symbol writes it (`NIFTY 26000 CE 02DEC26` for NIFTY02DEC2626000CE), and two contracts never
+  look the same (task 9b); any other symbol ends in an ellipsis at 16 characters. The symbol button never gives up
+  width (task 9b fix round 1): in a full row (a monthly BANKNIFTY option, about 323 dp of the 864) the chart type and
+  Indicators give it up instead, their words ending in an ellipsis; measured in Roboto, the longest option beside any
+  of the library's chart types still leaves Layout and Settings whole on the screen. The interval is the short code the web shows (`15m`), the menu names it in words. While
   the chart loads or cannot be shown, the value buttons are dimmed and the focus passes them by (so are the chart
   tools); Layout and Settings work all the time. Milestone 3 puts Watchlist and Option chain before Layout. Its hint:
   "OK: change · Left/Right: move · Down: chart".

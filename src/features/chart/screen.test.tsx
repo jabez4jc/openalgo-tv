@@ -44,7 +44,7 @@ import {
 import { DEFAULT_CALENDARS, DEFAULT_TIMINGS, IST_OFFSET_MS } from '~/market/chart/calendar'
 import { FALLBACK_INTERVALS } from '~/market/chart/intervals'
 import { buildTheme } from '~/ui/theme'
-import { tokens } from '~/ui/tokens'
+import { type as size, tokens } from '~/ui/tokens'
 import fixture from '../../../test/fixtures/chartSync/state-reply.json'
 import grid8 from '../../../test/fixtures/chartSync/state-reply-grid8.json'
 import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
@@ -58,6 +58,7 @@ import type { Route, ScriptedReply } from '../../../test/helpers/fakeFetch'
 import { AUTH_OK } from '../../../test/helpers/fakeSocket'
 import { memoryKV } from '../../../test/helpers/memoryKV'
 import { DEVICE_NAME, endpointsFor, ORIGIN, seedSignedIn } from '../../../test/helpers/signedIn'
+import { flexRow, textWidth } from '../../../test/helpers/textWidth'
 import { ChartScreen, MENU_CLOSE_WAIT_MS } from './ChartScreen'
 import { GONE_COPY, gridHint, HINT_COPY, PANE_HINT, TIMEOUT_COPY, TOOL_COPY } from './copy'
 import { useGridStore } from './gridStore'
@@ -2785,6 +2786,125 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
         await event({ name: 'pane', pane: { ...four(0), symbol, exchange: 'NFO' } })
         expect([symbol, text('topbar-symbol')]).toEqual([symbol, label])
       }
+    })
+
+    // ── fix round 1: the symbol is never the button that gives up width (C1) ─────────────────
+    const BAR = [
+      'topbar-symbol',
+      'topbar-interval',
+      'topbar-charttype',
+      'topbar-indicators',
+      'top-layout',
+      'top-settings',
+    ]
+    /** openalgo-charts 2.7.5's chart types (chartTypeChoices, chartTypeLabel): the page's catalog. */
+    const LIBRARY_CHART_TYPES = [
+      { id: 'candlestick', name: 'Candles' },
+      { id: 'hollow-candle', name: 'Hollow candles' },
+      { id: 'volume-candle', name: 'Volume candles' },
+      { id: 'bar', name: 'Bars' },
+      { id: 'high-low', name: 'High-low' },
+      { id: 'line', name: 'Line' },
+      { id: 'line-markers', name: 'Line with markers' },
+      { id: 'step', name: 'Step line' },
+      { id: 'area', name: 'Area' },
+      { id: 'hlc-area', name: 'HLC area' },
+      { id: 'baseline', name: 'Baseline' },
+    ]
+    /**
+     * The top bar as the TV lays it out (jest lays nothing out; test/helpers/textWidth measures in
+     * Roboto at body size): each button is its words plus its padding and ring, gives up width as
+     * its style says and never goes below its padding and ring; the row is the 960 dp screen inside
+     * the safe area, less the gaps and the spacer at its least.
+     */
+    function topBarLaidOut() {
+      const boxes = BAR.map((id) => {
+        const s = look(id)
+        const edge = 2 * Number(s.paddingHorizontal) + 2 * Number(s.borderWidth)
+        return {
+          basis: textWidth(text(id), size.body) + edge,
+          shrink: Number(s.flexShrink ?? 0),
+          min: Math.max(Number(s.minWidth ?? 0), edge),
+        }
+      })
+      const bar = screen.getByTestId('chart-top-bar')
+      const kids = bar.children.map((k) => k as { props: { testID?: string; style?: unknown } })
+      const spacer = kids.find((k) => k.props.testID === undefined)
+      const spacerMin = Number(
+        (Object.assign({}, ...[spacer?.props.style].flat(9)) as Record<string, unknown>).minWidth,
+      )
+      const room =
+        960 -
+        2 * Number(look('screen').paddingHorizontal) -
+        (bar.children.length - 1) * Number(look('chart-top-bar').gap) -
+        spacerMin
+      const widths = flexRow(boxes, room)
+      const whole = BAR.filter((_, i) => (widths[i] ?? 0) >= (boxes[i]?.basis ?? 0) - 0.01)
+      return { whole, used: widths.reduce((sum, w) => sum + w, 0), room }
+    }
+
+    test('in a full row the symbol keeps its width: the chart type and Indicators give it up (C1, fix round 1)', async () => {
+      await readyOnFour('p0')
+      await event({
+        name: 'pane',
+        pane: { ...four(0), symbol: 'BANKNIFTY30DEC2656000CE', exchange: 'NFO' },
+      })
+      expect(text('topbar-symbol')).toBe('BANKNIFTY 56000 CE 30DEC26')
+      // React Native's flexShrink is 0 unless a style sets it: these keep their width
+      for (const id of ['topbar-symbol', 'topbar-interval', 'top-layout', 'top-settings']) {
+        expect([id, look(id).flexShrink ?? 0]).toEqual([id, 0])
+      }
+      for (const id of ['topbar-charttype', 'topbar-indicators']) {
+        expect([id, look(id)]).toEqual([
+          id,
+          expect.objectContaining({ flexShrink: 1, minWidth: 0 }),
+        ])
+      }
+    })
+
+    test('measured in Roboto on the 960 dp screen, the longest options stay whole beside every chart type the library has, and Layout and Settings stay on the screen (C1, fix round 1)', async () => {
+      await readyOnFour('p0', { catalog: { chartTypes: LIBRARY_CHART_TYPES, studies: [] } })
+      const LONG = [
+        ['BANKNIFTY30DEC2656000CE', 'NFO', 'BANKNIFTY 56000 CE 30DEC26'],
+        ['NIFTYNXT5030DEC2670000PE', 'NFO', 'NIFTYNXT50 70000 PE 30DEC26'],
+        ['BAJAJ-AUTO30DEC2610000CE', 'NFO', 'BAJAJ-AUTO 10000 CE 30DEC26'],
+        ['NATURALGAS26DEC26325.5CE', 'MCX', 'NATURALGAS 325.5 CE 26DEC26'],
+        // the widest any other symbol can be: 15 capital Ws and the ellipsis
+        ['WWWWWWWWWWWWWWWWWWWW', 'NSE', 'WWWWWWWWWWWWWWW…'],
+      ] as const
+      for (const [symbol, exchange, label] of LONG) {
+        for (const t of LIBRARY_CHART_TYPES) {
+          // a four-character interval, wider than any the web lists
+          const pane = { ...four(0), symbol, exchange, interval: '240m', chartType: t.id }
+          await event({ name: 'pane', pane })
+          expect([symbol, text('topbar-symbol'), text('topbar-charttype')]).toEqual([
+            symbol,
+            label,
+            t.name,
+          ])
+          const { whole, used, room } = topBarLaidOut()
+          expect([symbol, t.id, whole]).toEqual([
+            symbol,
+            t.id,
+            expect.arrayContaining([
+              'topbar-symbol',
+              'topbar-interval',
+              'top-layout',
+              'top-settings',
+            ]),
+          ])
+          expect([symbol, t.id, used <= room + 0.01]).toEqual([symbol, t.id, true])
+        }
+      }
+      // a weekly NIFTY option at Candles and 15m: every word whole, nothing gives up width
+      await event({
+        name: 'pane',
+        pane: { ...four(0), symbol: 'NIFTY02DEC2626000CE', exchange: 'NFO', interval: '15m' },
+      })
+      const weekly = topBarLaidOut()
+      expect(weekly.whole).toEqual(BAR)
+      // the room the six buttons share: 960 dp less the safe area, six gaps and the spacer
+      expect(weekly.room).toBe(960 - 2 * 48 - 6 * 8 - 8)
     })
 
     test("Sync now on the sync line is a pill as the top bar's buttons are, inside the line, which lies over the chart (C2)", async () => {
