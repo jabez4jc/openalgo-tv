@@ -1,6 +1,7 @@
 // Sign out of this TV (design 5.5, device sign-in design 12.4): the device is signed out on
 // OpenAlgo first, then its tokens and marker are deleted whether or not the server answered, and
-// chart sync's files go. The profile stays, so the server step pre-fills its address for the next
+// chart sync's files go, and the TV's desk with them (task 10: no chart setup of this account is
+// left for the next). The profile stays, so the server step pre-fills its address for the next
 // sign-in (server.tsx).
 //
 // Ruling M2-R5: the revoke goes through the running services' own session, as the phone's
@@ -28,7 +29,8 @@ export async function signOut(
     s.signOut.stay()
     throw e
   }
-  // Chart sync's copy and module cache (chart sync design 7.4): both folders and the record.
+  // Chart sync's copy and module cache (chart sync design 7.4): both folders and the record, and
+  // the TV's own changes to the chart (its desk, task 10).
   await s.chartSync.forget().catch((e: unknown) => {
     log.warn('account', 'the chart sync files were not deleted', e)
   })

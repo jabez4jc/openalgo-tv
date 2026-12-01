@@ -7,13 +7,17 @@ import ChartRoute from '~/app/(app)/index'
 import SettingsRoute from '~/app/(app)/settings'
 import { SIGNED_OUT_NOTICE_KEY } from '~/core/auth/notice'
 import { createTokenStore } from '~/core/auth/tokenStore'
+import { ChartSyncContext } from '~/core/chartsync/contract'
 import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
 import { PingSchema } from '~/core/http/schemas'
 import { useConnection } from '~/core/services/connection'
 import { PlatformProvider, type Services } from '~/core/services/services'
 import { AccountProvider, SignedInProvider, useSignedInState } from '~/features/account/context'
-import { SETTINGS_COPY } from '~/features/account/copy'
+import { SETTINGS_COPY, SETTINGS_HINT } from '~/features/account/copy'
+import { EMPTY_GRID, useGridStore } from '~/features/chart/gridStore'
+import { TV_DESK_NAME } from '~/features/chart/tvDesk'
 import { expectLog, keepExpectedLogs } from './helpers/consoleLogs'
+import { type FakeChartSync, fakeChartSync } from './helpers/fakeChartSync'
 import { AUTH_OK } from './helpers/fakeSocket'
 import { DEVICE_NAME, seedSignedIn } from './helpers/signedIn'
 
@@ -86,6 +90,7 @@ beforeEach(async () => {
   keepExpectedLogs({ info: /\[(http|ws|device|chart)\]/, debug: /\[ws\]/ })
   await AsyncStorage.clear()
   usePrefs.setState({ ...PREFS_DEFAULTS })
+  useGridStore.setState({ ...EMPTY_GRID, pick: null })
 })
 afterEach(() => jest.restoreAllMocks())
 
@@ -470,6 +475,139 @@ describe('Settings', () => {
     expect(await screen.findByTestId('settings-error')).toHaveTextContent(SETTINGS_COPY.failed)
     expect(mockReplace).not.toHaveBeenCalled()
     await act(async () => {})
+  })
+})
+
+describe("Settings: the chart's setup from OpenAlgo web (task 10, ruling M2-R18)", () => {
+  /** Settings in the app group, over a chart sync the test drives. */
+  async function settingsOver(sync: FakeChartSync) {
+    const s = await seedSignedIn()
+    await inAppGroup(s, () => (
+      <ChartSyncContext.Provider value={sync}>
+        <SettingsRoute />
+      </ChartSyncContext.Provider>
+    ))
+    return s
+  }
+  const textOf = (id: string) => {
+    const walk = (n: unknown): string =>
+      typeof n === 'string'
+        ? n
+        : ((n as { children?: unknown[] }).children ?? []).map(walk).join('')
+    return walk(screen.getByTestId(id))
+  }
+
+  test('Chart setup says where the chart setup comes from and when it synced; Sync now calls syncNow and reads Syncing… until it settles', async () => {
+    const at = Date.now() - 60_000
+    const sync = fakeChartSync({ status: { kind: 'synced', asOf: null }, syncedAt: at })
+    let release = () => {}
+    sync.syncNow = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        }),
+    )
+    await settingsOver(sync)
+    expect(textOf('settings-chart-setup')).toBe('Chart setup comes from OpenAlgo web')
+    expect(textOf('settings-chart-when')).toBe(SETTINGS_COPY.syncedAt(at, Date.now()))
+    expect(textOf('settings-sync-now')).toBe('Sync now')
+    // a pill, as the chart's buttons are
+    const pill = Object.assign({}, ...[screen.getByTestId('settings-sync-now').props.style].flat(9))
+    expect(pill).toMatchObject({ borderRadius: 999, borderWidth: 3 })
+    await fireEvent.press(screen.getByTestId('settings-sync-now'))
+    expect(sync.syncNow).toHaveBeenCalledTimes(1)
+    expect(textOf('settings-sync-now')).toBe('Syncing…')
+    expect(SETTINGS_COPY.syncing).toBe('Syncing\u2026')
+    // a second press while it runs starts nothing more
+    await fireEvent.press(screen.getByTestId('settings-sync-now'))
+    expect(sync.syncNow).toHaveBeenCalledTimes(1)
+    await act(async () => release())
+    expect(textOf('settings-sync-now')).toBe('Sync now')
+  })
+
+  test('Sync now is absent when chart sync is off, and for a device without Charts', async () => {
+    // the fake OpenAlgo names no chart sync: the real controller is off
+    const s = await seedSignedIn()
+    const app = await inAppGroup(s, () => <SettingsRoute />)
+    expect(screen.queryByTestId('settings-sync-now')).toBeNull()
+    expect(screen.queryByTestId('settings-chart-setup')).toBeNull()
+    await app.unmount()
+    const noScope = fakeChartSync({ status: { kind: 'no_scope', message: null } })
+    await settingsOver(noScope)
+    expect(textOf('settings-chart-setup')).toBe(
+      'This device was not allowed to read charts. Sign it out and sign it in again with Charts ticked.',
+    )
+    expect(screen.queryByTestId('settings-sync-now')).toBeNull()
+  })
+
+  test("the left-out list shows rsi_div (could not be compiled) on p0 and 'Showing 4 of the 8 charts…', and the drawings that stayed on the web", async () => {
+    useGridStore.setState({
+      panes: {
+        p0: {
+          id: 'p0',
+          symbol: 'NIFTY',
+          exchange: 'NSE_INDEX',
+          interval: '5m',
+          chartType: 'candlestick',
+          studies: [],
+          status: 'ready',
+        },
+      },
+      order: ['p0'],
+      dropped: [{ id: 'rsi_div', reason: 'script_error', pane: 'p0' }],
+    })
+    const sync = fakeChartSync({
+      report: { drawingsLeftOnWeb: 3, skippedModules: [], panesOnWeb: 8, panesShown: 4 },
+    })
+    await settingsOver(sync)
+    expect(textOf('settings-left-out-title')).toBe('Left out on this TV')
+    expect(
+      screen.getAllByTestId(/^settings-left-out-\d+$/).map((n) => textOf(n.props.testID)),
+    ).toEqual([
+      'rsi_div (could not be compiled) on NIFTY',
+      'Showing 4 of the 8 charts in your OpenAlgo web layout',
+      'Drawings on 3 instruments stayed on OpenAlgo web.',
+    ])
+  })
+
+  test("with the TV's changes on screen, Chart setup says what they were made over; a newer web setup says to Sync now", async () => {
+    const at = Date.now() - 3_600_000
+    const sync = fakeChartSync({
+      status: { kind: 'changed' },
+      syncedAt: Date.now(),
+      tv: { revision: 7, storeId: 'store-1', at },
+    })
+    await settingsOver(sync)
+    expect(textOf('settings-chart-setup')).toBe(
+      'Chart setup changed on OpenAlgo web. Select Sync now to see it.',
+    )
+    expect(textOf('settings-chart-when')).toBe(SETTINGS_COPY.tvChanges(at, Date.now()))
+    expect(screen.queryByTestId('settings-left-out-title')).toBeNull()
+  })
+
+  test('the hint line says what the keys do where the focus is', async () => {
+    await settingsOver(fakeChartSync())
+    expect(textOf('settings-hint')).toBe(SETTINGS_HINT.theme)
+    await fireEvent(screen.getByTestId('settings-sync-now'), 'focus')
+    expect(textOf('settings-hint')).toBe(SETTINGS_HINT.syncNow)
+    await fireEvent(screen.getByTestId('settings-sign-out'), 'focus')
+    expect(textOf('settings-hint')).toBe(SETTINGS_HINT.signOut)
+    await fireEvent.press(screen.getByTestId('settings-sign-out'))
+    await fireEvent(screen.getByTestId('settings-cancel'), 'focus')
+    expect(textOf('settings-hint')).toBe(SETTINGS_HINT.cancel)
+    await fireEvent(screen.getByTestId('settings-confirm-sign-out'), 'focus')
+    expect(textOf('settings-hint')).toBe(SETTINGS_HINT.confirm)
+    for (const line of Object.values(SETTINGS_HINT)) expect(line).toMatch(/Back: /)
+  })
+
+  test("Sign out deletes this profile's TV desk", async () => {
+    const s = await seedSignedIn()
+    const key = `oa.${s.profile.id}.${TV_DESK_NAME}`
+    await s.kv.set(key, JSON.stringify({ v: 1, signIn: s.profile.auth.signedInAt }))
+    await inAppGroup(s, () => <SettingsRoute />)
+    await signOutConfirmed()
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/server'))
+    expect(await s.kv.get(key)).toBeNull()
   })
 })
 

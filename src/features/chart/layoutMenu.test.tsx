@@ -40,7 +40,7 @@ const CRUDE_ROWS = [
 
 let chartSync: FakeChartSync
 let posted: GridCommand[]
-let controls: GridControls & { post: jest.Mock; reload: jest.Mock }
+let controls: GridControls & { post: jest.Mock; reload: jest.Mock; webLayout: jest.Mock }
 let search: jest.Mock
 let onClose: jest.Mock
 let backs: Array<() => boolean | null | undefined>
@@ -107,6 +107,9 @@ beforeEach(() => {
     reload: jest.fn(),
     redraw: jest.fn(),
     ready: true,
+    markTvChange: () => chartSync.markTvChange(),
+    syncNow: () => chartSync.syncNow(),
+    webLayout: jest.fn(),
   }
   search = jest.fn(async () => CRUDE_ROWS)
   onClose = jest.fn()
@@ -243,12 +246,11 @@ test('Web layout restores the projection', async () => {
   expect(screen.getByTestId('layout-current-2x2')).toBeTruthy()
   expect(screen.getByTestId('layout-2x2').props.hasTVPreferredFocus).toBe(true)
   await press('layout-web')
-  // the page is built again over the web's setup, under the same epoch: no command, no TV
-  // change (the web layout is not one), and the TV's changes are declared gone
-  expect(controls.reload).toHaveBeenCalledTimes(1)
+  // the page is built again over the web's setup, under the same epoch, and the TV's changes and
+  // its desk go (the page's webLayout, task 10): no command, no TV change
+  expect(controls.webLayout).toHaveBeenCalledTimes(1)
   expect(posted).toEqual([])
   expect(chartSync.tvChanges).toBe(0)
-  expect(chartSync.tvClears).toBe(1)
   expect(onClose).toHaveBeenCalledTimes(1)
 })
 
@@ -261,6 +263,7 @@ test('a pick before the chart is ready closes the menu and changes nothing', asy
   expect(onClose).toHaveBeenCalledTimes(2)
   expect(posted).toEqual([])
   expect(controls.reload).not.toHaveBeenCalled()
+  expect(controls.webLayout).not.toHaveBeenCalled()
   expect(search).not.toHaveBeenCalled()
   expect(chartSync.tvChanges).toBe(0)
   expect(chartSync.tvClears).toBe(0)
@@ -329,6 +332,7 @@ test('the layout on screen again closes the menu and changes nothing', async () 
   await open()
   await press('layout-web')
   expect(controls.reload).not.toHaveBeenCalled()
+  expect(controls.webLayout).not.toHaveBeenCalled()
   expect(posted).toEqual([])
   expect(onClose).toHaveBeenCalledTimes(1)
 })

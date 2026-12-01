@@ -43,6 +43,13 @@ export const MODULE_FETCHES_AT_ONCE = 4
  */
 export const TV_MAX_PANES = 4
 
+/**
+ * The TV's desk's name in the profile's storage (`oa.<profile id>.chartTvDesk`, task 10): what the
+ * TV changed on the grid, kept across app opens (features/chart/tvDesk.ts). Chart sync's `forget`
+ * deletes it with its own files at sign-out.
+ */
+export const TV_DESK_NAME = 'chartTvDesk'
+
 export type ModuleKind = 'indicator' | 'openscript'
 
 /**
@@ -102,16 +109,36 @@ export type ChartSyncReport = {
   panesShown: number
 }
 
+/**
+ * The web setup a grid page is built from, and so what the TV's own changes on it are made over
+ * (task 10, ruling M2-R12): its revision and store, and when the TV applied it.
+ */
+export type DeskBase = {
+  /** Its revision; 0 for none (nothing saved on the web, or no setup from chart sync at all). */
+  revision: number
+  /** The store that names it with its revision; null for none. */
+  storeId: string | null
+  /** When the TV applied it (or read revision 0), on the wall clock; null when not known. */
+  at: number | null
+}
+
 /** A snapshot: the same object until something changes (useSyncExternalStore). */
 export type ChartSyncState = {
   status: ChartSyncStatus
   report: ChartSyncReport
   /**
    * The apply count (design 10.1). The chart screen keys its page by it, so the one bump a cold
-   * or long open (or Sync now) makes rebuilds the page once over the web's setup, and the TV's
-   * changes go.
+   * or long open (or Sync now) makes builds the page once again: over the web's setup, or over the
+   * TV's desk when the TV keeps its changes (task 10).
    */
   epoch: number
+  /** When the server last answered with the setup the TV has (a 200 or a 304); null for never. */
+  syncedAt: number | null
+  /**
+   * The grid shows the TV's own changes, made over this web setup (markTvChange); null while it
+   * shows the web's setup as it is. A web revision newer than it is `changed`.
+   */
+  tv: DeskBase | null
 }
 
 /**
@@ -133,9 +160,15 @@ export type GridProjection = {
 /**
  * What the grid page is built from, chart sync's part. `setup.customJs` is always false and
  * `setup.modules.indicators` always empty; `setup.settings` is null (each pane's are in
- * `grid.settings`).
+ * `grid.settings`). `base` names the web setup it is (task 10): a TV change on that page is made
+ * over it.
  */
-export type GridPrepared = { epoch: number; setup: ChartSetupInit; grid: GridProjection }
+export type GridPrepared = {
+  epoch: number
+  setup: ChartSetupInit
+  grid: GridProjection
+  base: DeskBase
+}
 
 /**
  * Chart sync while an app group runs (the services container implements and provides it). The
@@ -154,18 +187,23 @@ export type ChartSync = {
   /** Held by the chart screen while a grid page is mounted; call the result when it unmounts. */
   chartMounted(): () => void
   /**
-   * The TV changed what the grid shows (a layout, a symbol, an interval): a newer revision a late
-   * fetch finds is then held as `changed` rather than applied over it, until Sync now or the next
-   * open.
+   * The grid shows the TV's own changes (a layout, a symbol, an interval, a study), made over the
+   * web setup `base` (the page's; without one, the applied setup, or the base already held). A
+   * newer revision a late fetch finds is then held rather than applied over it, and a web
+   * revision newer than the base is `changed`, until Sync now (task 10: the TV keeps its changes
+   * across app opens, ruling M2-R12; a page built from the TV's desk says so again).
    */
-  markTvChange(): void
+  markTvChange(base?: DeskBase): void
   /**
-   * The grid shows the web's applied setup again with none of the TV's changes (the Layout menu's
-   * Web layout, an app open the epoch did not mark): a newer revision is applied again as if the TV
-   * had changed nothing.
+   * The grid shows the web's setup with none of the TV's changes (a page built over it, the
+   * Layout menu's Web layout, Sync now): a newer revision is applied again as if the TV had
+   * changed nothing.
    */
   clearTvChange(): void
-  /** Settings' and the pane menu's Sync now: an open like a long one; resolves when it ends. */
+  /**
+   * Settings', the sync line's and the pane menu's Sync now: the TV's changes go, and an open like
+   * a long one; resolves when it ends.
+   */
   syncNow(): Promise<void>
   /**
    * A module's text, read from the cache and hashed again (design 7.3): only an OpenScript hash the

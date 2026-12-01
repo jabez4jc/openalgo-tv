@@ -44,6 +44,16 @@
 // - The lists inset their rows (ROW_INSET), so the focus ring's 1.05 grow is never cut.
 // - A change the page refuses says "Could not change <thing>" on one line (changes.ts).
 // - Symbol opens the search with the pane's id encoded (`onSearch`, or the router).
+//
+// Task 10 (carried from task 9b's review, design 5.0):
+// - C2: an option or a future never looks like another: the title and the Symbol value say it as
+//   the top bar does (symbolLabel: strike, side and a compact expiry), and both may take two lines.
+// - C3: the hint on a number or a choice offers "OK: apply" only once something on the panel
+//   changed; until then OK does nothing there.
+// - C4: a setting its study turns off dims what it says, never its focus ring.
+// - C7: a colour's swatch has an outline that reads at 3 m in both themes (Black, White).
+// - A change the TV made and Sync now go through the page (GridControls), which keeps the TV's
+//   desk (tvDesk.ts): Sync now lets the TV's changes go and builds the chart over the web's setup.
 import { useRouter } from 'expo-router'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
@@ -55,8 +65,6 @@ import {
   useTVEventHandler,
   View,
 } from 'react-native'
-import { useChartSync } from '~/core/chartsync/contract'
-import { log } from '~/core/log/logger'
 import type {
   Catalog,
   GridCommand,
@@ -178,7 +186,6 @@ export function PaneMenu({
   const { c } = useTheme()
   const router = useRouter()
   const controls = useGridControls()
-  const sync = useChartSync()
   const info = useGridStore((s) => s.panes[pane] ?? null)
   const catalog = useGridStore((s) => s.catalog)
   const order = useGridStore((s) => s.order)
@@ -252,7 +259,7 @@ export function PaneMenu({
     onClose()
     if (controls === null || !controls.ready) return
     controls.post(c)
-    whenShown(c.pane, shows, () => sync?.markTvChange(), thing)
+    whenShown(c.pane, shows, controls.markTvChange, thing)
   }
   /** A command that is no change of the setup: posted, and the menu closes. */
   const run = (c: GridCommand) => {
@@ -340,6 +347,8 @@ export function PaneMenu({
   // The hint line: what the keys do where the focus is here.
   const focusedInput = panel.kind === 'settings' ? inputs.find((i) => i.key === row) : undefined
   const [onButton, setOnButton] = useState<'apply' | 'back' | null>(null)
+  /** Something on the settings panel changed: OK on a number or a choice applies it (C3). */
+  const toApply = study !== null && Object.keys(patch()).length > 0
   const hint =
     panel.kind === 'root'
       ? HINT_COPY.menu
@@ -355,7 +364,9 @@ export function PaneMenu({
                 ? HINT_COPY.toggle
                 : focusedInput.kind === 'color'
                   ? HINT_COPY.colour
-                  : HINT_COPY.stepper
+                  : toApply
+                    ? HINT_COPY.stepperApply
+                    : HINT_COPY.stepper
   const hinted = useRef(onHint)
   hinted.current = onHint
   useEffect(() => hinted.current?.(hint), [hint])
@@ -373,6 +384,8 @@ export function PaneMenu({
           id: 'pane-menu-symbol',
           label: MENU_COPY.symbol,
           value: symbolLabel(info.symbol),
+          // an option's strike, side and expiry stay whole: two lines when one is too few (C2)
+          wrap: true,
           onPress: () => {
             onClose()
             if (onSearch !== undefined) onSearch(pane)
@@ -417,7 +430,7 @@ export function PaneMenu({
           label: MENU_COPY.syncNow,
           onPress: () => {
             onClose()
-            sync?.syncNow().catch((e: unknown) => log.warn('chart', 'Sync now failed', e))
+            void controls?.syncNow()
           },
         },
       )
@@ -579,7 +592,7 @@ export function PaneMenu({
         trapFocusRight
         style={styles.trap}
       >
-        <Text testID="pane-menu-title" variant="heading" numberOfLines={1} style={styles.title}>
+        <Text testID="pane-menu-title" variant="heading" numberOfLines={2} style={styles.title}>
           {title}
         </Text>
         <View key={panelKey} testID="pane-menu-panel" collapsable={false} style={styles.body}>
@@ -639,6 +652,8 @@ type MenuItem = {
   prefer?: boolean
   /** A colour's own colour, beside its name. */
   swatch?: string
+  /** Its value may take two lines rather than be cut (the Symbol, C2). */
+  wrap?: boolean
   onPress: () => void
 }
 
@@ -651,7 +666,12 @@ function MenuRow({ item, preferred }: { item: MenuItem; preferred: boolean }) {
       {MENU_COPY.current}
     </Text>
   ) : item.value !== undefined ? (
-    <Text tone="muted" numberOfLines={1} style={styles.value}>
+    <Text
+      testID={`${item.id}-value`}
+      tone="muted"
+      numberOfLines={item.wrap ? 2 : 1}
+      style={[styles.value, item.wrap ? styles.wide : null]}
+    >
       {item.value}
     </Text>
   ) : null
@@ -659,7 +679,13 @@ function MenuRow({ item, preferred }: { item: MenuItem; preferred: boolean }) {
     <Focusable testID={item.id} preferred={pref} onPress={item.onPress} style={styles.item}>
       <View style={styles.row}>
         {item.swatch === undefined ? null : (
-          <View style={[styles.swatch, { backgroundColor: item.swatch, borderColor: c.border }]} />
+          <View
+            testID={`swatch-${item.id}`}
+            style={[
+              styles.swatch,
+              { backgroundColor: item.swatch, borderColor: c.mutedForeground },
+            ]}
+          />
         )}
         <Text numberOfLines={1} style={styles.label}>
           {item.label}
@@ -708,9 +734,10 @@ function SettingsPanel({
               preferred={id === first}
               onFocus={() => onRow(i.key)}
               onPress={() => onPressRow(i)}
-              style={[styles.item, on ? null : styles.off]}
+              style={styles.item}
             >
-              <View style={styles.row}>
+              {/* an inactive setting dims what it says; its focus ring stays whole (C4) */}
+              <View testID={`content-${id}`} style={[styles.row, on ? null : styles.off]}>
                 <Text numberOfLines={1} style={styles.label}>
                   {i.label}
                 </Text>
@@ -796,7 +823,10 @@ function Control({ input, value }: { input: StudyInput; value: StudySettings[str
         <View style={styles.control}>
           <View
             testID={`study-swatch-${key}`}
-            style={[styles.swatch, { backgroundColor: String(value), borderColor: c.border }]}
+            style={[
+              styles.swatch,
+              { backgroundColor: String(value), borderColor: c.mutedForeground },
+            ]}
           />
           {words}
         </View>
@@ -853,6 +883,9 @@ const styles = StyleSheet.create({
   },
   label: { flex: 1 },
   value: { flexShrink: 1, maxWidth: 160, textAlign: 'right' },
-  swatch: { width: 20, height: 20, borderRadius: 10, borderWidth: 1 },
+  // the Symbol's value: room for an option's label, on two lines at most (C2)
+  wide: { maxWidth: 220 },
+  // an outline in the muted foreground reads at 3 m around Black and White in both themes (C7)
+  swatch: { width: 20, height: 20, borderRadius: 10, borderWidth: 2 },
   buttons: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.md },
 })

@@ -10,6 +10,7 @@ import type {
   ChartSyncReport,
   ChartSyncState,
   ChartSyncStatus,
+  DeskBase,
   GridPrepared,
   GridProjection,
   ModuleKind,
@@ -29,9 +30,15 @@ export function fakeSetup(o: Partial<ChartSetupInit> = {}): ChartSetupInit {
   }
 }
 
+/** The web setup a fake page is built from: the setup's revision, in one store, applied at `at`. */
+export function fakeBase(revision = 7, at: number | null = null): DeskBase {
+  return { revision, storeId: 'store-1', at }
+}
+
 /** What prepareGrid answers for `grid` at `epoch` (the setup's epoch is the same). */
 export function fakePrepared(grid: GridProjection, epoch = 1, setup: Partial<ChartSetupInit> = {}) {
-  return { epoch, setup: fakeSetup({ ...setup, epoch }), grid } satisfies GridPrepared
+  const s = fakeSetup({ ...setup, epoch })
+  return { epoch, setup: s, grid, base: fakeBase(s.revision) } satisfies GridPrepared
 }
 
 const NO_REPORT: ChartSyncReport = {
@@ -41,9 +48,17 @@ const NO_REPORT: ChartSyncReport = {
   panesShown: 0,
 }
 
+type StatePatch = {
+  status?: ChartSyncStatus
+  report?: ChartSyncReport
+  epoch?: number
+  syncedAt?: number | null
+  tv?: DeskBase | null
+}
+
 export type FakeChartSync = ChartSync & {
   /** Replaces part of the state, as an open or an apply would, and tells the subscribers. */
-  set(p: { status?: ChartSyncStatus; report?: ChartSyncReport; epoch?: number }): void
+  set(p: StatePatch): void
   /** What `prepareGrid` answers: an answer or null at once, or `'gate'` to wait for `open()`. */
   answer: GridPrepared | null | 'gate'
   /** Answers the prepareGrid calls that wait (`answer: 'gate'`). */
@@ -53,6 +68,8 @@ export type FakeChartSync = ChartSync & {
   /** The chartMounted holds now. */
   mounted(): number
   tvChanges: number
+  /** The base each markTvChange named (undefined: none named). */
+  tvBases: Array<DeskBase | undefined>
   /** How often the TV's changes were declared gone (clearTvChange). */
   tvClears: number
   /** The modules readModule serves, by kind and hash. */
@@ -63,13 +80,13 @@ export type FakeChartSync = ChartSync & {
   factsCalls: { q: { symbol: string; exchange: string }; signal: AbortSignal }[]
 }
 
-export function fakeChartSync(
-  o: { status?: ChartSyncStatus; report?: ChartSyncReport; epoch?: number } = {},
-): FakeChartSync {
+export function fakeChartSync(o: StatePatch = {}): FakeChartSync {
   let state: ChartSyncState = {
     status: o.status ?? { kind: 'synced', asOf: null },
     report: o.report ?? NO_REPORT,
     epoch: o.epoch ?? 1,
+    syncedAt: o.syncedAt ?? null,
+    tv: o.tv ?? null,
   }
   const listeners = new Set<() => void>()
   const waiting: Array<(a: GridPrepared | null) => void> = []
@@ -108,8 +125,10 @@ export function fakeChartSync(
       }
     },
     tvChanges: 0,
-    markTvChange() {
+    tvBases: [],
+    markTvChange(base) {
       fake.tvChanges++
+      fake.tvBases.push(base)
     },
     tvClears: 0,
     clearTvChange() {

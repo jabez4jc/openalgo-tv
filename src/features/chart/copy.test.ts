@@ -1,40 +1,142 @@
 // The top bar's symbol (task 9b, carried from task 9a's review, design 5.0): an option or a future
-// says its underlying first, then its strike and CE or PE (or FUT), then its expiry as the symbol
-// writes it, so what a trader needs is never the part cut off, and two contracts never look the
-// same. Any other symbol is shown whole up to 16 characters.
-import { SYMBOL_CHARS, symbolLabel } from './copy'
+// says its underlying first, then its strike and CE or PE (or FUT), then its expiry, so what a
+// trader needs is never the part cut off, and two contracts never look the same. Task 10 (C2): the
+// expiry is compact, "2 Dec", with the year only when it is not within the next twelve months. Any
+// other symbol is shown whole up to 16 characters. And the words Settings says of chart sync (task
+// 10): the phone's sentences, with "phone" changed to "TV".
+import type { ChartSyncStatus } from '~/core/chartsync/contract'
+import { droppedLine, SYMBOL_CHARS, statusLine, symbolLabel } from './copy'
+
+/** Tuesday 1 December 2026, 09:30 IST. */
+const NOW = Date.UTC(2026, 11, 1, 4, 0)
 
 test.each([
-  ['NIFTY02DEC2626000CE', 'NIFTY 26000 CE 02DEC26'],
-  ['NIFTY02DEC2626000PE', 'NIFTY 26000 PE 02DEC26'],
-  ['BANKNIFTY30DEC2656000CE', 'BANKNIFTY 56000 CE 30DEC26'],
-  ['NIFTY29DEC26FUT', 'NIFTY FUT 29DEC26'],
-  ['BANKNIFTY29DEC26FUT', 'BANKNIFTY FUT 29DEC26'],
-  ['CRUDEOIL18DEC26FUT', 'CRUDEOIL FUT 18DEC26'],
-  ['CRUDEOIL17DEC265200CE', 'CRUDEOIL 5200 CE 17DEC26'],
+  ['NIFTY02DEC2626000CE', 'NIFTY 26000 CE 2 Dec'],
+  ['NIFTY02DEC2626000PE', 'NIFTY 26000 PE 2 Dec'],
+  ['BANKNIFTY30DEC2656000CE', 'BANKNIFTY 56000 CE 30 Dec'],
+  ['NIFTY29DEC26FUT', 'NIFTY FUT 29 Dec'],
+  ['BANKNIFTY29DEC26FUT', 'BANKNIFTY FUT 29 Dec'],
+  ['CRUDEOIL18DEC26FUT', 'CRUDEOIL FUT 18 Dec'],
+  ['CRUDEOIL17DEC265200CE', 'CRUDEOIL 5200 CE 17 Dec'],
+  // next year, within twelve months: no year
+  ['NIFTY26JAN27FUT', 'NIFTY FUT 26 Jan'],
+  ['NIFTY30NOV2726000CE', 'NIFTY 26000 CE 30 Nov'],
+  // twelve months or more away, or past: the year too
+  ['NIFTY01DEC2726000CE', 'NIFTY 26000 CE 1 Dec 2027'],
+  ['NIFTY29DEC27FUT', 'NIFTY FUT 29 Dec 2027'],
+  ['NIFTY24NOV2626000CE', 'NIFTY 26000 CE 24 Nov 2026'],
+  // today's expiry is this year's
+  ['NIFTY01DEC2626000CE', 'NIFTY 26000 CE 1 Dec'],
   // an underlying that ends in digits, and a strike with a fraction
-  ['NIFTYNXT5029DEC26FUT', 'NIFTYNXT50 FUT 29DEC26'],
-  ['USDINR29DEC2683.25CE', 'USDINR 83.25 CE 29DEC26'],
+  ['NIFTYNXT5029DEC26FUT', 'NIFTYNXT50 FUT 29 Dec'],
+  ['USDINR29DEC2683.25CE', 'USDINR 83.25 CE 29 Dec'],
   // not a derivative: as it is, or cut at 16 characters
   ['RELIANCE', 'RELIANCE'],
   ['NIFTY', 'NIFTY'],
   ['M&M', 'M&M'],
   ['AVERYLONGCOMPANYNAME', 'AVERYLONGCOMPAN…'],
+  // a day that is no date is not an expiry: the symbol as it is
+  ['NIFTY45DEC26FUT', 'NIFTY45DEC26FUT'],
 ])('%s shows as %s', (symbol, label) => {
-  expect(symbolLabel(symbol)).toBe(label)
+  expect(symbolLabel(symbol, NOW)).toBe(label)
 })
 
-test('two different options never look the same: another expiry, strike or side is another label', () => {
-  const options = [
+test('two different derivatives never look the same: another expiry, year, strike or side is another label', () => {
+  const contracts = [
     'NIFTY02DEC2626000CE',
     'NIFTY09DEC2626000CE',
     'NIFTY02DEC2626000PE',
     'NIFTY02DEC2626050CE',
     'NIFTY02DEC2726000CE',
+    'NIFTY02DEC2826000CE',
+    'NIFTY01DEC2626000CE',
+    'NIFTY01DEC2726000CE',
+    'NIFTY30NOV2626000CE',
+    'NIFTY30NOV2726000CE',
+    'NIFTY29DEC26FUT',
+    'NIFTY29DEC27FUT',
   ]
-  expect(new Set(options.map(symbolLabel)).size).toBe(options.length)
+  expect(new Set(contracts.map((c) => symbolLabel(c, NOW))).size).toBe(contracts.length)
 })
 
 test('a plain symbol over the limit still ends in an ellipsis at the limit', () => {
-  expect(symbolLabel('ABCDEFGHIJKLMNOPQRST')).toHaveLength(SYMBOL_CHARS)
+  expect(symbolLabel('ABCDEFGHIJKLMNOPQRST', NOW)).toHaveLength(SYMBOL_CHARS)
+})
+
+test("each status in words, as the phone says it with 'TV' for 'phone'; none when chart sync is off", () => {
+  const cases: Array<[ChartSyncStatus | null, string | null]> = [
+    [null, null],
+    [{ kind: 'off' }, null],
+    [{ kind: 'synced', asOf: null }, 'Chart setup comes from OpenAlgo web'],
+    [
+      { kind: 'synced', asOf: Date.UTC(2026, 10, 28, 11, 12) },
+      'Chart setup comes from OpenAlgo web, as fetched on 28 Nov at 4:42 pm',
+    ],
+    [
+      { kind: 'waiting', failed: true },
+      'Chart setup from OpenAlgo web will appear when OpenAlgo can be reached',
+    ],
+    [{ kind: 'empty' }, 'Open the chart on OpenAlgo web once to bring its setup here'],
+    [{ kind: 'changed' }, 'Chart setup changed on OpenAlgo web. Select Sync now to see it.'],
+    [
+      { kind: 'no_scope', message: null },
+      'This device was not allowed to read charts. Sign it out and sign it in again with Charts ticked.',
+    ],
+    [{ kind: 'no_scope', message: "The server's own words." }, "The server's own words."],
+    [{ kind: 'update_app' }, 'Update the app to use your chart setup from OpenAlgo web'],
+  ]
+  for (const [status, line] of cases) expect([status, statusLine(status)]).toEqual([status, line])
+})
+
+test("a study the TV left out, as the phone's sheet says it, with 'on this TV' for 'on this phone'", () => {
+  const pane = 'p0'
+  expect(droppedLine({ id: 'rsi_div', reason: 'script_error', pane })).toBe(
+    'rsi_div (could not be compiled)',
+  )
+  expect(droppedLine({ id: 'x', reason: 'unknown_study', pane })).toBe('x (needs a newer app)')
+  expect(droppedLine({ id: 'x', reason: 'module_failed', pane })).toBe(
+    'x (the indicator could not be loaded)',
+  )
+  expect(droppedLine({ id: 'x', reason: 'module_not_loaded', pane, file: 'vwap.js' })).toBe(
+    'x (comes from your indicator vwap.js, which this TV does not run)',
+  )
+  expect(droppedLine({ id: 'x', reason: 'module_not_loaded', pane })).toBe(
+    'x (comes from your own indicator, which this TV does not run)',
+  )
+  expect(droppedLine({ id: 'x', reason: 'custom_js_off', pane })).toBe(
+    'x (not supported on this TV yet)',
+  )
+  expect(droppedLine({ id: 'x', reason: 'not_allowed', pane })).toBe(
+    'x (uses something this TV does not allow)',
+  )
+  expect(droppedLine({ id: 'x', reason: 'settings_mismatch', pane })).toBe(
+    "x (its settings do not match this TV's version)",
+  )
+  expect(droppedLine({ id: 'x', reason: 'script_newer', pane })).toBe('x (needs a newer app)')
+  // the module the server or the TV did not deliver: that reason first
+  expect(
+    droppedLine({
+      id: 'x',
+      reason: 'module_not_loaded',
+      pane,
+      file: 'oi.js',
+      skipped: { file: 'oi.js', reason: 'contains_credential', credential: 'api_key' },
+    }),
+  ).toBe('x (holds one of your saved keys or tokens, so OpenAlgo did not send it)')
+  expect(
+    droppedLine({
+      id: 'x',
+      reason: 'module_not_loaded',
+      pane,
+      skipped: { file: 'a.js', reason: 'not_verified' },
+    }),
+  ).toBe('x (did not arrive intact; it is fetched again next time)')
+  expect(
+    droppedLine({
+      id: 'x',
+      reason: 'custom_js_off',
+      pane,
+      skipped: { file: 'a', reason: 'other' },
+    }),
+  ).toBe('x (not supported on this TV yet)')
 })

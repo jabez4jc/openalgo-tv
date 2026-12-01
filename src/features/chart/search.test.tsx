@@ -286,8 +286,18 @@ test('no voice input: no microphone, and the field has the focus', async () => {
   await open()
   expect(screen.queryByTestId('search-mic')).toBeNull()
   expect(preferred('search-field')).toBe(true)
+  // nothing found yet: Down goes nowhere, so the hint does not offer it (task 10, C11)
   expect(hint()).toBe(SEARCH_HINT.field)
-  expect(SEARCH_HINT.field).toBe('Type a symbol · Down: results')
+  expect(SEARCH_HINT.field).toBe('Type a symbol · Back: return to chart')
+  await type('reli')
+  await pass(SEARCH_DEBOUNCE_MS)
+  await answered()
+  expect(hint()).toBe(SEARCH_HINT.fieldResults)
+  expect(SEARCH_HINT.fieldResults).toBe('Type a symbol · Down: results')
+  await type('zzz')
+  await pass(SEARCH_DEBOUNCE_MS)
+  await answered()
+  expect(hint()).toBe(SEARCH_HINT.field)
   // the remote's search key has nothing to start
   expect(mockVoice.keys.size).toBe(0)
 })
@@ -320,11 +330,18 @@ test('nothing heard, or voice input failing, is one line; the field keeps what i
   expect(searches()).toEqual([])
 })
 
-test("voice=1 in the route (the remote's search key on the chart) starts voice input at once; the search key here starts it again", async () => {
+test("voice=1 in the route (the remote's search key on the chart) starts voice input once the microphone has the focus; the search key here starts it again", async () => {
   mockVoice.start.mockResolvedValue(['tata'])
   await open({ voice: '1' })
+  // Google's overlay waits for the focus to be on the microphone (task 10, C10)
+  expect(mockVoice.start).not.toHaveBeenCalled()
+  await focus('search-mic')
   expect(mockVoice.start).toHaveBeenCalledTimes(1)
   await answered()
+  // the focus coming back to the microphone later starts nothing by itself
+  await focus('search-field')
+  await focus('search-mic')
+  expect(mockVoice.start).toHaveBeenCalledTimes(1)
   expect(rows()).toHaveLength(2)
   expect(mockVoice.keys.size).toBe(1)
   await act(async () => {
@@ -334,21 +351,72 @@ test("voice=1 in the route (the remote's search key on the chart) starts voice i
   expect(mockVoice.start).toHaveBeenCalledTimes(2)
 })
 
-test('the pane in the route is read decoded; the chart builds it encoded', async () => {
+test('the pane in the route is decoded once, by expo-router; the chart builds it encoded (task 10, C8)', async () => {
   expect(searchHref('p1')).toBe('/search?pane=p1')
   expect(searchHref('a b&c')).toBe('/search?pane=a%20b%26c')
   expect(searchHref('p0', true)).toBe('/search?pane=p0&voice=1')
-  expect(paneParam('a%20b%26c')).toBe('a b&c')
-  expect(paneParam('p1')).toBe('p1')
-  // a bad escape is kept as it came; none is no pane
-  expect(paneParam('%E0%A4%A')).toBe('%E0%A4%A')
+  // expo-router hands the route its parameters decoded: they are used as they come
+  expect(paneParam('a b&c')).toBe('a b&c')
+  expect(paneParam('p%41')).toBe('p%41')
+  expect(paneParam(['p1', 'p2'])).toBe('p1')
   expect(paneParam(undefined)).toBeNull()
   expect(paneParam('')).toBeNull()
   mockVoice.available = false
-  await open({ pane: 'a%20b%26c' })
+  for (const pane of ['a b&c', 'p%41']) {
+    useGridStore.setState({ pick: null })
+    // what expo-router gives the route for searchHref(pane)
+    await open({ pane })
+    await type('reli')
+    await pass(SEARCH_DEBOUNCE_MS)
+    await answered()
+    await press('search-row-NSE-RELIANCE')
+    expect(useGridStore.getState().pick?.pane).toBe(pane)
+    await cleanup()
+    if (services) disposeServices(services)
+    services = null
+  }
+})
+
+test('after Retry the focus goes to the first result, or to the field when nothing is found; never to the microphone (task 10, C1)', async () => {
+  let fail = true
+  await open({
+    routes: {
+      'POST /api/v1/search': (req) =>
+        fail ? { status: 500, body: { status: 'error', message: 'boom' } } : SEARCH(req),
+    },
+  })
+  await focus('search-field')
   await type('reli')
   await pass(SEARCH_DEBOUNCE_MS)
   await answered()
-  await press('search-row-NSE-RELIANCE')
-  expect(useGridStore.getState().pick?.pane).toBe('a b&c')
+  await focus('search-retry')
+  fail = false
+  await press('search-retry')
+  await answered()
+  // Retry is gone: the first row takes the focus it had
+  expect(rows()).toHaveLength(3)
+  expect(preferred('search-row-NSE-RELIANCE')).toBe(true)
+  expect(preferred('search-row-BSE-RELIANCE')).toBe(false)
+  // a search typed again in the field keeps the focus in the field: no row asks for it
+  await focus('search-field')
+  await type('TATA')
+  await pass(SEARCH_DEBOUNCE_MS)
+  await answered()
+  expect(rows()).toEqual(['search-row-NSE-TATAMOTORS', 'search-row-NSE-TATASTEEL'])
+  expect(preferred('search-row-NSE-TATAMOTORS')).toBe(false)
+
+  // Retry that finds nothing: the field takes the focus back
+  fail = true
+  await type('zzz')
+  await pass(SEARCH_DEBOUNCE_MS)
+  await answered()
+  await focus('search-retry')
+  const field = screen.getByTestId('search-field')
+  fail = false
+  await press('search-retry')
+  await answered()
+  expect(text('search-empty')).toBe('No symbols match zzz')
+  expect(screen.getByTestId('search-field')).not.toBe(field)
+  expect(preferred('search-field')).toBe(true)
+  expect(screen.getByTestId('search-field').props.value).toBe('zzz')
 })

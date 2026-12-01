@@ -1,6 +1,6 @@
 // The TV's own chart layouts (TV design 5.3, owner 2026-11-30): the web layout, or one of five the
 // trader picks on the TV, never more cells than the grid's cap. A picked layout is a TV change
-// that lasts until the app opens again or Sync now runs. Cells beyond the web's panes are filled
+// the TV keeps across app opens until Sync now or Web layout (task 10, ruling M2-R13). Cells beyond the web's panes are filled
 // with the web layout's remaining panes, then NIFTY, BANKNIFTY and the MCX CRUDEOIL front-month
 // future (SENSEX when the search finds none), each on the web's first pane's interval with no
 // studies. Pure: the Layout menu (LayoutMenu.tsx) does the posting and the search.

@@ -51,6 +51,14 @@
 //   with no pick gives the focus back where the search was opened from: the top bar's symbol, or
 //   the pane. Never nowhere.
 // - A change the page refused is one line over the chart's bottom edge for REFUSED_MS (C5).
+//
+// Task 10 (TV design 5.3.1; rulings M2-R12, M2-R13, M2-R18):
+// - While the chart is in front and the app is active the screen stays awake (useChartKeepAwake).
+// - The TV keeps its changes across app opens (useGridPage, tvDesk.ts): a change the TV made goes
+//   through the page (`markTvChange`), and Sync now and Web layout let the TV's desk go.
+// - Picking the symbol a pane already shows opens that pane, and is no change (C9).
+// - A quick double press on the symbol, or of the search key, opens one search (C6): a second
+//   open within SEARCH_OPEN_GUARD_MS, while the search has not come to the front, is nothing.
 import { useRouter } from 'expo-router'
 import { type JSX, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -84,6 +92,7 @@ import type { RemoteEffect } from './remote'
 import { searchHref } from './SearchScreen'
 import { SyncNote, useSyncLine } from './SyncNote'
 import { TopBar, type TopItem } from './TopBar'
+import { useChartKeepAwake } from './useChartKeepAwake'
 import { useGridPage } from './useGridPage'
 import { useRemote } from './useRemote'
 
@@ -116,6 +125,12 @@ export const MENU_CLOSE_WAIT_MS = 300
 /** How long the line that says a change was refused stays (task 9b, C5). */
 export const REFUSED_MS = 4_000
 
+/**
+ * How long a search just asked for holds off another (task 10, C6): long enough for a quick double
+ * press, short enough that a push that never brought the search to the front costs nothing.
+ */
+export const SEARCH_OPEN_GUARD_MS = 1_000
+
 /** Where the symbol search was opened from: the focus goes back there when it closes. */
 type SearchFrom = 'symbol' | 'pane'
 
@@ -139,6 +154,8 @@ export function ChartScreen(): JSX.Element {
   const { scheme, c } = useTheme()
   const page = useGridPage()
   const active = useScreenActive()
+  // a TV left on all day: no screensaver over the chart while it is in front (task 10)
+  useChartKeepAwake(active)
   /** The chart area's size in dp, which the page's cells are scaled to. */
   const [host, setHost] = useState<{ width: number; height: number } | null>(null)
   const [menu, setMenu] = useState<Menu | null>(null)
@@ -242,13 +259,22 @@ export function ChartScreen(): JSX.Element {
   // ── the symbol search (task 9b) ──
   /** The search is over the chart, opened from here; null otherwise. */
   const searchFrom = useRef<SearchFrom | null>(null)
+  /** When a search was last asked for, until the chart leaves the front for it (C6). */
+  const searchAsked = useRef(Number.NEGATIVE_INFINITY)
   const openSearch = useCallback(
     (pane: string, from: SearchFrom, voice = false) => {
+      const now = Date.now()
+      if (now - searchAsked.current < SEARCH_OPEN_GUARD_MS) return
+      searchAsked.current = now
       searchFrom.current = from
       router.push(searchHref(pane, voice))
     },
     [router],
   )
+  // the search in front: the next press opens it again once the chart is back
+  useEffect(() => {
+    if (!active) searchAsked.current = Number.NEGATIVE_INFINITY
+  }, [active])
   // The remote's search key, where the TV has voice input: the search for the active pane, voice
   // input started, while the chart is in front and ready.
   const [hasVoice] = useState(isAvailable)
@@ -265,6 +291,7 @@ export function ChartScreen(): JSX.Element {
   // A symbol picked in the search: into its pane once the chart is in front and ready.
   const pick = useGridStore((s) => s.pick)
   const post = page.post
+  const markTvChange = page.markTvChange
   useEffect(() => {
     if (pick === null || !active || !ready) return
     const s = useGridStore.getState()
@@ -273,22 +300,21 @@ export function ChartScreen(): JSX.Element {
     const pane = pick.pane !== null && s.order.includes(pick.pane) ? pick.pane : targetPane(s)
     if (pane === null) return
     const { inst } = pick
+    const shows = (p: { symbol: string; exchange: string }) =>
+      p.symbol === inst.symbol && p.exchange === inst.exchange
     if (homePane(s) !== pane) {
       s.ask(pane)
       post({ op: 'focus', pane })
     }
-    post({ op: 'symbol', pane, inst })
+    // the symbol the pane shows already: it opens, and that is no change (task 10, C9)
+    const already = s.panes[pane] !== undefined && shows(s.panes[pane])
+    if (!already) post({ op: 'symbol', pane, inst })
     if (s.order.length > 1 && s.maximized !== pane) post({ op: 'maximize', pane })
-    whenShown(
-      pane,
-      (p) => p.symbol === inst.symbol && p.exchange === inst.exchange,
-      () => sync?.markTvChange(),
-      REFUSED_COPY.symbol,
-    )
+    if (!already) whenShown(pane, shows, markTvChange, REFUSED_COPY.symbol)
     // the focus on that pane, in the grid: Back restores the grid
     leavePane()
     paneFocusBack()
-  }, [pick, active, ready, post, sync, leavePane, paneFocusBack])
+  }, [pick, active, ready, post, markTvChange, leavePane, paneFocusBack])
   // Back from the search with no pick: the focus where the search was opened from.
   const wasActive = useRef(active)
   useEffect(() => {
@@ -335,8 +361,19 @@ export function ChartScreen(): JSX.Element {
       reload: page.reload,
       redraw: page.redraw,
       ready: page.phase === 'ready',
+      markTvChange: page.markTvChange,
+      syncNow: page.syncNow,
+      webLayout: page.webLayout,
     }),
-    [page.post, page.reload, page.redraw, page.phase],
+    [
+      page.post,
+      page.reload,
+      page.redraw,
+      page.phase,
+      page.markTvChange,
+      page.syncNow,
+      page.webLayout,
+    ],
   )
   const openLayout = useCallback(() => setMenu({ kind: 'layout' }), [])
   const closeLayout = useCallback(() => {

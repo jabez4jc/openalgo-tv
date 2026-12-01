@@ -20,6 +20,8 @@ const STATE: ChartSyncState = {
   status: { kind: 'off' },
   report: { drawingsLeftOnWeb: 0, skippedModules: [], panesOnWeb: 0, panesShown: 0 },
   epoch: 0,
+  syncedAt: null,
+  tv: null,
 }
 
 /** A ChartSync whose state the test sets; every action rejects. */

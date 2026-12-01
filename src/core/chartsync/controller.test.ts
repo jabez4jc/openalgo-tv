@@ -14,7 +14,13 @@ import { clearLogs, getLogLines } from '~/core/log/logger'
 import fixture from '../../../test/fixtures/chartSync/state-reply.json'
 import grid8 from '../../../test/fixtures/chartSync/state-reply-grid8.json'
 import { memoryKV } from '../../../test/helpers/memoryKV'
-import { FETCH_IDLE_MS, LONG_BACKGROUND_MS, OPEN_WAIT_MS, TV_MAX_PANES } from './contract'
+import {
+  FETCH_IDLE_MS,
+  LONG_BACKGROUND_MS,
+  OPEN_WAIT_MS,
+  TV_DESK_NAME,
+  TV_MAX_PANES,
+} from './contract'
 import { createChartSyncController, NO_SCOPE_MESSAGE } from './controller'
 import { projectGrid } from './projectGrid'
 import { ChartSetupSchema } from './schemas'
@@ -37,6 +43,8 @@ const RSI = readFileSync(path.join(FIXTURES, 'rsi_div.oscript'), 'utf8')
 const VWAP_SHA = fixture.data.modules.indicators[0]?.sha256 as string
 const RSI_SHA = fixture.data.modules.openscript[0]?.sha256 as string
 const RSI_REF = { sha256: RSI_SHA, file: 'rsi_div.oscript', id: 'openscript:rsi_div' }
+/** The fixture's store, which names the web's setup with its revision. */
+const STORE = fixture.data.store_id
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 /** The grid a document projects to at the TV's cap. */
 const gridOf = (doc: unknown) => projectGrid(ChartSetupSchema.parse(clone(doc)), TV_MAX_PANES)
@@ -343,11 +351,16 @@ describe('when it syncs (design 5)', () => {
         panesShown: 2,
       },
       epoch: 1,
+      // the server answered now; the grid shows the web's setup, with none of the TV's changes
+      syncedAt: T0,
+      tv: null,
     })
     expect(await s.c.prepareGrid()).toEqual({
       epoch: 1,
       setup: setupAt(1),
       grid: gridOf(fixture.data),
+      // the web setup the page is built from: what a TV change is made over (task 10)
+      base: { revision: 42, storeId: STORE, at: T0 },
     })
     // the OpenScript module, fetched once by hash and kept under the cache root; custom JavaScript
     // is never on the TV, so an indicator a server lists is never fetched nor kept
@@ -500,6 +513,33 @@ describe('when it syncs (design 5)', () => {
     release()
   })
 
+  test('a page that asks before a cold open can talk: the stored copy is applied once, and the epoch moves once, not twice (task 10)', async () => {
+    const kv = memoryKV()
+    const files = testFiles()
+    const server = new FakeServer()
+    const before = setup({ kv, files, server })
+    await cold(before)
+    before.c.dispose()
+    // The TV starts again: the open waits for the unlock, and the chart screen asks for its grid
+    // first. Its wait ends before the open's, whose read is out for good.
+    const s = setup({ kv, files, server, canSend: false })
+    server.next.push('hang')
+    s.c.open('cold')
+    await jest.advanceTimersByTimeAsync(10)
+    const asked = s.c.prepareGrid()
+    await jest.advanceTimersByTimeAsync(500)
+    s.setCanSend(true)
+    await jest.advanceTimersByTimeAsync(OPEN_WAIT_MS + 500)
+    expect(await asked).toMatchObject({ epoch: 2 })
+    expect(s.c.getState().epoch).toBe(2)
+    expect(getLogLines().filter((l) => l.includes('applied revision'))).toHaveLength(2)
+    // a late answer with a newer revision is applied as after any cold open
+    server.save()
+    server.pending[0]?.answer(server.reply())
+    await s.c.idle()
+    expect(s.c.getState()).toMatchObject({ epoch: 3, status: { kind: 'synced', asOf: null } })
+  })
+
   describe('a late answer after a cold start (Review Focus 4)', () => {
     /** A TV that synced before, started again: its fetch answers 5 s late with revision 43. */
     async function lateColdStart() {
@@ -593,6 +633,100 @@ describe('when it syncs (design 5)', () => {
   })
 })
 
+describe("the TV's desk: its changes kept across app opens (task 10, ruling M2-R12)", () => {
+  const BASE_42 = { revision: 42, storeId: STORE, at: T0 }
+
+  test('markTvChange(base): the state names the base; nothing newer on the web says nothing; clearTvChange lets it go', async () => {
+    const s = setup()
+    await cold(s)
+    s.c.markTvChange(BASE_42)
+    expect(s.c.getState()).toMatchObject({ status: { kind: 'synced' }, tv: BASE_42 })
+    s.c.clearTvChange()
+    expect(s.c.getState()).toMatchObject({ status: { kind: 'synced' }, tv: null })
+    // without a base, the TV's change is made over the setup applied now
+    s.tick(5 * S)
+    s.c.markTvChange()
+    expect(s.c.getState().tv).toEqual(BASE_42)
+    // a later change with no base keeps the one held
+    s.tick(5 * S)
+    s.c.markTvChange()
+    expect(s.c.getState().tv).toEqual(BASE_42)
+    // a page built from the TV's desk names the base the desk was made over
+    s.c.markTvChange({ revision: 41, storeId: STORE, at: T0 - 60 * S })
+    expect(s.c.getState()).toMatchObject({
+      status: { kind: 'changed' },
+      tv: { revision: 41, storeId: STORE, at: T0 - 60 * S },
+    })
+  })
+
+  test('an app open over a kept desk: the web revision newer than its base is changed, the desk stays on the page; Sync now lets it go', async () => {
+    const kv = memoryKV()
+    const files = testFiles()
+    const server = new FakeServer()
+    const before = setup({ kv, files, server })
+    await cold(before)
+    before.c.dispose()
+    // the web saves revision 43 while the TV is off; the TV's desk was made over 42
+    server.save()
+    const s = setup({ kv, files, server })
+    const release = s.c.chartMounted()
+    s.c.markTvChange(BASE_42)
+    await cold(s)
+    // the open applies the web's 43 (the page is built again, from the desk) ...
+    expect(s.c.getState().epoch).toBe(2)
+    // ... and the page built from the desk says so again
+    s.c.markTvChange(BASE_42)
+    expect(s.c.getState()).toMatchObject({ status: { kind: 'changed' }, tv: BASE_42 })
+    // a desk made over the web's own revision says nothing
+    s.c.markTvChange({ revision: 43, storeId: STORE, at: T0 })
+    expect(s.c.getState()).toMatchObject({ status: { kind: 'synced', asOf: null } })
+    // a desk made over another store (the web's setup started again) is changed
+    s.c.clearTvChange()
+    s.c.markTvChange({ revision: 50, storeId: 'another-store', at: T0 })
+    expect(s.c.getState().status).toEqual({ kind: 'changed' })
+    // a desk made before chart sync had anything: anything saved on the web is newer
+    s.c.clearTvChange()
+    s.c.markTvChange({ revision: 0, storeId: null, at: null })
+    expect(s.c.getState().status).toEqual({ kind: 'changed' })
+    // Sync now: the TV's changes go, and the web's setup is applied
+    await s.c.syncNow()
+    expect(s.c.getState()).toMatchObject({
+      status: { kind: 'synced', asOf: null },
+      tv: null,
+      epoch: 3,
+    })
+    release()
+  })
+
+  test('with a desk on screen a late answer is held, not applied', async () => {
+    const s = setup()
+    await cold(s)
+    const release = s.c.chartMounted()
+    s.c.markTvChange(BASE_42)
+    s.server.save()
+    await s.away(60 * S)
+    expect(s.c.getState()).toMatchObject({ epoch: 1, status: { kind: 'changed' } })
+    expect(await s.c.prepareGrid()).toMatchObject({ epoch: 1, base: BASE_42 })
+    release()
+  })
+
+  test('syncedAt is when the server last answered with the setup the TV has', async () => {
+    const s = setup()
+    await cold(s)
+    expect(s.c.getState().syncedAt).toBe(T0)
+    s.tick(60 * S)
+    await s.away(LONG_BACKGROUND_MS)
+    expect(s.c.getState().syncedAt).toBe(T0 + 60 * S + LONG_BACKGROUND_MS)
+    // a read with no answer leaves it as it was
+    s.server.next.push('error')
+    await s.away(LONG_BACKGROUND_MS)
+    expect(s.c.getState()).toMatchObject({
+      syncedAt: T0 + 60 * S + LONG_BACKGROUND_MS,
+      status: { kind: 'synced', asOf: T0 + 60 * S + LONG_BACKGROUND_MS },
+    })
+  })
+})
+
 describe('Sync now', () => {
   test('syncNow() applies like a long open and resolves when it ends', async () => {
     const s = setup()
@@ -639,6 +773,8 @@ describe('profiles and servers chart sync does not apply to', () => {
       status: { kind: 'off' },
       report: { drawingsLeftOnWeb: 0, skippedModules: [], panesOnWeb: 0, panesShown: 0 },
       epoch: 0,
+      syncedAt: null,
+      tv: null,
     })
     expect(await s.c.prepareGrid()).toBeNull()
     await expect(
@@ -1077,6 +1213,8 @@ describe('before an apply: can this build read it (design 9)', () => {
         favorites: [],
         report: { panesOnWeb: 0, panesShown: 0, drawingsLeftOnWeb: 0 },
       },
+      // revision 0's: a TV change over it is made over nothing saved on the web
+      base: { revision: 0, storeId: null, at: T0 },
     })
   })
 
@@ -1154,13 +1292,16 @@ describe('what the grid is told', () => {
 })
 
 describe('sign-out and dispose', () => {
-  test('forget deletes both folders and the record, and nothing is written after', async () => {
+  test("forget deletes both folders and the record, and the TV's desk; nothing is written after", async () => {
     const s = setup()
     await cold(s)
+    await s.kv.set(`oa.${PID}.chartTvDesk`, '{"v":1}')
+    expect(TV_DESK_NAME).toBe('chartTvDesk')
     expect([...s.files.data.keys()].length).toBeGreaterThan(0)
     await s.c.forget()
     expect([...s.files.data.keys()]).toEqual([])
     expect(s.kv.data.has(`oa.${PID}.chartSync`)).toBe(false)
+    expect(s.kv.data.has(`oa.${PID}.chartTvDesk`)).toBe(false)
     s.c.open('long')
     await s.c.idle()
     expect([...s.files.data.keys()]).toEqual([])

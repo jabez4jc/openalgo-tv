@@ -4,18 +4,18 @@
 // Until the page has said ready a pick only closes the menu: a layout change then could drop a
 // pane whose first load the page still waits for.
 //
-// - Web layout builds the page again over the web's setup under the same epoch, as an app open
-//   does: the TV's changes are gone (`clearTvChange`).
+// - Web layout builds the page again over the web's setup under the same epoch: the TV's changes
+//   and its desk are gone (the page's `webLayout`, task 10).
 // - Another layout is posted (`setLayout`); once the page has laid it out it is a TV change
-//   (`markTvChange`) that lasts as long as the page, so until the app opens again or Sync now
-//   runs. The panes the page keeps stay as they are (the active one among them), and the panes it
+//   (`markTvChange`) that the TV keeps across app opens until Sync now or Web layout (task 10,
+//   ruling M2-R13). The panes the page keeps stay as they are (the active one among them), and the panes it
 //   made are filled (`fill`): the web layout's other panes first, then NIFTY, BANKNIFTY and the
 //   CRUDEOIL front month (found with a symbol search now; SENSEX when there is none), never what
 //   a kept pane shows, each on the web's first pane's interval. A page that does not lay it out
 //   within LAYOUT_WAIT_MS changes nothing more.
 import { useEffect } from 'react'
 import { BackHandler, StyleSheet, TVFocusGuideView, View } from 'react-native'
-import { TV_MAX_PANES, useChartSync } from '~/core/chartsync/contract'
+import { TV_MAX_PANES } from '~/core/chartsync/contract'
 import type { Api } from '~/core/http/api'
 import { SearchSchema } from '~/core/http/schemas'
 import { log } from '~/core/log/logger'
@@ -109,8 +109,9 @@ async function applyLayout(
   // layout), has the grid now.
   const current = () => pick === picks && useGridStore.getState().web === start.web
   if (after === null || !current()) return
-  changed()
+  // the layout picked first: the TV's desk keeps it with the change
   useGridStore.getState().setTvLayout(layout)
+  changed()
   const made = after.filter((id) => !before.includes(id))
   if (made.length === 0 || crude === null) return
   const defaults = fillDefaults(await crude)
@@ -136,7 +137,6 @@ export function LayoutMenu({ onClose }: { onClose: () => void }) {
   const { c } = useTheme()
   const current = useGridStore((s) => s.tvLayout)
   const controls = useGridControls()
-  const sync = useChartSync()
   const { api } = useServices()
 
   useEffect(() => {
@@ -151,11 +151,10 @@ export function LayoutMenu({ onClose }: { onClose: () => void }) {
     onClose()
     if (controls === null || !controls.ready || layout === current) return
     if (layout === 'web') {
-      sync?.clearTvChange()
-      controls.reload()
+      controls.webLayout()
       return
     }
-    void applyLayout(layout, controls.post, api, () => sync?.markTvChange())
+    void applyLayout(layout, controls.post, api, controls.markTvChange)
   }
 
   return (

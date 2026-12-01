@@ -1,6 +1,6 @@
 // The symbol search (task 9b; TV design 5.3, 5.6; rulings M2-R9, M2-R16): `/search?pane=<id>`, from
 // the top bar's symbol and the pane menu's Symbol; `&voice=1` when the remote's search key opened
-// it, which starts voice input at once.
+// it, which starts voice input once the microphone has the focus.
 // - Top to bottom: the microphone (where the TV has Google's voice input; it has the first focus
 //   then), the field (the first focus without voice input), and the rows found. Down goes from one
 //   to the next, as the hint line says.
@@ -14,6 +14,13 @@
 //   screen as it was; nothing heard, or voice input failing, is one line.
 // - Select on a row picks it for the pane (`gridStore.setPick`) and goes back to the chart, which
 //   puts it in that pane and opens the pane full screen (ChartScreen).
+//
+// Task 10 (carried from task 9b's review, design 5.0):
+// - C1: an answer that takes away what had the focus (Retry, or the rows) gives the focus to the
+//   first row found, or to the field when nothing is found; never to the microphone above them.
+// - C8: the route's pane is used as expo-router hands it, decoded once.
+// - C10: `voice=1` starts Google's overlay once the microphone has the focus, not before.
+// - C11: the field's hint offers "Down: results" only while there are results.
 import { type Href, useRouter } from 'expo-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
@@ -49,15 +56,13 @@ export function searchHref(pane: string, voice = false): Href {
   return `/search?pane=${encodeURIComponent(pane)}${voice ? '&voice=1' : ''}` as Href
 }
 
-/** The route's `pane`, decoded (a bad escape is kept as it came); null for none. */
+/**
+ * The route's `pane` as expo-router hands it: already decoded, so used as it comes (task 10, C8:
+ * decoding it again would read a `%` in a pane's id as an escape); null for none.
+ */
 export function paneParam(raw: string | string[] | undefined): string | null {
   const one = Array.isArray(raw) ? raw[0] : raw
-  if (one === undefined || one === '') return null
-  try {
-    return decodeURIComponent(one)
-  } catch {
-    return one
-  }
+  return one === undefined || one === '' ? null : one
 }
 
 /** The rows with each exchange and symbol once (a row's place in the list is its name). */
@@ -87,6 +92,12 @@ export function SearchScreen({ pane, voice = false }: { pane: string | null; voi
   const [query, setQuery] = useState('')
   const [found, setFound] = useState<Found>({ kind: 'idle' })
   const [spot, setSpot] = useState<Spot>(hasVoice ? 'mic' : 'field')
+  const spotRef = useRef(spot)
+  spotRef.current = spot
+  /** The field is made again as the preferred view: an answer took the focus's place away (C1). */
+  const [fieldFocus, setFieldFocus] = useState(0)
+  /** `voice=1`: voice input starts once the microphone has the focus (C10). */
+  const voiceWaits = useRef(voice && hasVoice)
   const [voiceLine, setVoiceLine] = useState<string | null>(null)
   /** The latest search: an answer to an older one is dropped. */
   const seq = useRef(0)
@@ -125,6 +136,10 @@ export function SearchScreen({ pane, voice = false }: { pane: string | null; voi
           pick(hit)
           return
         }
+        // the answer takes away what has the focus (Retry, or the rows): the first row takes it,
+        // or the field when nothing is found, never the microphone (C1)
+        const away = spotRef.current === 'retry' || spotRef.current === 'list'
+        if (rows.length === 0 && away) setFieldFocus((k) => k + 1)
         setFound(
           rows.length === 0
             ? { kind: 'empty', query: q }
@@ -132,7 +147,7 @@ export function SearchScreen({ pane, voice = false }: { pane: string | null; voi
                 kind: 'rows',
                 rows: distinct(rows).slice(0, SEARCH_MAX_ROWS),
                 n,
-                focusFirst: spoken,
+                focusFirst: spoken || away,
               },
         )
       } catch (e) {
@@ -184,11 +199,8 @@ export function SearchScreen({ pane, voice = false }: { pane: string | null; voi
     await searchRef.current(q, true)
   }, [])
 
-  // Opened by the remote's search key: voice input at once. And the key here starts it again.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the screen opens
-  useEffect(() => {
-    if (voice && hasVoice) void listen()
-  }, [])
+  // Opened by the remote's search key: voice input once the microphone has the focus (C10). And
+  // the key here starts it again.
   useEffect(() => (hasVoice ? onSearchKey(() => void listen()) : undefined), [hasVoice, listen])
   useEffect(
     () => () => {
@@ -209,17 +221,23 @@ export function SearchScreen({ pane, voice = false }: { pane: string | null; voi
               testID="search-mic"
               label={SEARCH_COPY.mic}
               preferred
-              onFocus={() => setSpot('mic')}
+              onFocus={() => {
+                setSpot('mic')
+                if (!voiceWaits.current) return
+                voiceWaits.current = false
+                void listen()
+              }}
               onPress={() => void listen()}
             />
           </View>
         ) : null}
         <TvTextField
+          key={`field:${fieldFocus}`}
           testID="search-field"
           label={SEARCH_COPY.field}
           value={query}
           capitals
-          preferred={!hasVoice}
+          preferred={!hasVoice || fieldFocus > 0}
           onFocus={() => setSpot('field')}
           onChangeText={onType}
           onSubmit={() => {
@@ -271,7 +289,7 @@ export function SearchScreen({ pane, voice = false }: { pane: string | null; voi
         ) : null}
       </View>
       <Text testID="search-hint" variant="caption" tone="muted" numberOfLines={1}>
-        {SEARCH_HINT[spot]}
+        {spot === 'field' && found.kind === 'rows' ? SEARCH_HINT.fieldResults : SEARCH_HINT[spot]}
       </Text>
     </Screen>
   )

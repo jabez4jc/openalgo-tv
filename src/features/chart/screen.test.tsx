@@ -50,6 +50,7 @@ import grid8 from '../../../test/fixtures/chartSync/state-reply-grid8.json'
 import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
 import {
   type FakeChartSync,
+  fakeBase,
   fakeChartSync,
   fakePrepared,
   fakeSetup,
@@ -63,7 +64,9 @@ import { ChartScreen, MENU_CLOSE_WAIT_MS } from './ChartScreen'
 import { GONE_COPY, gridHint, HINT_COPY, PANE_HINT, TIMEOUT_COPY, TOOL_COPY } from './copy'
 import { useGridStore } from './gridStore'
 import { PANE_NOTICE_HEIGHT } from './PaneNotice'
-import { GRID_READY_TIMEOUT_MS, LONG_RETURN_WAIT_MS, SOURCE_WAIT_MS } from './useGridPage'
+import { TV_DESK_NAME } from './tvDesk'
+import { KEEP_AWAKE_TAG } from './useChartKeepAwake'
+import { GONE_RELOAD_MS, GRID_READY_TIMEOUT_MS, SOURCE_WAIT_MS } from './useGridPage'
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() }
 /** Whether the chart is the screen in front; Settings over it takes the focus. */
@@ -117,6 +120,18 @@ jest.mock('~/dom/bridge/DomHost', () => {
 })
 // The page's own code runs in the dom project; here it is never loaded.
 jest.mock('./entry', () => ({ GridDom: () => null }))
+/** expo-keep-awake's native module, as the chart screen drives it (task 10). */
+const mockAwake: { on: Set<string>; calls: string[] } = { on: new Set(), calls: [] }
+jest.mock('expo-keep-awake', () => ({
+  activateKeepAwakeAsync: async (tag: string) => {
+    mockAwake.on.add(tag)
+    mockAwake.calls.push(`on:${tag}`)
+  },
+  deactivateKeepAwake: async (tag: string) => {
+    mockAwake.on.delete(tag)
+    mockAwake.calls.push(`off:${tag}`)
+  },
+}))
 /** The remote's search key, as the voice module hears it; whether the TV has Google's voice input. */
 const mockVoice = { available: true, keys: new Set<() => void>() }
 jest.mock('../../../modules/voice-input', () => ({
@@ -368,6 +383,8 @@ beforeEach(() => {
   chartSync = null
   mockVoice.available = true
   mockVoice.keys.clear()
+  mockAwake.on.clear()
+  mockAwake.calls = []
   delivered = []
   everything = []
   keepExpectedLogs(HARNESS_LOGS)
@@ -621,7 +638,7 @@ describe('a page that does not load', () => {
     expect(failed).toHaveLength(1)
   })
 
-  test('a killed renderer shows its sentence and Reload; an error after ready is only logged', async () => {
+  test('a killed renderer is built again at once; a second loss within 60 s shows its sentence and Reload; an error after ready is only logged', async () => {
     await setup()
     await open()
     await load()
@@ -630,10 +647,19 @@ describe('a page that does not load', () => {
     await event({ name: 'error', message: 'ResizeObserver loop' })
     expect(screen.queryByTestId('chart-failed')).toBeNull()
     expect(logged).toHaveLength(1)
+    const rebuilt = expectLog('warn', /\[chart\] the chart was closed to free memory: built again$/)
+    await act(async () => host().onGone())
+    await pass(20)
+    expect(rebuilt).toHaveLength(1)
+    expect(screen.queryByTestId('chart-failed')).toBeNull()
+    expect(mockDom.mounts).toBe(2)
+    await load()
+    await ready()
     await act(async () => host().onGone())
     await pass(20)
     expect(text('chart-failed')).toBe(GONE_COPY)
     expect(screen.getByTestId('chart-reload').props.hasTVPreferredFocus).toBe(true)
+    expect(mockDom.mounts).toBe(2)
   })
 })
 
@@ -973,7 +999,30 @@ describe('the grid of four (task 7)', () => {
     expect(useGridStore.getState().tvLayout).toBe('web')
   })
 
-  test('after an app open the web layout is back', async () => {
+  /** The page sends the grid's workspace SNAPSHOT_MS after a TV change (here, the 2 x 2 it made). */
+  const TWO_BY_TWO = {
+    layout: {
+      rows: 2,
+      columns: 2,
+      preset: '2x2',
+      slots: [
+        { paneId: 'p0', row: 0, column: 0 },
+        { paneId: 'p1', row: 0, column: 1 },
+        { paneId: 'p2', row: 1, column: 0 },
+        { paneId: 'p3', row: 1, column: 1 },
+      ],
+    },
+    panes: [
+      { id: 'p0', symbol: 'NIFTY', exchange: 'NSE_INDEX', interval: '5m' },
+      { id: 'p1', symbol: 'INFY', exchange: 'NSE', interval: '15m' },
+      { id: 'p2', symbol: 'BANKNIFTY', exchange: 'NSE_INDEX', interval: '5m' },
+      { id: 'p3', symbol: 'SENSEX', exchange: 'BSE_INDEX', interval: '5m' },
+    ],
+    activePaneId: 'p1',
+    sync: {},
+  }
+
+  test("after an app open the TV's layout stays: the TV's desk keeps it (ruling M2-R13)", async () => {
     chartSync = fakeChartSync({ epoch: 1 })
     chartSync.answer = fakePrepared(GRID, 1)
     await setup()
@@ -1004,18 +1053,21 @@ describe('the grid of four (task 7)', () => {
     const searched = seed?.fake.fetch.calls.filter((c) => c.url.endsWith('/api/v1/search'))
     expect(searched?.map((c) => c.body)).toEqual([{ query: 'CRUDEOIL', exchange: 'MCX' }])
     expect(useGridStore.getState().tvLayout).toBe('2x2')
+    // the page's snapshot of the grid it made
+    await event({ name: 'snapshot', workspace: TWO_BY_TWO })
 
-    // an app open applies the web's setup again: a new page, on the web layout
+    // an app open applies the web's setup again: a new page, built from the TV's desk
     chartSync.answer = fakePrepared(GRID, 2)
     await act(async () => chartSync?.set({ epoch: 2 }))
     await settle()
     expect(mockDom.mounts).toBe(2)
-    expect(useGridStore.getState().tvLayout).toBe('web')
     await load()
     const [init] = pushes(GRID_TOPICS.init) as GridInit[]
-    expect(init).toMatchObject({ source: 'web', workspace: GRID.workspace })
+    expect(init).toMatchObject({ source: 'tv', workspace: TWO_BY_TWO, setup: { epoch: 2 } })
+    expect(useGridStore.getState().tvLayout).toBe('2x2')
+    await ready({ ...READY, panes: FOUR, active: 'p1' })
     await press('top-layout')
-    expect(screen.getByTestId('layout-current-web')).toBeTruthy()
+    expect(screen.getByTestId('layout-current-2x2')).toBeTruthy()
   })
 
   test.each([
@@ -1029,7 +1081,7 @@ describe('the grid of four (task 7)', () => {
       },
     ],
   ])(
-    'a long return puts the web layout back when %s (the epoch does not move)',
+    "a return, quick or long, keeps the TV's layout when %s (ruling M2-R13)",
     async (_name, make) => {
       const changes: Array<(s: AppStateStatus) => void> = []
       jest.spyOn(AppState, 'addEventListener').mockImplementation((_e, h) => {
@@ -1042,6 +1094,7 @@ describe('the grid of four (task 7)', () => {
       await readyOnTwo()
       await pickTwoByTwo()
       expect(useGridStore.getState().tvLayout).toBe('2x2')
+      const clears = chartSync?.tvClears ?? 0
       const app = async (next: AppStateStatus, away = 0) => {
         if (away > 0) jest.setSystemTime(Date.now() + away)
         await act(async () => {
@@ -1049,25 +1102,19 @@ describe('the grid of four (task 7)', () => {
         })
         await pass(20)
       }
-      // a quick return keeps the TV's layout
-      await app('background')
-      await app('active', 60_000)
-      await pass(LONG_RETURN_WAIT_MS)
-      expect(mockDom.mounts).toBe(1)
-      expect(useGridStore.getState().tvLayout).toBe('2x2')
-      // a long one is an app open: the page is built again over the web's setup
-      await app('background')
-      await app('active', LONG_BACKGROUND_MS)
-      await pass(LONG_RETURN_WAIT_MS)
-      expect(mockDom.mounts).toBe(2)
-      expect(useGridStore.getState().tvLayout).toBe('web')
-      expect(chartSync?.tvClears ?? 1).toBe(1)
-      await load()
-      expect(pushes(GRID_TOPICS.init)).toHaveLength(1)
+      for (const away of [60_000, LONG_BACKGROUND_MS]) {
+        await app('background')
+        await app('active', away)
+        await pass(OPEN_WAIT_MS + 2_000)
+        expect([away, mockDom.mounts]).toEqual([away, 1])
+        expect(useGridStore.getState().tvLayout).toBe('2x2')
+      }
+      // nothing let the TV's changes go
+      expect(chartSync?.tvClears ?? 0).toBe(clears)
     },
   )
 
-  test('a long return with chart sync moving the epoch builds the page once', async () => {
+  test("a long return with chart sync moving the epoch builds the page once, from the TV's desk", async () => {
     const changes: Array<(s: AppStateStatus) => void> = []
     jest.spyOn(AppState, 'addEventListener').mockImplementation((_e, h) => {
       changes.push(h as (s: AppStateStatus) => void)
@@ -1079,6 +1126,7 @@ describe('the grid of four (task 7)', () => {
     await open()
     await readyOnTwo()
     await pickTwoByTwo()
+    await event({ name: 'snapshot', workspace: TWO_BY_TWO })
     await act(async () => {
       for (const fn of [...changes]) fn('background')
     })
@@ -1090,9 +1138,13 @@ describe('the grid of four (task 7)', () => {
     chartSync.answer = fakePrepared(GRID, 2)
     await pass(OPEN_WAIT_MS)
     await act(async () => chartSync?.set({ epoch: 2 }))
-    await pass(LONG_RETURN_WAIT_MS)
+    await pass(OPEN_WAIT_MS + 2_000)
     expect(mockDom.mounts).toBe(2)
-    expect(useGridStore.getState().tvLayout).toBe('web')
+    await load()
+    expect(pushes(GRID_TOPICS.init)).toEqual([
+      expect.objectContaining({ source: 'tv', workspace: TWO_BY_TWO }),
+    ])
+    expect(useGridStore.getState().tvLayout).toBe('2x2')
   })
 })
 
@@ -2017,13 +2069,13 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
         name: 'pane',
         pane: { ...four(1), symbol: 'NIFTY29DEC26FUT', exchange: 'NFO' },
       })
-      expect(text('topbar-symbol')).toBe('NIFTY FUT 29DEC26')
+      expect(text('topbar-symbol')).toBe('NIFTY FUT 29 Dec')
       await event({
         name: 'pane',
         pane: { ...four(1), symbol: 'BANKNIFTY29DEC26FUT', exchange: 'NFO' },
       })
       // task 9b (C1): the underlying and FUT, then the expiry, never cut off at the end
-      expect(text('topbar-symbol')).toBe('BANKNIFTY FUT 29DEC26')
+      expect(text('topbar-symbol')).toBe('BANKNIFTY FUT 29 Dec')
       // the same pills as the chart tools, with the large ring when focused
       for (const id of VALUES) {
         expect([id, look(id)]).toEqual([
@@ -2063,9 +2115,20 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
         expect(off(id)).toEqual([id, false])
         expect([id, look(id).opacity ?? 1]).toEqual([id, 1])
       }
-      // a page that cannot be shown: the value buttons are dimmed and skipped again
+      // a page that cannot be shown (its renderer lost twice in a minute, task 10): the value
+      // buttons are dimmed and skipped again
+      const rebuilt = expectLog(
+        'warn',
+        /\[chart\] the chart was closed to free memory: built again$/,
+      )
       await act(async () => host().onGone())
       await pass(20)
+      expect(rebuilt).toHaveLength(1)
+      await load()
+      await ready()
+      await act(async () => host().onGone())
+      await pass(20)
+      expect(screen.getByTestId('chart-failed')).toBeTruthy()
       for (const id of VALUES) expect(off(id)).toEqual([id, true])
     })
 
@@ -2776,12 +2839,14 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       expect(mockVoice.keys.size).toBe(0)
     })
 
-    test('the top bar keeps what a trader needs of an option or a future: underlying, strike and side, then expiry (C1)', async () => {
+    test('the top bar keeps what a trader needs of an option or a future: underlying, strike and side, then a compact expiry (C1; task 10, C2)', async () => {
       await readyOnFour('p0')
       for (const [symbol, label] of [
-        ['NIFTY02DEC2626000CE', 'NIFTY 26000 CE 02DEC26'],
-        ['NIFTY02DEC2626000PE', 'NIFTY 26000 PE 02DEC26'],
-        ['BANKNIFTY29DEC26FUT', 'BANKNIFTY FUT 29DEC26'],
+        ['NIFTY02DEC2626000CE', 'NIFTY 26000 CE 2 Dec'],
+        ['NIFTY02DEC2626000PE', 'NIFTY 26000 PE 2 Dec'],
+        ['BANKNIFTY29DEC26FUT', 'BANKNIFTY FUT 29 Dec'],
+        // a year away: the year too, so it never looks like next week's
+        ['NIFTY02DEC2726000CE', 'NIFTY 26000 CE 2 Dec 2027'],
       ] as const) {
         await event({ name: 'pane', pane: { ...four(0), symbol, exchange: 'NFO' } })
         expect([symbol, text('topbar-symbol')]).toEqual([symbol, label])
@@ -2843,32 +2908,35 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       return { whole, used: widths.reduce((sum, w) => sum + w, 0), room }
     }
 
-    test('in a full row the symbol keeps its width: the chart type and Indicators give it up (C1, fix round 1)', async () => {
+    test('in a full row the symbol and Indicators keep their width: the chart type gives it up (C1, fix round 1; task 10, C5)', async () => {
       await readyOnFour('p0')
       await event({
         name: 'pane',
         pane: { ...four(0), symbol: 'BANKNIFTY30DEC2656000CE', exchange: 'NFO' },
       })
-      expect(text('topbar-symbol')).toBe('BANKNIFTY 56000 CE 30DEC26')
+      expect(text('topbar-symbol')).toBe('BANKNIFTY 56000 CE 30 Dec')
       // React Native's flexShrink is 0 unless a style sets it: these keep their width
-      for (const id of ['topbar-symbol', 'topbar-interval', 'top-layout', 'top-settings']) {
+      for (const id of [
+        'topbar-symbol',
+        'topbar-interval',
+        'topbar-indicators',
+        'top-layout',
+        'top-settings',
+      ]) {
         expect([id, look(id).flexShrink ?? 0]).toEqual([id, 0])
       }
-      for (const id of ['topbar-charttype', 'topbar-indicators']) {
-        expect([id, look(id)]).toEqual([
-          id,
-          expect.objectContaining({ flexShrink: 1, minWidth: 0 }),
-        ])
-      }
+      expect(look('topbar-charttype')).toEqual(
+        expect.objectContaining({ flexShrink: 1, minWidth: 0 }),
+      )
     })
 
-    test('measured in Roboto on the 960 dp screen, the longest options stay whole beside every chart type the library has, and Layout and Settings stay on the screen (C1, fix round 1)', async () => {
+    test('measured in Roboto on the 960 dp screen, the longest options and Indicators stay whole beside every chart type the library has, and Layout and Settings stay on the screen (C1, fix round 1; task 10, C5)', async () => {
       await readyOnFour('p0', { catalog: { chartTypes: LIBRARY_CHART_TYPES, studies: [] } })
       const LONG = [
-        ['BANKNIFTY30DEC2656000CE', 'NFO', 'BANKNIFTY 56000 CE 30DEC26'],
-        ['NIFTYNXT5030DEC2670000PE', 'NFO', 'NIFTYNXT50 70000 PE 30DEC26'],
-        ['BAJAJ-AUTO30DEC2610000CE', 'NFO', 'BAJAJ-AUTO 10000 CE 30DEC26'],
-        ['NATURALGAS26DEC26325.5CE', 'MCX', 'NATURALGAS 325.5 CE 26DEC26'],
+        ['BANKNIFTY30DEC2656000CE', 'NFO', 'BANKNIFTY 56000 CE 30 Dec'],
+        ['NIFTYNXT5030DEC2670000PE', 'NFO', 'NIFTYNXT50 70000 PE 30 Dec'],
+        ['BAJAJ-AUTO30DEC2610000CE', 'NFO', 'BAJAJ-AUTO 10000 CE 30 Dec'],
+        ['NATURALGAS26DEC26325.5CE', 'MCX', 'NATURALGAS 325.5 CE 26 Dec'],
         // the widest any other symbol can be: 15 capital Ws and the ellipsis
         ['WWWWWWWWWWWWWWWWWWWW', 'NSE', 'WWWWWWWWWWWWWWW…'],
       ] as const
@@ -2889,6 +2957,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
             expect.arrayContaining([
               'topbar-symbol',
               'topbar-interval',
+              'topbar-indicators',
               'top-layout',
               'top-settings',
             ]),
@@ -2944,6 +3013,332 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       await pass(300)
       expect(screen.queryByTestId('chart-refused')).toBeNull()
     })
+
+    test('a quick double press on the symbol, or of the search key, opens one search, not two (task 10, C6)', async () => {
+      await readyOnFour('p0')
+      await focusPane('p1')
+      await fireEvent.press(screen.getByTestId('topbar-symbol'))
+      await fireEvent.press(screen.getByTestId('topbar-symbol'))
+      await settle()
+      expect(mockRouter.push).toHaveBeenCalledTimes(1)
+      // the search key, twice before the search is in front
+      await act(async () => {
+        for (const fn of [...mockVoice.keys]) fn()
+        for (const fn of [...mockVoice.keys]) fn()
+      })
+      await settle()
+      expect(mockRouter.push).toHaveBeenCalledTimes(1)
+      // back from the search: the next press opens it again
+      await searched(null)
+      await pass(1_000)
+      await press('topbar-symbol')
+      expect(mockRouter.push).toHaveBeenCalledTimes(2)
+    })
+
+    test('picking the symbol the pane already shows is no TV change: the pane opens, and no symbol is posted (task 10, C9)', async () => {
+      chartSync = fakeChartSync({ epoch: 1 })
+      await readyOnFour('p0')
+      await focusPane('p2')
+      await press('topbar-symbol')
+      const n = commands().length
+      await searched({ inst: { exchange: 'NSE_INDEX', symbol: 'BANKNIFTY' }, pane: 'p2' })
+      expect(commands().slice(n)).toEqual([{ op: 'maximize', pane: 'p2' }])
+      await pass(10_000)
+      expect(chartSync.tvChanges).toBe(0)
+    })
+  })
+})
+
+describe('app opens, Sync now and a lost renderer: the TV keeps its changes (task 10, Review Focus 4; rulings M2-R12, M2-R13)', () => {
+  /** The grid's workspace as the page sends it after a TV change: INFY at 15m in one pane. */
+  const SNAP = {
+    layout: { rows: 1, columns: 1, slots: [{ paneId: 'p0', row: 0, column: 0 }] },
+    panes: [{ id: 'p0', symbol: 'INFY', exchange: 'NSE', interval: '15m' }],
+    activePaneId: 'p0',
+    sync: {},
+  }
+  const INFY = { ...PANE, symbol: 'INFY', exchange: 'NSE', interval: '15m' }
+  const CHANGED = 'Chart setup changed on OpenAlgo web. Select Sync now to see it.'
+  const inits = () => pushes(GRID_TOPICS.init) as GridInit[]
+  /** The TV's desk as this profile keeps it, or null. */
+  async function deskOf(): Promise<Record<string, unknown> | null> {
+    const s = seed as Seed
+    const raw = await s.platform.kv.get(`oa.${s.profile.id}.${TV_DESK_NAME}`)
+    return raw === null ? null : (JSON.parse(raw) as Record<string, unknown>)
+  }
+  /** The app opened again: a new app group over the same storage and sign-in, the chart again. */
+  async function reopen(sync: FakeChartSync | null) {
+    await view?.unmount()
+    if (services) disposeServices(services)
+    mockDom.host = null
+    const s = seed as Seed
+    services = createServices(s.profile, { ...s.platform, onSignedOut: () => {} })
+    const started = services.lifecycle.coldStart()
+    await pass(10)
+    await started
+    chartSync = sync
+    await open()
+  }
+  /** The chart over the web's setup, ready, and a TV change the page has sent its snapshot of. */
+  async function changedOnTheTv() {
+    chartSync = fakeChartSync({ epoch: 1 })
+    chartSync.answer = fakePrepared(GRID, 1)
+    await setup()
+    await open()
+    await load()
+    await ready()
+    await event({ name: 'pane', pane: INFY })
+    await event({ name: 'snapshot', workspace: SNAP })
+    await settle()
+  }
+
+  test('an epoch bump while the chart shows, with nothing changed on the TV, remounts the page with source web and no snapshot', async () => {
+    chartSync = fakeChartSync({ epoch: 1 })
+    chartSync.answer = fakePrepared(GRID, 1)
+    await setup()
+    await open()
+    await load()
+    await ready()
+    chartSync.answer = fakePrepared(GRID, 2)
+    await act(async () => chartSync?.set({ epoch: 2 }))
+    await settle()
+    expect(mockDom.mounts).toBe(2)
+    await load()
+    expect(inits()).toEqual([
+      expect.objectContaining({
+        source: 'web',
+        workspace: GRID.workspace,
+        setup: fakeSetup({ epoch: 2 }),
+      }),
+    ])
+    expect(await deskOf()).toBeNull()
+    // the page shows the web's setup: none of the TV's changes are on screen
+    expect(chartSync.tvClears).toBeGreaterThan(0)
+    expect(chartSync.tvChanges).toBe(0)
+  })
+
+  test('a TV change is kept on this TV: an epoch bump (an app open) and an app opened again build the page from it, source tv', async () => {
+    await changedOnTheTv()
+    // the snapshot is the TV's change, made over the web setup the page was built from
+    expect(chartSync?.tvBases.at(-1)).toEqual(fakeBase(7))
+    expect(await deskOf()).toEqual({
+      v: 1,
+      signIn: seed?.profile.auth.signedInAt,
+      base: fakeBase(7),
+      workspace: SNAP,
+      layout: 'web',
+    })
+    // never sent to OpenAlgo
+    expect(
+      seed?.fake.fetch.calls.some((c) => JSON.stringify(c.body ?? null).includes('INFY')),
+    ).toBe(false)
+
+    // an app open applies the web's setup: the page is built again, from the TV's desk
+    if (!chartSync) throw new Error('chart sync')
+    chartSync.answer = fakePrepared(GRID, 2)
+    await act(async () => chartSync?.set({ epoch: 2 }))
+    await settle()
+    expect(mockDom.mounts).toBe(2)
+    await load()
+    expect(inits()).toEqual([
+      {
+        intervals: ['1m', '3m', '1h', 'D'],
+        calendars: expect.any(Object),
+        polling: true,
+        source: 'tv',
+        workspace: SNAP,
+        // the web's settings, drawings and studies still come with it
+        settings: GRID.settings,
+        drawings: GRID.drawings,
+        fallback: NIFTY,
+        setup: fakeSetup({ epoch: 2 }),
+        gridLines: null,
+      },
+    ])
+    // chart sync is told the grid shows the TV's changes, made over that base
+    expect(chartSync.tvBases.at(-1)).toEqual(fakeBase(7))
+
+    // the app opened again (a cold start): the same
+    await reopen(fakeChartSync({ epoch: 2 }))
+    if (!chartSync) throw new Error('chart sync')
+    chartSync.answer = fakePrepared(GRID, 2)
+    await settle()
+    await load()
+    expect(inits()).toEqual([expect.objectContaining({ source: 'tv', workspace: SNAP })])
+    expect(chartSync.tvBases.at(-1)).toEqual(fakeBase(7))
+  })
+
+  test("a lost renderer reloads with source tv and the last snapshot; a second loss within 60 s shows 'The chart was closed to free memory.' and Reload", async () => {
+    await changedOnTheTv()
+    // the TV's storage is failing: the page made again in this epoch still has the snapshot
+    const s = seed as Seed
+    const get = s.platform.kv.get.bind(s.platform.kv)
+    jest
+      .spyOn(s.platform.kv, 'get')
+      .mockImplementation((key) =>
+        key.endsWith(TV_DESK_NAME) ? Promise.reject(new Error('disk')) : get(key),
+      )
+    const unread = expectLog('warn', /\[chart\] the TV's chart could not be read/)
+    const rebuilt = expectLog('warn', /\[chart\] the chart was closed to free memory: built again$/)
+    expect(GONE_RELOAD_MS).toBe(60_000)
+    await act(async () => host().onGone())
+    await settle()
+    expect(rebuilt).toHaveLength(1)
+    expect(mockDom.mounts).toBe(2)
+    await load()
+    expect(inits()).toEqual([expect.objectContaining({ source: 'tv', workspace: SNAP })])
+    expect(unread).toHaveLength(0)
+    await ready()
+    await pass(GONE_RELOAD_MS - 1_000)
+    await act(async () => host().onGone())
+    await settle()
+    expect(text('chart-failed')).toBe('The chart was closed to free memory.')
+    expect(GONE_COPY).toBe('The chart was closed to free memory.')
+    expect(screen.getByTestId('chart-reload').props.hasTVPreferredFocus).toBe(true)
+    expect(mockDom.mounts).toBe(2)
+    // Reload: the page again, with the TV's changes
+    await press('chart-reload')
+    expect(mockDom.mounts).toBe(3)
+    await load()
+    expect(inits()).toEqual([expect.objectContaining({ source: 'tv', workspace: SNAP })])
+    await ready()
+    // a loss a minute after the last one is built again at once
+    await pass(GONE_RELOAD_MS)
+    await act(async () => host().onGone())
+    await settle()
+    expect(rebuilt).toHaveLength(2)
+    expect(mockDom.mounts).toBe(4)
+    // a new epoch drops what the page kept: the web's setup (the TV's storage still failing)
+    if (!chartSync) throw new Error('chart sync')
+    chartSync.answer = fakePrepared(GRID, 2)
+    await act(async () => chartSync?.set({ epoch: 2 }))
+    await settle()
+    await load()
+    expect(inits()).toEqual([expect.objectContaining({ source: 'web', workspace: GRID.workspace })])
+    expect(unread.length).toBeGreaterThan(0)
+  })
+
+  test('a newer web revision says so over the chart with Sync now, and the TV keeps its changes; Sync now replaces them with the web setup', async () => {
+    await changedOnTheTv()
+    // the web saved a newer setup while the TV was off: the app opens on the TV's desk
+    const sync = fakeChartSync({ epoch: 2, status: { kind: 'changed' } })
+    sync.answer = fakePrepared(GRID, 2)
+    await reopen(sync)
+    await load()
+    expect(inits()).toEqual([expect.objectContaining({ source: 'tv', workspace: SNAP })])
+    await ready({ ...READY, panes: [INFY] })
+    expect(text('chart-sync-text')).toBe(CHANGED)
+    expect(text('chart-sync-now')).toBe('Sync now')
+    expect(await deskOf()).toMatchObject({ workspace: SNAP })
+
+    // Sync now: the TV's desk goes, then the web's setup is loaded and the page built again
+    const mounts = mockDom.mounts
+    let release = () => {}
+    sync.syncNow = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        }),
+    )
+    await press('chart-sync-now')
+    expect(sync.syncNow).toHaveBeenCalledTimes(1)
+    expect(await deskOf()).toBeNull()
+    expect(sync.tvClears).toBeGreaterThan(0)
+    await act(async () => {
+      sync.answer = fakePrepared(GRID, 3)
+      sync.set({ epoch: 3, status: { kind: 'synced', asOf: null } })
+      release()
+    })
+    await settle()
+    // one new page, under the epoch chart sync moved to
+    expect(mockDom.mounts).toBe(mounts + 1)
+    await load()
+    expect(inits()).toEqual([
+      expect.objectContaining({
+        source: 'web',
+        workspace: GRID.workspace,
+        setup: fakeSetup({ epoch: 3 }),
+      }),
+    ])
+    // a snapshot the old page sent as it went is not kept
+    expect(await deskOf()).toBeNull()
+  })
+
+  /** The host lays the chart area out; the page lays out `cells` on a page twice its size. */
+  async function laidOut(cells: CellRect[]) {
+    await fireEvent(screen.getByTestId('chart-area'), 'layout', {
+      nativeEvent: { layout: { x: 0, y: 0, width: 864, height: 442 } },
+    })
+    await event({ name: 'layout', cells, maximized: null, viewport: { w: 1728, h: 884 } })
+  }
+  const ONE: CellRect[] = [{ id: 'p0', x: 0, y: 0, w: 1728, h: 884 }]
+  const TWO: CellRect[] = [
+    { id: 'p0', x: 0, y: 0, w: 862, h: 884 },
+    { id: 'p1', x: 866, y: 0, w: 862, h: 884 },
+  ]
+
+  test('Sync now with nothing to apply (the epoch does not move) still builds the page again over the web setup', async () => {
+    listenRemote()
+    await changedOnTheTv()
+    const sync = chartSync as FakeChartSync
+    await act(async () => sync.set({ status: { kind: 'empty' } }))
+    await laidOut(ONE)
+    // the pane menu's Sync now
+    await fireEvent(screen.getByTestId('pane-overlay-p0'), 'focus')
+    await settle()
+    await press('pane-overlay-p0')
+    await press('pane-entered-p0')
+    await press('pane-menu-sync')
+    await pass(MENU_CLOSE_WAIT_MS)
+    expect(await deskOf()).toBeNull()
+    expect(mockDom.mounts).toBe(2)
+    await load()
+    expect(inits()).toEqual([expect.objectContaining({ source: 'web' })])
+  })
+
+  test("Web layout puts the web's layout and setup back and lets the TV's desk go", async () => {
+    chartSync = fakeChartSync({ epoch: 1 })
+    chartSync.answer = fakePrepared(GRID, 1)
+    await setup()
+    await open()
+    await load()
+    await ready({ ...READY, panes: [PANE, { ...INFY, id: 'p1' }], active: 'p0' })
+    await laidOut(TWO)
+    await press('top-layout')
+    await press('layout-1x1')
+    await event({ name: 'layout', cells: ONE, maximized: null, viewport: { w: 1728, h: 884 } })
+    await settle()
+    expect(useGridStore.getState().tvLayout).toBe('1x1')
+    await event({ name: 'snapshot', workspace: SNAP })
+    expect(await deskOf()).toMatchObject({ layout: '1x1', workspace: SNAP })
+    await press('top-layout')
+    expect(screen.getByTestId('layout-current-1x1')).toBeTruthy()
+    await press('layout-web')
+    expect(await deskOf()).toBeNull()
+    expect(mockDom.mounts).toBe(2)
+    await load()
+    expect(inits()).toEqual([expect.objectContaining({ source: 'web', workspace: GRID.workspace })])
+    expect(useGridStore.getState().tvLayout).toBe('web')
+  })
+
+  test('the chart keeps the screen awake while it is in front and the app is active; Settings over it lets the screensaver run', async () => {
+    await setup()
+    await open()
+    expect(KEEP_AWAKE_TAG).toBe('openalgo-tv-chart')
+    expect(mockAwake.on).toEqual(new Set(['openalgo-tv-chart']))
+    await setFocus(false)
+    expect(mockAwake.on).toEqual(new Set())
+    await setFocus(true)
+    expect(mockAwake.on).toEqual(new Set(['openalgo-tv-chart']))
+    await view?.unmount()
+    await settle()
+    expect(mockAwake.on).toEqual(new Set())
+    expect(mockAwake.calls).toEqual([
+      'on:openalgo-tv-chart',
+      'off:openalgo-tv-chart',
+      'on:openalgo-tv-chart',
+      'off:openalgo-tv-chart',
+    ])
   })
 })
 

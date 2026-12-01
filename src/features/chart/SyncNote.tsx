@@ -21,14 +21,18 @@
 // edge rather than a reserved row: a reserved 32 dp would take that height from the chart on a
 // 540 dp screen at all times for a line that shows rarely, while the overlay costs nothing when it
 // is gone and the pane overlays start under it while it shows.
+// Task 10 (ruling M2-R12): the TV keeps its changes across app opens; when the web's setup is
+// newer than the one they were made over, the line says "Chart setup changed on OpenAlgo web.
+// Select Sync now to see it." with Sync now, which lets the TV's changes go (the page's `syncNow`,
+// tvDesk.ts) and builds the chart over the web's setup.
 import { useEffect, useRef } from 'react'
 import { StyleSheet, View } from 'react-native'
-import { useChartSync, useChartSyncState } from '~/core/chartsync/contract'
-import { log } from '~/core/log/logger'
+import { useChartSyncState } from '~/core/chartsync/contract'
 import { Text } from '~/ui/Text'
 import { useTheme } from '~/ui/theme'
 import { spacing } from '~/ui/tokens'
 import { TvButton } from '~/ui/tv/TvButton'
+import { useGridControls } from './controls'
 import { CHART_COPY, syncNote } from './copy'
 import { useGridStore } from './gridStore'
 import { PANE_NOTICE_HEIGHT } from './PaneNotice'
@@ -94,7 +98,7 @@ export function SyncNote({
 }
 
 function SyncNow({ onFocus, onLeave }: { onFocus?: () => void; onLeave?: () => void }) {
-  const sync = useChartSync()
+  const controls = useGridControls()
   const focused = useRef(false)
   const leave = useRef(onLeave)
   leave.current = onLeave
@@ -117,7 +121,7 @@ function SyncNow({ onFocus, onLeave }: { onFocus?: () => void; onLeave?: () => v
         focused.current = false
       }}
       onPress={() => {
-        sync?.syncNow().catch((e: unknown) => log.warn('chart', 'Sync now failed', e))
+        void controls?.syncNow()
       }}
     />
   )

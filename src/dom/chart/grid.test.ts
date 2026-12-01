@@ -2634,3 +2634,37 @@ test('after a change a snapshot follows in 2 s; one over the cap is not sent', a
   expect(page.errors()).toEqual([])
   // the debounce waits on the real clock: this test takes about 9 s
 }, 20_000)
+
+test('a TV layout and the panes it fills are followed by one snapshot, so the TV keeps them (task 10, ruling M2-R13)', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '2x2' })
+  await settle(500)
+  page.push(GRID_TOPICS.command, {
+    op: 'fill',
+    cells: [
+      { pane: 'p2', inst: { exchange: 'NSE_INDEX', symbol: 'BANKNIFTY' }, interval: '5m' },
+      { pane: 'p3', inst: { exchange: 'BSE_INDEX', symbol: 'SENSEX' }, interval: '5m' },
+    ],
+  })
+  await settle(1_500)
+  expect(snapshots(page)).toEqual([])
+  await waitFor(() => snapshots(page).length === 1, 2_000)
+  const workspace = snapshots(page)[0] as {
+    layout: { preset?: string }
+    panes: Array<{ id: string; symbol: string }>
+  }
+  expect(workspace.layout.preset).toBe('2x2')
+  expect(workspace.panes.map((p) => [p.id, p.symbol])).toEqual(
+    expect.arrayContaining([
+      ['p2', 'BANKNIFTY'],
+      ['p3', 'SENSEX'],
+    ]),
+  )
+  // a layout alone (no pane to fill) is a snapshot too
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '1x1' })
+  await waitFor(() => snapshots(page).length === 2, 3_000)
+  expect((snapshots(page)[1] as { layout: { preset?: string } }).layout.preset).toBe('1x1')
+  expect(page.errors()).toEqual([])
+}, 20_000)

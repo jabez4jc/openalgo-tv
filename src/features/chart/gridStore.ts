@@ -2,7 +2,8 @@
 // and the pane menu name it, which pane is active or maximized, where the cells are, the catalog
 // the menu offers, what was left out of the web's setup and the panes whose web chart settings
 // were refused in part. Besides the events: the web layout the page was built from and the
-// layout the TV picked over it (TV design 5.3), which lasts as long as the page. And `pick`, an
+// layout the TV picked over it (TV design 5.3; a page built from the TV's desk starts on the one
+// kept, task 10). And `pick`, an
 // instrument chosen elsewhere (search; watchlists in milestone 3) for the active pane. And the
 // chart tools' grid lines (task 8): the TV's choice, kept on the TV for the profile and read again
 // for each page, and whether the page's panes show any (its ready). And `asked`, the pane native

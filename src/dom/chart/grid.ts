@@ -40,7 +40,8 @@
 // changed is said at once as that pane's `pane` event (loading again for a new symbol or
 // interval), with each study's settings the TV can change (catalog.ts). SNAPSHOT_MS after the
 // last such change the grid's workspace follows as a `snapshot`, when its JSON is at most
-// MAX_SNAPSHOT_CHARS (task 10 keeps it on the TV); a larger one is not sent.
+// MAX_SNAPSHOT_CHARS (task 10 keeps it on the TV); a larger one is not sent. A layout the TV
+// picked and the panes it filled are such changes too (task 10, ruling M2-R13).
 import { type DataFeed, type OpenAlgoLiveDataFeed, registeredIndicators } from 'openalgo-charts'
 import { type ChartGrid, type ChartGridCell, createChartGrid } from 'openalgo-charts/widget'
 import {
@@ -451,6 +452,7 @@ export function openGridPage(
         send({ v: 1, kind: 'event', name: 'pane', pane: paneInfo(cell, statusOf(cell)) })
       }
       applyLiveSoon()
+      snapshotSoon()
     },
     filled(cells) {
       for (const cell of cells) {
@@ -458,6 +460,7 @@ export function openGridPage(
         send({ v: 1, kind: 'event', name: 'pane', pane: paneInfo(cell, statusOf(cell)) })
       }
       applyLiveSoon()
+      if (cells.length > 0) snapshotSoon()
     },
     nav,
     setGridLines(on) {

@@ -346,7 +346,7 @@ placeholder as the signed-in landing screen (ruling M2-R2).
 | `src/dom/gateway/wsEmulation.test.ts` | `77b8a83` | `src/dom/gateway/wsEmulation.test.ts` | Test changed: no order bus; the order cases left with that code; the order actions are built at run time; new: a page order subscribe is not forwarded; the tool socket case uses a local cap of 120. |
 | `src/features/chart/hooks/useChartGateway.ts` | `77b8a83` | `src/features/chart/useGridGateway.ts` | `useGridGateway({ outbox, active, polling, onEvent })`: no storage handler, intents, setup-write hint or order filter; the chart sync routes answer while chart sync's status gives a page a setup (`synced`, `changed`, `empty`); the emulation's calendars come from `createChartSources` (one reader per services container, `chartSourcesFor`), not TanStack Query. Task 6: once a new page has the outbox, an old page's late event or socket message is dropped (the phone needs the same). |
 | `src/features/chart/screens/ChartScreen.tsx` | `77b8a83` | `src/features/chart/useGridPage.ts`, `src/features/chart/ChartScreen.tsx` | The page lifecycle for the grid: keyed `epoch:n`; sources (intervals and calendars, chart sync's `prepareGrid`) read as each page is made; `grid.init` once all are in or `SOURCE_WAIT_MS` after the load, each still out as its fallback; never an init for a stale epoch (a `prepareGrid` answer newer than the page); `grid.visible` and `grid.redraw` as the screen and app come and go; `GRID_READY_TIMEOUT_MS` (45 s; the phone's 20 s); a load error shows the page's message. Removed: the instrument, meta, books, intents, one-tap, setup sheet, badges and banners. The screen is the TV's: top bar, host, one pane overlay, Reload. Task 6: `reload()` clears the hidden-failure flag, so one epoch is never built twice (the phone needs the same). |
-| `src/features/chart/hooks/useChartSetupNote.ts` (`SETUP_COPY`, `fetchedWhen`) | `77b8a83` | `src/features/chart/copy.ts` | The line's sentences in `CHART_COPY` and `syncLine(status)`; `changed` says "Select Sync now to see it" (task 9a: the line under the top bar has a Sync now button; no Reopen on the TV). No sheet or dropped-study wording yet (task 10). `TIMEOUT_COPY` and `GONE_COPY` are the phone's ChartScreen sentences. |
+| `src/features/chart/hooks/useChartSetupNote.ts` (`SETUP_COPY`, `fetchedWhen`) | `77b8a83` | `src/features/chart/copy.ts` | The line's sentences in `CHART_COPY` and `syncLine(status)`; `changed` says "Select Sync now to see it" (task 9a: the line under the top bar has a Sync now button; no Reopen on the TV). Task 10: `statusLine(status)` (Settings' Chart setup row) and `droppedLine` (the phone's `DROPPED` and `SKIPPED` sheet sentences, "this phone" changed to "this TV"), and `SETUP_COPY.left` as `SETTINGS_COPY.leftOnWeb` in `src/features/account/copy.ts`. `TIMEOUT_COPY` and `GONE_COPY` are the phone's ChartScreen sentences. |
 | `src/features/chart/entry.tsx` | `77b8a83` | `src/features/chart/entry.tsx` | Exports `GridDom`; no web-preview entry. |
 | `src/features/chart/screen.test.tsx` | `77b8a83` | `src/features/chart/screen.test.tsx` | The harness only (the `DomHost` mock, `expo-router` focus mock, `load`, `event`, `sock`, `request`, `pushes`, `settle`, `gate`); the cases are the TV's: grid.init and its fallbacks, the top bar, the timeout and load error, the epoch, the screen in front, and Review Focus 5. The real services are the TV's, over `seedSignedIn`'s fake OpenAlgo. |
 | `test/helpers/fakeChartSync.ts` | `77b8a83` | `test/helpers/fakeChartSync.ts` | The grid's contract: `prepareGrid` (answers or a gate), `markTvChange` (counted), `syncNow`; `fakePrepared(grid, epoch)`. No storage handler or before-sync copy. |
@@ -527,3 +527,30 @@ top bar's derivative label (`copy.ts` `symbolLabel`), the settings rows' control
 (`src/dom/chart/catalog.ts`, `StudyInput` in `protocol.ts` and `schemas.ts`). The phone's own symbol search and its
 `studyInputs` counterpart are untouched; if the phone shows a study's settings natively later, the defensive reading
 of a compiled OpenScript descriptor (an input with no label, a choice with no options) applies there too.
+
+## Sync now, a TV left on all day, and app opens (milestone 2, task 10)
+
+Reused from the phone (openalgo-mobile `77b8a83`), as words only: `src/features/chart/hooks/useChartSetupNote.ts`'s
+`SETUP_COPY` status sentences (already in `copy.ts`, now also `statusLine` for Settings), its `DROPPED` and `SKIPPED`
+sheet sentences with "this phone" changed to "this TV" (`copy.ts` `droppedLine`), and `SETUP_COPY.left`
+(`src/features/account/copy.ts` `SETTINGS_COPY.leftOnWeb`). The phone needs none of them changed.
+
+Two shared files changed:
+
+- `src/core/chartsync/contract.ts` (from the phone's `src/core/chartsync/contract.ts`): `DeskBase`; `ChartSyncState`
+  gains `syncedAt` and `tv`; `GridPrepared` gains `base`; `markTvChange(base?)`. The TV keeps its own changes across
+  app opens (rulings M2-R12, M2-R13), which the phone does not (its changes last until the app is opened again), so the
+  phone needs none of this.
+- `src/core/chartsync/controller.ts` (from the phone's `src/core/chartsync/controller.ts`): the TV's changes are held
+  as the web setup they were made over (`tvBase`), and a web revision newer than it is `changed`; Sync now lets them
+  go. Also a TV fix: when a page asked for its setup before a cold or long open could apply (the open still waiting
+  for the unlock or its read, so the page's own wait ended first), `prepareGrid` applied the copy in hand, and then the
+  open applied it again, moving the epoch twice and building the page twice. Now the open counts that apply as its own
+  (`Run.applied`). The phone does not need it: its `prepareChart` applies only a revision held back (`pendingApply`),
+  never the copy in hand for an open that has not applied yet (a TV addition from task 3). Covered by
+  `controller.test.ts` ("a page that asks before a cold open can talk ...").
+
+Written for the TV (not a copy): `src/features/chart/tvDesk.ts` (the desk, in memory and per profile on the TV),
+`useChartKeepAwake.ts` (expo-keep-awake while the chart is in front), the desk in `useGridPage.ts`, Settings' chart
+setup rows (`src/app/(app)/settings.tsx`), and on the page a snapshot after a TV layout and a fill
+(`src/dom/chart/grid.ts`).

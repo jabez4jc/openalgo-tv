@@ -129,3 +129,17 @@ test('tokens that cannot be deleted: it throws, and the quietened sign-in works 
   expect(svc.session.isLeaving()).toBe(false)
   expect(svc.scheduler.stats().halted).toBe(false)
 })
+
+test("after sign-out the TV's desk is gone: no chart setup of this account stays for the next (task 10)", async () => {
+  const s = await seedSignedIn()
+  const { services: svc } = await services(s)
+  const pid = s.profile.id
+  await s.kv.set(
+    `oa.${pid}.chartTvDesk`,
+    JSON.stringify({ v: 1, signIn: s.profile.auth.signedInAt }),
+  )
+  await s.kv.set(`oa.pother.chartTvDesk`, '{"v":1}')
+  await signOut(svc)
+  expect(s.kv.data.has(`oa.${pid}.chartTvDesk`)).toBe(false)
+  expect(s.kv.data.has('oa.pother.chartTvDesk')).toBe(true)
+})

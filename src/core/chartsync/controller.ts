@@ -3,9 +3,9 @@
 // One way only: nothing here writes to the server. An open (`cold` when the group mounts, `long`
 // after two minutes or more in the background or Sync now, `quick` before) fetches the web's setup
 // with the device token once the app is unlocked and talking; a cold or long open then applies the
-// best local copy: the epoch moves, so the chart screen builds its page again over the web's
-// setup and the TV's changes go. A profile with no sign-in record or no chart sync at its server
-// sends nothing.
+// best local copy: the epoch moves, so the chart screen builds its page again, over the web's
+// setup, or over the TV's desk when the TV keeps its own changes (task 10). A profile with no
+// sign-in record or no chart sync at its server sends nothing.
 //
 // OpenAlgo TV: adapted from openalgo-mobile's controller. The apply is an epoch bump and the
 // grid's projection in memory (projectGrid.ts), never a reset of chart storage: the grid page saves
@@ -13,6 +13,13 @@
 // revision a late fetch finds is applied over the grid unless the TV has changed what it shows
 // (`markTvChange`); then it waits as `changed` for Sync now or the next open. Custom JavaScript is
 // never on: no indicator module is fetched, kept or served.
+//
+// Task 10 (rulings M2-R12, M2-R13): the TV keeps its changes across app opens, in its desk (the
+// chart screen's, features/chart/tvDesk.ts). The chart screen says which web setup the grid's TV
+// changes were made over (`markTvChange(base)`, again for each page it builds from the desk) or
+// that the grid shows the web's setup (`clearTvChange`). A web revision newer than that base is
+// `changed`, so the sync line offers Sync now; an apply still moves the epoch, and the page is
+// built again from the desk. Sync now lets the TV's changes go.
 //
 // Size (design 15): only the flows that wait in several steps (an open, the state read, the
 // apply, prepareGrid) are async functions; everything else is synchronous or a promise chain,
@@ -37,12 +44,14 @@ import {
   type ChartSync,
   type ChartSyncState,
   type ChartSyncStatus,
+  type DeskBase,
   type GridPrepared,
   type GridProjection,
   LONG_BACKGROUND_MS,
   MODULE_MAX_BYTES,
   OPEN_WAIT_MS,
   type SkippedModule,
+  TV_DESK_NAME,
   TV_MAX_PANES,
 } from './contract'
 import type { ChartSyncFiles } from './files'
@@ -95,7 +104,7 @@ export type ChartSyncController = ChartSync & {
   appState(next: AppStateName): void
   /** `canSend()` may have turned true: an unlock, a ban lifted, a sign-in working again. */
   poke(): void
-  /** Sign-out (design 7.4): stops, then deletes both folders and the record. */
+  /** Sign-out (design 7.4): stops, then deletes both folders and the record, and the TV's desk. */
   forget(): Promise<void>
   /** The group unmounts: nothing more is sent or written. */
   dispose(): void
@@ -104,7 +113,18 @@ export type ChartSyncController = ChartSync & {
 }
 
 type Mode = 'off' | 'no_scope' | 'sync'
-type Run = { kind: OpenKind; apply: boolean; ready: Promise<void>; markReady: () => void }
+type Run = {
+  kind: OpenKind
+  apply: boolean
+  /**
+   * This open's apply is made: a page asked for its grid before the open could apply (its wait
+   * ended first, the open still waiting for the unlock or its read), so prepareGrid applied the
+   * copy in hand, as the open would have (task 10: never a second apply, nor a second build).
+   */
+  applied?: true
+  ready: Promise<void>
+  markReady: () => void
+}
 
 const OFF: ChartSyncStatus = { kind: 'off' }
 /**
@@ -224,8 +244,11 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
   let unanswered = false
   /** A newer revision waits for Sync now, the next open, or a page with no TV change to lose. */
   let pendingApply = false
-  /** The TV changed what the grid shows since the last apply (markTvChange). */
-  let tvChanged = false
+  /**
+   * The grid shows the TV's own changes, made over this web setup (markTvChange); null while it
+   * shows the web's setup. An apply lets it go until the page built then says so again.
+   */
+  let tvBase: DeskBase | null = null
   let tvSkipped: SkippedModule[] = []
   let mounted = 0
   /** The monotonic and the wall clock at the last `background`. */
@@ -234,6 +257,8 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
     status: OFF,
     report: { drawingsLeftOnWeb: 0, skippedModules: [], panesOnWeb: 0, panesShown: 0 },
     epoch: 0,
+    syncedAt: null,
+    tv: null,
   }
   let snapshotText = JSON.stringify(snapshot)
   const listeners = new Set<() => void>()
@@ -287,8 +312,26 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
 
   const newerThanApplied = () => copy !== null && copy.revision > 0 && !copyIsApplied()
 
+  /**
+   * The web has a setup newer than `base`, the one the TV's changes were made over: a later
+   * revision, or any revision of another store (the web's setup started again).
+   */
+  const newerThanBase = (base: DeskBase) =>
+    copy !== null &&
+    copy.revision > 0 &&
+    (copy.revision > base.revision || (base.storeId !== null && copy.store_id !== base.storeId))
+
   /** The grid shows the TV's own changes, which an apply would take away. */
-  const held = () => mounted > 0 && tvChanged
+  const held = () => mounted > 0 && tvBase !== null
+
+  /** The setup applied now, as the base of a change made over it; revision 0's when none is. */
+  function appliedBase(): DeskBase {
+    const a = record.applied
+    if (a !== null && statusNow().kind !== 'empty') {
+      return { revision: a.revision, storeId: a.storeId, at: a.at }
+    }
+    return { revision: 0, storeId: copy?.store_id ?? null, at: record.fetchedAt }
+  }
 
   function statusNow(): ChartSyncStatus {
     const m = mode()
@@ -298,6 +341,8 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
     }
     if (refusedEnvelope || (copy && !readable(copy))) return { kind: 'update_app' }
     if (pendingApply && newerThanApplied()) return { kind: 'changed' }
+    // the TV's own changes on screen, made over an older web setup (task 10)
+    if (tvBase !== null && newerThanBase(tvBase)) return { kind: 'changed' }
     if (copy?.revision === 0) return { kind: 'empty' }
     if (record.applied) return { kind: 'synced', asOf: unanswered ? record.fetchedAt : null }
     return { kind: 'waiting', failed: unanswered }
@@ -330,6 +375,8 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
         panesShown: grid?.report.panesShown ?? 0,
       },
       epoch,
+      syncedAt: mode() === 'sync' ? record.fetchedAt : null,
+      tv: tvBase,
     }
     const text = JSON.stringify(next)
     if (text === snapshotText) return
@@ -494,7 +541,8 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
     }
     projection = projectGrid(doc, TV_MAX_PANES)
     epoch = record.epoch + 1
-    tvChanged = false
+    // the page is built again: from the TV's desk, it says so again (markTvChange)
+    tvBase = null
     try {
       await save({
         epoch,
@@ -548,9 +596,10 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
     wait.cancel()
     // The best local copy: the new one when the fetch settled in time, else the last one. A cold
     // or long open applies with the grid on screen too: its page is keyed by the epoch, so the
-    // screen builds it again over the web's setup (design 5.4), and the TV's changes go.
+    // screen builds it again (design 5.4), over the web's setup or the TV's desk (task 10). Not
+    // twice: a page that asked first may have had it applied already (Run.applied).
     const applied = r.apply
-    if (applied) await apply()
+    if (applied && r.applied !== true) await apply()
     r.markReady()
     if (!settled) await fetching
     if (r.apply && !applied) await apply()
@@ -620,6 +669,7 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
     const grid = shownGrid(kind)
     if (!current || !grid) return Promise.resolve(null)
     const at = epoch
+    const base = appliedBase()
     return openscript(current.setup.modules.openscript).then(
       (scripts): GridPrepared => ({
         epoch: at,
@@ -632,6 +682,7 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
           customJs: false,
         } satisfies ChartSetupInit,
         grid,
+        base,
       }),
     )
   }
@@ -670,6 +721,8 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
         // A waiting revision, when no TV change would go with it; or, in a run that has not
         // applied yet (a start that cannot talk), the copy on the TV.
         const unapplied = projection === null && (kind === 'synced' || kind === 'changed')
+        // the open's own apply when it has not made it yet: it makes no other (Run.applied)
+        if (unapplied && run?.apply === true) run.applied = true
         if ((pendingApply && !held()) || unapplied) await apply()
         return await answer(verified)
       } catch (e) {
@@ -688,16 +741,21 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
       }
     },
 
-    markTvChange() {
-      tvChanged = true
+    markTvChange(base) {
+      tvBase = base ?? tvBase ?? appliedBase()
+      emit()
     },
 
     clearTvChange() {
-      tvChanged = false
+      tvBase = null
+      emit()
     },
 
     syncNow() {
+      // the TV's changes go: the web's setup is applied over the grid as an app open does
+      tvBase = null
       open('long')
+      emit()
       return controller.idle()
     },
 
@@ -750,7 +808,11 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
     forget() {
       controller.dispose()
       forgotten = true
-      return store ? store.forget() : Promise.resolve()
+      // the TV's own changes to the chart go too (task 10): no chart setup is left for the next
+      const desk = d.storage.del(TV_DESK_NAME).catch((e: unknown) => {
+        log.warn(TAG, "the TV's chart could not be deleted", e)
+      })
+      return (store ? store.forget() : Promise.resolve()).then(() => desk)
     },
 
     dispose() {

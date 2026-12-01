@@ -1,12 +1,13 @@
 // The chart screen's words (TV design 5.3). The sync line's sentences are the phone's
 // (features/chart/hooks/useChartSetupNote.ts SETUP_COPY), with "phone" changed to "TV". Since task
 // 9a (ruling M2-R18) the top bar is the active pane's controls, and chart sync says something only
-// when it applies, in one line under the top bar (`syncNote`). The pane menu's words, the
-// intervals in plain words and the named colours the remote picks a study's colour from are here
-// too.
-import type { ChartSyncStatus } from '~/core/chartsync/contract'
+// when it applies, in one line under the top bar (`syncNote`), and in Settings (`statusLine`, and
+// the studies left out, `droppedLine`: the phone's sheet sentences with "on this TV", task 10).
+// The pane menu's words, the intervals in plain words and the named colours the remote picks a
+// study's colour from are here too.
+import type { ChartSyncStatus, SkippedModule } from '~/core/chartsync/contract'
 import { istClock, istDate } from '~/core/realtime/marketHours'
-import type { Catalog, PaneInfo } from '~/dom/bridge/protocol'
+import type { Catalog, DroppedReason, PaneDropped, PaneInfo } from '~/dom/bridge/protocol'
 import type { TvLayout } from './layouts'
 
 /** A page not ready in time, or one whose first load failed without a message. */
@@ -74,7 +75,10 @@ export const HINT_COPY = {
   topBarFailed: 'OK: open · Left/Right: move · Down: reload',
   menu: 'OK: pick · Back: close',
   submenu: 'OK: pick · Back: go back',
-  stepper: 'Left/Right: change · OK: apply · Back: go back',
+  /** A number or a choice with nothing changed yet: OK does nothing there (task 10, C3). */
+  stepper: 'Left/Right: change · Back: go back',
+  /** ...and once something on the panel changed, OK applies it. */
+  stepperApply: 'Left/Right: change · OK: apply · Back: go back',
   toggle: 'OK: switch · Back: go back',
   colour: 'OK: pick a colour · Back: go back',
   apply: 'OK: apply · Back: go back',
@@ -91,6 +95,8 @@ export const TOP_COPY = {
   indicators: 'Indicators',
 } as const
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
 /** The longest symbol the top bar shows whole; a longer one ends in an ellipsis at this length. */
 export const SYMBOL_CHARS = 16
 
@@ -105,19 +111,41 @@ export function shortSymbol(symbol: string): string {
  */
 const DERIVATIVE =
   /^([A-Z0-9&_-]+?)(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(\d{2})(?:(\d+(?:\.\d+)?)(CE|PE)|FUT)$/
+const EXPIRY_MONTHS = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ')
+
+/**
+ * An expiry as the trader reads it (task 10, C2): `2 Dec`, with the year when the date is not
+ * within the twelve months from today (IST), so two expiries never read the same; null for a day
+ * that is no date.
+ */
+function expiryLabel(day: string, month: string, year: string, now: number): string | null {
+  const m = EXPIRY_MONTHS.indexOf(month)
+  const d = Number(day)
+  const y = 2000 + Number(year)
+  const date = new Date(Date.UTC(y, m, d))
+  if (m < 0 || date.getUTCMonth() !== m || date.getUTCDate() !== d) return null
+  const iso = date.toISOString().slice(0, 10)
+  const today = istDate(now)
+  const [ty, tm, td] = today.split('-').map(Number) as [number, number, number]
+  const yearOn = new Date(Date.UTC(ty + 1, tm - 1, td)).toISOString().slice(0, 10)
+  const short = `${d} ${MONTHS[m]}`
+  return iso >= today && iso < yearOn ? short : `${short} ${y}`
+}
 
 /**
  * A symbol as the top bar and the pane menu show it (task 9b, from task 9a's review): an option is
- * its underlying, strike and side, then its expiry as the symbol writes it (`NIFTY 26000 CE
- * 02DEC26`); a future its underlying, FUT and expiry (`NIFTY FUT 29DEC26`). What a trader needs
- * comes first, so it is never the part cut off, and two contracts never look the same. Any other
- * symbol is shown as shortSymbol shows it.
+ * its underlying, strike and side, then its expiry (`NIFTY 26000 CE 2 Dec`); a future its
+ * underlying, FUT and expiry (`NIFTY FUT 29 Dec`). Task 10 (C2): the expiry is compact, with the
+ * year only when it is not within the next twelve months (`NIFTY 26000 CE 2 Dec 2027`), so two
+ * contracts never look the same. What a trader needs comes first, so it is never the part cut off.
+ * Any other symbol is shown as shortSymbol shows it.
  */
-export function symbolLabel(symbol: string): string {
+export function symbolLabel(symbol: string, now: number = Date.now()): string {
   const m = DERIVATIVE.exec(symbol)
   if (m === null) return shortSymbol(symbol)
   const [, under, day, month, year, strike, side] = m
-  const expiry = `${day}${month}${year}`
+  const expiry = expiryLabel(day as string, month as string, year as string, now)
+  if (expiry === null) return shortSymbol(symbol)
   return strike === undefined ? `${under} FUT ${expiry}` : `${under} ${strike} ${side} ${expiry}`
 }
 
@@ -207,7 +235,9 @@ export const SEARCH_COPY = {
 /** The symbol search's hint line, true for where the focus is (ruling M2-R16 item 2). */
 export const SEARCH_HINT = {
   mic: 'OK: speak · Down: type',
-  field: 'Type a symbol · Down: results',
+  /** The field with nothing found below it: Down goes nowhere (task 10, C11). */
+  field: 'Type a symbol · Back: return to chart',
+  fieldResults: 'Type a symbol · Down: results',
   list: 'OK: open chart · Back: return to chart',
   retry: 'OK: try again · Back: return to chart',
 } as const
@@ -248,14 +278,58 @@ export const LAYOUT_COPY: Readonly<Record<TvLayout, string>> = {
   '2x2': '2 x 2',
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
 /** '28 Nov at 4:42 pm', in IST. */
 export function fetchedWhen(ms: number): string {
   const [, m, d] = istDate(ms).split('-')
   const { hh, mm } = istClock(ms)
   const h12 = hh % 12 === 0 ? 12 : hh % 12
   return `${Number(d)} ${MONTHS[Number(m) - 1] ?? '?'} at ${h12}:${String(mm).padStart(2, '0')} ${hh < 12 ? 'am' : 'pm'}`
+}
+
+/**
+ * What chart sync's status says in words, as Settings' Chart setup row says it (task 10): the
+ * phone's sentences with "TV" for "phone", and "Select Sync now" where the phone says "Reopen the
+ * chart". Null where chart sync is off (an older server, no provider). The panes the TV leaves out
+ * are said once, in Settings' "Left out on this TV".
+ */
+export function statusLine(status: ChartSyncStatus | null): string | null {
+  return syncLine(status)
+}
+
+/** A study the TV left out, by the page's reason (the phone's sheet, "on this TV"). */
+const DROPPED: Record<DroppedReason, (id: string, file: string | undefined) => string> = {
+  unknown_study: (id) => `${id} (needs a newer app)`,
+  module_failed: (id) => `${id} (the indicator could not be loaded)`,
+  module_not_loaded: (id, file) =>
+    file
+      ? `${id} (comes from your indicator ${file}, which this TV does not run)`
+      : `${id} (comes from your own indicator, which this TV does not run)`,
+  custom_js_off: (id) => `${id} (not supported on this TV yet)`,
+  not_allowed: (id) => `${id} (uses something this TV does not allow)`,
+  settings_mismatch: (id) => `${id} (its settings do not match this TV's version)`,
+  script_newer: (id) => `${id} (needs a newer app)`,
+  script_error: (id) => `${id} (could not be compiled)`,
+}
+
+/** A study whose file the server (or the TV) did not deliver: that reason first. */
+const SKIPPED: Record<Exclude<SkippedModule['reason'], 'other'>, (id: string) => string> = {
+  contains_credential: (id) =>
+    `${id} (holds one of your saved keys or tokens, so OpenAlgo did not send it)`,
+  too_large: (id) => `${id} (too large to send to devices)`,
+  too_many: (id) => `${id} (more indicators than OpenAlgo sends to devices)`,
+  outside_folder: (id) => `${id} (not in OpenAlgo's indicator folder)`,
+  not_verified: (id) => `${id} (did not arrive intact; it is fetched again next time)`,
+}
+
+/**
+ * A study the TV left out, as Settings lists it (task 10): the phone's sheet sentence with "on
+ * this TV". `skipped` is the module its file named, when the server or the TV did not deliver it.
+ */
+export function droppedLine(d: PaneDropped & { skipped?: SkippedModule }): string {
+  const skip = d.skipped
+  return skip !== undefined && skip.reason !== 'other'
+    ? SKIPPED[skip.reason](d.id)
+    : DROPPED[d.reason](d.id, d.file)
 }
 
 /**
@@ -310,10 +384,14 @@ export function syncLine(status: ChartSyncStatus | null): string | null {
   }
 }
 
-/** A pane as the top bar names it: `NIFTY · 5m · Candles` (the chart type by the catalog's name). */
+/**
+ * A pane as the pane menu's title names it: `NIFTY · 5m · Candles` (the chart type by the
+ * catalog's name; an option or a future as symbolLabel says it, task 10, C2).
+ */
 export function paneLine(pane: PaneInfo, catalog: Catalog | null): string {
   const type = catalog?.chartTypes.find((t) => t.id === pane.chartType)?.name ?? pane.chartType
-  return [pane.symbol, pane.interval, type].filter((part) => part !== '').join(' · ')
+  const symbol = pane.symbol === '' ? '' : symbolLabel(pane.symbol)
+  return [symbol, pane.interval, type].filter((part) => part !== '').join(' · ')
 }
 
 /** The library's prefix on its own errors, which the trader has no use for. */

@@ -4,8 +4,10 @@
 // answers a command with the pane as it is after it.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native'
 import { BackHandler, TVEventHandler } from 'react-native'
+import { usePrefs } from '~/core/config/prefs'
 import { type Services, ServicesProvider } from '~/core/services/services'
 import type { GridCommand, PaneInfo, PaneStudy } from '~/dom/bridge/protocol'
+import { buildTheme, ThemeProvider } from '~/ui/theme'
 import { focus as FOCUS, spacing } from '~/ui/tokens'
 import { type FakeChartSync, fakeChartSync } from '../../../test/helpers/fakeChartSync'
 import { type GridControls, GridControlsContext } from './controls'
@@ -148,11 +150,13 @@ function page(c: GridCommand) {
 async function open(start: PanePanel = 'root', id = 'p1') {
   const services = { chartSync } as unknown as Services
   await render(
-    <ServicesProvider value={services}>
-      <GridControlsContext.Provider value={controls}>
-        <PaneMenu pane={id} start={start} onClose={onClose} onHint={onHint} />
-      </GridControlsContext.Provider>
-    </ServicesProvider>,
+    <ThemeProvider>
+      <ServicesProvider value={services}>
+        <GridControlsContext.Provider value={controls}>
+          <PaneMenu pane={id} start={start} onClose={onClose} onHint={onHint} />
+        </GridControlsContext.Provider>
+      </ServicesProvider>
+    </ThemeProvider>,
   )
   await flush()
 }
@@ -206,7 +210,15 @@ beforeEach(() => {
   syncNow = jest.fn(() => Promise.resolve())
   chartSync.syncNow = syncNow
   posted = []
-  controls = { post: jest.fn(page), reload: jest.fn(), redraw: jest.fn(), ready: true }
+  controls = {
+    post: jest.fn(page),
+    reload: jest.fn(),
+    redraw: jest.fn(),
+    ready: true,
+    markTvChange: () => chartSync.markTvChange(),
+    syncNow: () => chartSync.syncNow(),
+    webLayout: jest.fn(),
+  }
   onClose = jest.fn()
   onHint = jest.fn()
   backs = []
@@ -424,10 +436,13 @@ test('Indicator settings on HalfTrend: Amplitude 2 -> Right -> 3, Apply posts st
   expect(screen.getByTestId('study-input-amplitude').props.hasTVPreferredFocus).toBe(true)
   expect(text('study-input-amplitude-value')).toBe('2')
   await focus('study-input-amplitude')
+  // nothing to apply yet: OK does nothing here, and the hint does not offer it (task 10, C3)
   expect(lastHint()).toBe(HINT_COPY.stepper)
-  expect(HINT_COPY.stepper).toBe('Left/Right: change · OK: apply · Back: go back')
+  expect(HINT_COPY.stepper).toBe('Left/Right: change · Back: go back')
   await tv('right')
   expect(text('study-input-amplitude-value')).toBe('3')
+  expect(lastHint()).toBe(HINT_COPY.stepperApply)
+  expect(HINT_COPY.stepperApply).toBe('Left/Right: change · OK: apply · Back: go back')
   // Left at the lowest value stays there
   await tv('left')
   await tv('left')
@@ -480,7 +495,8 @@ test('a switch turns with OK, a choice cycles with Left and Right, a colour is p
   await press('study-input-showLabels')
   expect(text('study-input-showLabels-value')).toBe('Off')
   await focus('study-input-source')
-  expect(lastHint()).toBe(HINT_COPY.stepper)
+  // the switch turned: there is something to apply
+  expect(lastHint()).toBe(HINT_COPY.stepperApply)
   expect(text('study-input-source-value')).toBe('Close')
   await tv('right')
   expect(text('study-input-source-value')).toBe('Open')
@@ -701,9 +717,12 @@ test('each settings row looks like its control: a number and a choice have Left 
     const own = node.props?.testID ? [node.props.testID] : []
     return [...own, ...(node.children ?? []).flatMap(order)]
   }
-  expect(order(row).filter((id) => /amplitude/.test(id) && id !== 'study-input-amplitude')).toEqual(
-    ['study-less-amplitude', 'study-input-amplitude-value', 'study-more-amplitude'],
-  )
+  const parts = order(row).filter((id) => /^study-.*amplitude/.test(id))
+  expect(parts.filter((id) => id !== 'study-input-amplitude')).toEqual([
+    'study-less-amplitude',
+    'study-input-amplitude-value',
+    'study-more-amplitude',
+  ])
   // at its lowest the Left arrow is dimmed: Left can go no further
   await focus('study-input-amplitude')
   await tv('left')
@@ -798,9 +817,10 @@ const LABELS: PaneStudy = {
 test('a setting whose condition is false shows as disabled: dimmed, OK and Left/Right change nothing, the hint says why; turning its switch on in the draft enables it (task 9b, C7)', async () => {
   seed({ panes: { p0: pane({ id: 'p0' }), p1: { ...P1, studies: [LABELS] } } })
   await openSettings('o1')
-  expect(look('study-input-labelColor').opacity as number).toBeLessThan(1)
-  expect(look('study-input-size').opacity as number).toBeLessThan(1)
-  expect(look('study-input-showLabels').opacity ?? 1).toBe(1)
+  // what the row says is dimmed (task 10, C4: never its focus ring)
+  expect(look('content-study-input-labelColor').opacity as number).toBeLessThan(1)
+  expect(look('content-study-input-size').opacity as number).toBeLessThan(1)
+  expect(look('content-study-input-showLabels').opacity ?? 1).toBe(1)
   await focus('study-input-labelColor')
   expect(lastHint()).toBe(HINT_COPY.inactive)
   expect(HINT_COPY.inactive).toBe('Off with these settings · Back: go back')
@@ -812,14 +832,14 @@ test('a setting whose condition is false shows as disabled: dimmed, OK and Left/
   // Show labels on: the colour can be changed now, before Apply
   await focus('study-input-showLabels')
   await press('study-input-showLabels')
-  expect(look('study-input-labelColor').opacity ?? 1).toBe(1)
+  expect(look('content-study-input-labelColor').opacity ?? 1).toBe(1)
   await focus('study-input-labelColor')
   expect(lastHint()).toBe(HINT_COPY.colour)
   await press('study-input-labelColor')
   expect(screen.getByTestId('study-colour-Blue')).toBeTruthy()
   await press('study-colour-Red')
   // the size still waits for a setting the TV cannot change
-  expect(look('study-input-size').opacity as number).toBeLessThan(1)
+  expect(look('content-study-input-size').opacity as number).toBeLessThan(1)
   await press('study-apply')
   expect(posted).toEqual([
     {
@@ -874,3 +894,59 @@ test("a change the page refuses says so on one line, 'Could not change the inter
   // none of them was the TV's change
   expect(chartSync.tvChanges).toBe(0)
 })
+
+// ── task 10: carried from task 9b's review (design 5.0) ─────────────────────────────────────
+
+test('an option or a future never looks like another: the Symbol value and the title keep its strike, side and expiry, and may take two lines (task 10, C2)', async () => {
+  seed({
+    panes: {
+      p0: pane({ id: 'p0' }),
+      p1: { ...P1, symbol: 'BANKNIFTY30DEC2656000CE', exchange: 'NFO' },
+    },
+  })
+  await open()
+  expect(text('pane-menu-symbol')).toBe('SymbolBANKNIFTY 56000 CE 30 Dec')
+  const value = screen.getByTestId('pane-menu-symbol-value')
+  expect(value.props.numberOfLines).toBe(2)
+  expect(Object.assign({}, ...[value.props.style].flat(9)).maxWidth ?? Infinity).toBeGreaterThan(
+    160,
+  )
+  expect(text('pane-menu-title')).toBe('BANKNIFTY 56000 CE 30 Dec · 15m · Line')
+  expect(screen.getByTestId('pane-menu-title').props.numberOfLines).toBe(2)
+})
+
+test('an inactive setting dims what it says, never its focus ring (task 10, C4)', async () => {
+  seed({ panes: { p0: pane({ id: 'p0' }), p1: { ...P1, studies: [LABELS] } } })
+  await openSettings('o1')
+  // the row itself keeps full strength: the ring drawn on it is the app's large ring
+  expect(look('study-input-labelColor').opacity ?? 1).toBe(1)
+  expect(look('content-study-input-labelColor').opacity as number).toBeLessThan(1)
+  expect(look('content-study-input-showLabels').opacity ?? 1).toBe(1)
+  await focus('study-input-labelColor')
+  expect(look('study-input-labelColor')).toMatchObject({ borderWidth: FOCUS.ringWidth })
+  expect(look('study-input-labelColor').opacity ?? 1).toBe(1)
+})
+
+test.each(['dark', 'light'] as const)(
+  'in the %s theme Black and White have an outline that reads at 3 m, in the list and on the row (task 10, C7)',
+  async (scheme) => {
+    usePrefs.setState({ theme: scheme })
+    const { c } = buildTheme(scheme)
+    try {
+      await openSettings()
+      const swatch = look('study-swatch-upColor')
+      expect(swatch).toMatchObject({ borderWidth: 2, borderColor: c.mutedForeground })
+      await press('study-input-upColor')
+      for (const name of ['Black', 'White']) {
+        const s = Object.assign(
+          {},
+          ...[screen.getByTestId(`swatch-study-colour-${name}`).props.style].flat(9),
+        )
+        expect([name, s.borderWidth, s.borderColor]).toEqual([name, 2, c.mutedForeground])
+      }
+    } finally {
+      await cleanup()
+      usePrefs.setState({ theme: 'dark' })
+    }
+  },
+)
