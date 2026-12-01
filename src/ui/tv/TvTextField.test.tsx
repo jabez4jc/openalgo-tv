@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react-native'
-import { StyleSheet, TextInput } from 'react-native'
+import { Animated, StyleSheet, TextInput } from 'react-native'
 import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
-import { ThemeProvider } from '../theme'
+import { buildTheme, ThemeProvider } from '../theme'
 import { tokens } from '../tokens'
 import { TvTextField } from './TvTextField'
 
@@ -179,31 +179,97 @@ test('framed: typed text and the keyboard Done key go through its TextInput', as
   expect(onSubmit).toHaveBeenCalledTimes(1)
 })
 
+// Done on the TV keyboard (fix round 1, findings 2 and 3): a single-line field blurs as it submits
+// (blurAndSubmit), and ReactTextInputManager's editor action then calls clearFocusAndMaybeRefocus:
+// View.clearFocus, and Android gives the focus to the first focusable on screen (the chart's top
+// bar, outside the open pane menu), and the TV keyboard hides. A framed field takes it back: its
+// box is made again (a new key) as the preferred view, which asks for the focus as it is made.
+test('framed: the keyboard Done key submits, closes the keyboard and gives the focus back to the box, made again as the preferred view each time', async () => {
+  const onSubmit = jest.fn()
+  await render(
+    <ThemeProvider>
+      <TvTextField
+        testID="find"
+        label="Type to find"
+        value="super"
+        framed
+        onChangeText={() => {}}
+        onSubmit={onSubmit}
+      />
+    </ThemeProvider>,
+  )
+  const box = screen.getByTestId('find')
+  expect(box.props.hasTVPreferredFocus).toBe(false)
+  // Done blurs as it submits: the TV keyboard closes (ReactEditText hides it as the focus goes)
+  expect(screen.getByTestId('find-input').props.submitBehavior).toBe('blurAndSubmit')
+  await fireEvent.press(box)
+  await fireEvent(screen.getByTestId('find-input'), 'focus')
+  expect(flat(screen.getByTestId('find')).borderColor).toBe(tokens.dark.primary)
+  // Done: the blur that comes with it is for a TextInput made again, so it may never be heard
+  await fireEvent(screen.getByTestId('find-input'), 'submitEditing')
+  expect(onSubmit).toHaveBeenCalledTimes(1)
+  const again = screen.getByTestId('find')
+  expect(again).not.toBe(box)
+  expect(again.props.hasTVPreferredFocus).toBe(true)
+  expect(screen.getByTestId('find-input').props.value).toBe('super')
+  // the box takes the focus: the ring; Down to a row: the edge at rest, not a ring left behind
+  await fireEvent(again, 'focus')
+  expect(flat(screen.getByTestId('find')).borderColor).toBe(tokens.dark.primary)
+  await fireEvent(screen.getByTestId('find'), 'blur')
+  expect(flat(screen.getByTestId('find')).borderColor).toBe(tokens.dark.ring)
+  // OK, Done again: made again once more (a flag already true would ask for nothing)
+  await fireEvent.press(screen.getByTestId('find'))
+  await fireEvent(screen.getByTestId('find-input'), 'focus')
+  await fireEvent(screen.getByTestId('find-input'), 'submitEditing')
+  expect(onSubmit).toHaveBeenCalledTimes(2)
+  const third = screen.getByTestId('find')
+  expect(third).not.toBe(again)
+  expect(third.props.hasTVPreferredFocus).toBe(true)
+})
+
+test('a plain field keeps the default Done (its screen decides what follows)', async () => {
+  await render(
+    <TvTextField testID="field" label="L" value="" onChangeText={() => {}} onSubmit={() => {}} />,
+  )
+  expect(screen.getByTestId('field').props.submitBehavior).toBeUndefined()
+})
+
 describe.each(['dark', 'light'] as const)('framed, %s', (scheme) => {
   const c = tokens[scheme]
+  const ring = buildTheme(scheme).focus
   beforeEach(() => usePrefs.setState({ ...PREFS_DEFAULTS, theme: scheme }))
   afterEach(() => usePrefs.setState(PREFS_DEFAULTS))
 
-  test('at rest its edge reads at 3 m on a card-coloured panel; the focus ring shows while the box or its TextInput has the focus', async () => {
-    await framed(false)
-    const box = () => flat(screen.getByTestId('find'))
-    expect(box()).toMatchObject({ borderWidth: 3, borderColor: c.mutedForeground })
-    expect(box().backgroundColor).toBe(c.card)
-    // WCAG's 3:1 for a control's edge, against the card the pane menu is drawn in
-    expect(contrast(box().borderColor as string, c.card)).toBeGreaterThan(4.5)
-    // what is typed, and the placeholder colour, read from 3 m too
-    const input = screen.getByTestId('find-input')
-    expect(flat(input).color).toBe(c.foreground)
-    expect(input.props.placeholderTextColor).toBe(c.mutedForeground)
-    expect(contrast(c.mutedForeground, c.card)).toBeGreaterThan(4.5)
-    // the box's focus: the large ring in the focus colour (unchanged)
-    await fireEvent(screen.getByTestId('find'), 'focus')
-    expect(box()).toMatchObject({ borderWidth: 3, borderColor: c.primary })
-    // OK: the focus goes to the TextInput, and the ring stays while it types
-    await fireEvent(screen.getByTestId('find'), 'blur')
-    await fireEvent(screen.getByTestId('find-input'), 'focus')
-    expect(box().borderColor).toBe(c.primary)
-    await fireEvent(screen.getByTestId('find-input'), 'blur')
-    expect(box().borderColor).toBe(c.mutedForeground)
+  test('at rest its edge reads at 3 m on the card and is told from the focus ring (3:1 against both); focused, the ring shows and the box grows, so colour is not the only change', async () => {
+    const grows = jest.spyOn(Animated, 'timing')
+    try {
+      await framed(false)
+      const box = () => flat(screen.getByTestId('find'))
+      const rest = box().borderColor as string
+      expect(box().borderWidth).toBe(3)
+      expect(box().backgroundColor).toBe(c.card)
+      // WCAG 1.4.11's 3:1 for a control's edge, against the card the pane menu is drawn in
+      expect(contrast(rest, c.card)).toBeGreaterThanOrEqual(3)
+      // WCAG 2.4.13's 3:1 between the focused and the unfocused state, and design 5.0 item 3
+      // (a large, unmistakable ring): the ring that replaces the edge is told from it at 3 m
+      expect(contrast(rest, ring)).toBeGreaterThanOrEqual(3)
+      // what is typed, and the placeholder colour, read from 3 m too (WCAG 1.4.3's 4.5:1 for text)
+      const input = screen.getByTestId('find-input')
+      expect(flat(input).color).toBe(c.foreground)
+      expect(input.props.placeholderTextColor).toBe(c.mutedForeground)
+      expect(contrast(c.mutedForeground, c.card)).toBeGreaterThanOrEqual(4.5)
+      // the box's focus: the large ring in the focus colour, and the gentle grow of every control
+      await fireEvent(screen.getByTestId('find'), 'focus')
+      expect(box()).toMatchObject({ borderWidth: 3, borderColor: ring })
+      expect(grows.mock.calls.map(([, to]) => to.toValue)).toEqual([1.05])
+      // OK: the focus goes to the TextInput, and the ring stays while it types
+      await fireEvent(screen.getByTestId('find'), 'blur')
+      await fireEvent(screen.getByTestId('find-input'), 'focus')
+      expect(box().borderColor).toBe(ring)
+      await fireEvent(screen.getByTestId('find-input'), 'blur')
+      expect(box().borderColor).toBe(rest)
+    } finally {
+      grows.mockRestore()
+    }
   })
 })

@@ -262,7 +262,9 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
       then a study, the built-ins and the trader's OpenScript studies, never a custom JavaScript indicator; at its top
       a "Type to find" field, its first focus (task 11b, ruling M2-R23: Trend lists about 41 studies, Momentum about
       30; task 11c: the field's box takes that focus, with no keyboard, and OK in it opens the TV keyboard, since
-      Android TV gives a panel's first focus only to a View, never to a text field; its edge at rest reads at 3 m):
+      Android TV gives a panel's first focus only to a View, never to a text field; its edge at rest reads at 3 m
+      and is 3:1 against its focus ring, and the box grows as it takes the focus; the keyboard's Done closes the
+      keyboard and gives the focus back to the box, never out of the menu):
       typed with the TV keyboard, it finds studies by name in every group, whatever the case, in the groups'
       place, Down goes into them and OK adds one, words that find nothing say "No indicators match <words>", and Back
       closes the keyboard, then the panel; its hint "Type to find · Down: results" (with nothing typed "Down: groups",

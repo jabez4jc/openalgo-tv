@@ -1348,7 +1348,8 @@ test('OK on Type to find opens the TV keyboard: the box gives the focus to its T
   // Down into the results: the ring goes from the field
   await fireEvent(screen.getByTestId('pane-menu-find-input'), 'blur')
   await focus('pane-menu-study-supertrend')
-  expect(look('pane-menu-find').borderColor).toBe(c.mutedForeground)
+  // the edge at rest: dark's ring colour, 3:1 against the card and against the focus ring
+  expect(look('pane-menu-find').borderColor).toBe(c.ring)
   expect(lastHint()).toBe(HINT_COPY.submenu)
 })
 
@@ -1407,4 +1408,83 @@ test('every panel of the menu makes exactly one view, a View, the preferred one:
   expect(takesFocus()).toEqual(['study-colour-Blue'])
   // the trap stays a plain trap with autoFocus: no destinations anywhere
   expect(screen.getByTestId('pane-menu-trap').props.testOnlyDestinations).toBeUndefined()
+})
+
+// ── Done on the TV keyboard keeps the focus in the menu (task 11c fix round 1, findings 2 and 3) ──
+// A single-line field blurs as it submits (blurAndSubmit): ReactTextInputManager's editor action
+// calls clearFocusAndMaybeRefocus, and Android's View.clearFocus gives the focus to the first
+// focusable on screen, the top bar's symbol, while the menu is open. The screen ignores that report,
+// so the hint would stay the field's with the focus out of the menu. Type to find's box is made
+// again as the preferred view instead, and takes the focus back; the TV keyboard has closed.
+
+test("Done on the TV keyboard closes it and gives the focus back to Type to find: its box is made again as the one preferred view, no row is, and the hint stays the field's (task 11c fix round 1)", async () => {
+  const { focus: ringColour } = buildTheme('dark')
+  seed({ catalog: longCatalog() })
+  await open('indicators')
+  await press('pane-menu-add')
+  // back from a group: that group takes the focus, so the box is not made as the preferred view
+  await focus('pane-menu-category-Trend')
+  await press('pane-menu-category-Trend')
+  expect(await pressBack()).toBe(true)
+  expect(takesFocus()).toEqual(['pane-menu-category-Trend'])
+  // Up to the field, OK, words
+  await focus('pane-menu-find')
+  await press('pane-menu-find')
+  await fireEvent(screen.getByTestId('pane-menu-find'), 'blur')
+  await focus('pane-menu-find-input')
+  await type('super')
+  expect(items('pane-menu-study-')).toEqual(['pane-menu-study-supertrend'])
+  expect(lastHint()).toBe(HINT_COPY.find)
+  // Done: the field blurs as it submits (the TV keyboard closes) ...
+  expect(screen.getByTestId('pane-menu-find-input').props.submitBehavior).toBe('blurAndSubmit')
+  await fireEvent(screen.getByTestId('pane-menu-find-input'), 'submitEditing')
+  await flush()
+  // ... and the box, made again as the preferred view, takes the focus back; no row does
+  expect(takesFocus()).toEqual(['pane-menu-find'])
+  expect(lastHint()).toBe(HINT_COPY.find)
+  expect(onClose).not.toHaveBeenCalled()
+  expect(posted).toEqual([])
+  expect(screen.getByTestId('pane-menu-find-input').props.value).toBe('super')
+  await focus('pane-menu-find')
+  expect(look('pane-menu-find').borderColor).toBe(ringColour)
+  expect(lastHint()).toBe(HINT_COPY.find)
+  // Down to the result: the box's ring goes with the focus (none left behind), the row's hint
+  await fireEvent(screen.getByTestId('pane-menu-find'), 'blur')
+  await focus('pane-menu-study-supertrend')
+  expect(look('pane-menu-find').borderColor).not.toBe(ringColour)
+  expect(lastHint()).toBe(HINT_COPY.submenu)
+  // Back: Indicators, with Add indicator focused (11b's step back)
+  expect(await pressBack()).toBe(true)
+  expect(takesFocus()).toEqual(['pane-menu-add'])
+})
+
+test('Done as Add indicator first opened: the box is made again (a new view, as its flag is already true), the only preferred one (task 11c fix round 1)', async () => {
+  await open('indicators')
+  await press('pane-menu-add')
+  const box = screen.getByTestId('pane-menu-find')
+  expect(takesFocus()).toEqual(['pane-menu-find'])
+  await focus('pane-menu-find')
+  await press('pane-menu-find')
+  await fireEvent(screen.getByTestId('pane-menu-find'), 'blur')
+  await focus('pane-menu-find-input')
+  await type('rsi')
+  await fireEvent(screen.getByTestId('pane-menu-find-input'), 'submitEditing')
+  await flush()
+  expect(screen.getByTestId('pane-menu-find')).not.toBe(box)
+  expect(takesFocus()).toEqual(['pane-menu-find'])
+  expect(preferredOf(items('pane-menu-study-'))).toEqual([])
+  expect(lastHint()).toBe(HINT_COPY.find)
+})
+
+test("Type to find's box grows on focus as the rows do, and its row insets it by at least what 1.05 adds, so the ring is never cut (task 11c fix round 1, finding 1)", async () => {
+  await open('indicators')
+  await press('pane-menu-add')
+  const row = Object.assign(
+    {},
+    ...[screen.getByTestId('pane-menu-find-row').props.style].flat(9),
+  ) as Record<string, number>
+  const inset = row.paddingHorizontal ?? 0
+  const width = PANE_MENU_WIDTH - 2 * spacing.md - 2 * inset
+  expect(inset).toBeGreaterThanOrEqual((width * (FOCUS.scale - 1)) / 2)
+  expect(inset).toBe(ROW_INSET)
 })
