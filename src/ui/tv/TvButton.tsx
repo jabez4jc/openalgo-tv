@@ -1,4 +1,4 @@
-import type { Ref } from 'react'
+import { type Ref, useState } from 'react'
 import { type HostInstance, StyleSheet } from 'react-native'
 import { Text } from '../Text'
 import { useTheme } from '../theme'
@@ -13,6 +13,11 @@ import { Focusable } from './Focusable'
  * chart tools and the chart's top bar use it. `disabled` dims it and takes it out of the focus
  * engine's moves (the chart not ready yet, task 9a); `shrink` lets it give up width in a full row,
  * its words ending in an ellipsis.
+ * `preferred` is decided as the button is made, never after (task 9a fix round 1): on the TV a
+ * preferred flag that turns from false to true is a requestFocus (react-native-tvos), so a button
+ * dimmed while the chart loads and enabled again at ready would pull the focus out of the chart.
+ * A button made while dimmed is not preferred (it cannot take the focus then). To ask for the
+ * focus again, make the button again (a new `key`), as the chart's top bar does.
  */
 export function TvButton({
   label,
@@ -37,11 +42,12 @@ export function TvButton({
   ref?: Ref<HostInstance>
 }) {
   const { c } = useTheme()
+  const [pref] = useState(preferred && !disabled)
   return (
     <Focusable
       ref={ref}
       testID={testID}
-      preferred={preferred && !disabled}
+      preferred={pref}
       disabled={disabled}
       skip={disabled}
       onFocus={onFocus}

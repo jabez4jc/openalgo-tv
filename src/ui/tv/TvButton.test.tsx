@@ -107,6 +107,32 @@ test('disabled (task 9a): dimmed, does nothing, and the focus engine passes it b
   expect(flat(screen.getByTestId('c')).opacity).toBeUndefined()
 })
 
+// On the TV a preferred flag that turns from false to true is a requestFocus (react-native-tvos's
+// ReactViewManager.setTVPreferredFocus): it is decided as the button is made, never after.
+test('preferred is decided as the button is made: dimmed and enabled again never turns it on, and one made while dimmed never takes the focus (task 9a fix round 1)', async () => {
+  const show = (disabled: boolean, preferred = true) => (
+    <TvButton testID="b" label="15m" preferred={preferred} disabled={disabled} onPress={() => {}} />
+  )
+  const flag = () => screen.getByTestId('b').props.hasTVPreferredFocus as boolean
+  const view = await render(show(false))
+  const seen = [flag()]
+  // the chart loads again (dimmed), then is ready (enabled): the flag stays as it was made
+  await view.rerender(show(true))
+  seen.push(flag())
+  await view.rerender(show(false))
+  seen.push(flag())
+  expect(seen).toEqual([true, true, true])
+  // the prop asked off later changes nothing either: the flag is the one it was made with
+  await view.rerender(show(false, false))
+  expect(flag()).toBe(true)
+  await view.unmount()
+  // made while dimmed (it cannot take the focus then): not preferred, and enabled later neither
+  const later = await render(show(true))
+  expect(flag()).toBe(false)
+  await later.rerender(show(false))
+  expect(flag()).toBe(false)
+})
+
 test('shrink lets the pill give up width in a full row, its words on one line', async () => {
   await render(<TvButton testID="b" label="BANKNIFTY29DEC2…" shrink onPress={() => {}} />)
   expect(flat(screen.getByTestId('b'))).toMatchObject({ flexShrink: 1, minWidth: 0 })

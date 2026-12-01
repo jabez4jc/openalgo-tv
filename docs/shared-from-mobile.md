@@ -499,3 +499,11 @@ Written for the TV (not a copy):
   `ringColor` and `skip`, `TvButton` `disabled` and `shrink`, and the theme `entered`.
 - Tests: `paneMenu.test.tsx`, `searchSoon.test.tsx`, and the new cases in `grid.test.ts`, `schemas.test.ts`,
   `screen.test.tsx`, `remote.test.ts`, `Focusable.test.tsx` and `TvButton.test.tsx`.
+
+Fix round 1 changed one shared file. `src/core/chartsync/controller.ts` (from the phone's
+`src/core/chartsync/controller.ts`): `synced` carries `asOf` only after a state read of this run ended with no
+answer; before, it carried the stored `fetchedAt` from the moment the local record was read until the first read
+answered, so each app open said the copy was an old one while nothing had failed yet. The phone's controller has the
+same pre-read `asOf` (its `answered` starts false): its chart setup note says "as fetched on ..." during each open's
+first read and then changes to the synced sentence. The phone may want the same change; it is not made there.
+Covered by `controller.test.ts` ("a TV that synced before: while the first read of this run is out ...").

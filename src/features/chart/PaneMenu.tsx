@@ -15,12 +15,23 @@
 //   7. Sync now: chart sync's Sync now.
 //
 // Back closes a panel, then the menu (`onClose`, which gives the focus back where it came from).
+// While the screen closes it (`closing`: the focus is on its way back), Back and the arrows do
+// nothing here: a step back would make a panel's row take the focus back into a menu that goes.
 // A pick that changes what the pane shows (symbol, interval, chart type, studies and their
 // settings) is posted and closes the menu, and is the TV's change (`markTvChange`) once the page
 // shows it on the pane, within CHANGE_WAIT_MS (Task 7's review: never for a change the page
 // refused); picking what the pane shows already changes nothing. Reset view and Full screen are no
 // change of the setup. Until the chart is ready a pick only closes the menu.
 // The hint line is the screen's; `onHint` tells it what the keys do where the focus is here.
+//
+// The focus never leaves the menu as a panel changes (fix round 1, finding 3). A new panel takes
+// the focused row away; with nothing to catch it, Android gives the focus to the first focusable
+// on screen (the top bar's symbol). react-native-tvos parks it on a focus guide above the removed
+// view instead (recoverFocus), but only for a guide with autoFocus (or destinations) and only when
+// the removed child is a plain view, not a ScrollView. So the trap has autoFocus, and each panel
+// is one plain view of its own (`collapsable={false}`, never flattened away), made again for each
+// panel: the guide holds the focus until the new panel's preferred row takes it. A row's preferred
+// flag is decided as it is made (a flag that turned true later would be a requestFocus on the TV).
 import { useRouter } from 'expo-router'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
@@ -140,11 +151,14 @@ function whenShown(pane: string, shows: (p: PaneInfo) => boolean, mark: () => vo
 export function PaneMenu({
   pane,
   start = 'root',
+  closing = false,
   onClose,
   onHint,
 }: {
   pane: string
   start?: PanePanel
+  /** The screen is closing the menu: it stays until the focus is back where it came from. */
+  closing?: boolean
   onClose: () => void
   /** What the keys do where the focus is in the menu. */
   onHint?: (hint: string) => void
@@ -170,6 +184,8 @@ export function PaneMenu({
 
   const close = useRef(onClose)
   close.current = onClose
+  const closingRef = useRef(closing)
+  closingRef.current = closing
   /** The stack as the last change left it, for a Back that comes before the next render. */
   const stackRef = useRef(stack)
   stackRef.current = stack
@@ -190,7 +206,7 @@ export function PaneMenu({
   }, [])
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      back()
+      if (!closingRef.current) back()
       return true
     })
     return () => sub.remove()
@@ -287,6 +303,7 @@ export function PaneMenu({
     })
   }
   const onKey = useCallback((e: TVRemoteEvent) => {
+    if (closingRef.current) return
     const key = keyOf(e)
     if (key === 'left') stepRef.current(-1)
     if (key === 'right') stepRef.current(1)
@@ -512,6 +529,7 @@ export function PaneMenu({
     >
       <TVFocusGuideView
         testID="pane-menu-trap"
+        autoFocus
         trapFocusUp
         trapFocusDown
         trapFocusLeft
@@ -521,39 +539,40 @@ export function PaneMenu({
         <Text testID="pane-menu-title" variant="heading" numberOfLines={1} style={styles.title}>
           {title}
         </Text>
-        {panel.kind === 'settings' ? (
-          <SettingsPanel
-            key={panelKey}
-            inputs={inputs}
-            focus={top.focus}
-            draftOf={draftOf}
-            onRow={(key) => {
-              setRow(key)
-              setOnButton(null)
-            }}
-            onButton={(b) => {
-              setRow(null)
-              setOnButton(b)
-            }}
-            onPressRow={(input) => {
-              if (input.kind === 'boolean') setDraft(input.key, !draftOf(input))
-              else if (input.kind === 'color') {
-                push(
-                  { kind: 'colour', instanceId: study?.instanceId ?? '', key: input.key },
-                  `study-input-${input.key}`,
-                )
-              } else apply()
-            }}
-            onApply={apply}
-            onBack={back}
-          />
-        ) : (
-          <ScrollView key={panelKey} style={styles.list}>
-            {rows.map((r) => (
-              <MenuRow key={r.id} item={r} preferred={r.id === preferredId} />
-            ))}
-          </ScrollView>
-        )}
+        <View key={panelKey} testID="pane-menu-panel" collapsable={false} style={styles.body}>
+          {panel.kind === 'settings' ? (
+            <SettingsPanel
+              inputs={inputs}
+              focus={top.focus}
+              draftOf={draftOf}
+              onRow={(key) => {
+                setRow(key)
+                setOnButton(null)
+              }}
+              onButton={(b) => {
+                setRow(null)
+                setOnButton(b)
+              }}
+              onPressRow={(input) => {
+                if (input.kind === 'boolean') setDraft(input.key, !draftOf(input))
+                else if (input.kind === 'color') {
+                  push(
+                    { kind: 'colour', instanceId: study?.instanceId ?? '', key: input.key },
+                    `study-input-${input.key}`,
+                  )
+                } else apply()
+              }}
+              onApply={apply}
+              onBack={back}
+            />
+          ) : (
+            <ScrollView style={styles.list}>
+              {rows.map((r) => (
+                <MenuRow key={r.id} item={r} preferred={r.id === preferredId} />
+              ))}
+            </ScrollView>
+          )}
+        </View>
       </TVFocusGuideView>
     </View>
   )
@@ -575,6 +594,8 @@ type MenuItem = {
 
 function MenuRow({ item, preferred }: { item: MenuItem; preferred: boolean }) {
   const { c } = useTheme()
+  // decided as the row is made, never after: a panel's rows are made again with each panel
+  const [pref] = useState(preferred)
   const right: ReactNode = item.current ? (
     <Text variant="caption" tone="muted">
       {MENU_COPY.current}
@@ -585,7 +606,7 @@ function MenuRow({ item, preferred }: { item: MenuItem; preferred: boolean }) {
     </Text>
   ) : null
   return (
-    <Focusable testID={item.id} preferred={preferred} onPress={item.onPress} style={styles.item}>
+    <Focusable testID={item.id} preferred={pref} onPress={item.onPress} style={styles.item}>
       <View style={styles.row}>
         {item.swatch === undefined ? null : (
           <View style={[styles.swatch, { backgroundColor: item.swatch, borderColor: c.border }]} />
@@ -678,6 +699,7 @@ const styles = StyleSheet.create({
   },
   trap: { flex: 1 },
   title: { marginBottom: spacing.sm },
+  body: { flexShrink: 1 },
   list: { flexGrow: 0, flexShrink: 1 },
   item: { marginVertical: 2 },
   row: {

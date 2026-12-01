@@ -1,8 +1,13 @@
-// What chart sync has to say, only when it applies (task 9a, ruling M2-R18): one line between the
-// top bar and the chart, inside the safe area, never stacked with a pane's notice (the screen
-// leaves it out while one shows). The chart is not covered: the line takes its own height.
+// What chart sync has to say, only when it applies (task 9a, ruling M2-R18): one line across the
+// top of the chart, under the top bar and inside the safe area, in the pane notice's place: never
+// stacked with a pane's notice (the screen leaves it out while one shows), and over the chart's
+// top edge as the notice is, so the chart never changes size as either comes or goes (fix round 1:
+// a line in the layout's flow resized the WebView and its cells each time). While it shows, the
+// pane overlays start under it (ChartScreen), so Down from Sync now reaches the pane.
 // - An empty web setup: "Open the chart on OpenAlgo web once to bring its setup here".
 // - A setup the TV could not fetch, or one that changed on the web: its sentence and Sync now.
+//   "Could not fetch" is a read of this run that gave no answer: while an app open's first read is
+//   still out nothing has failed, and nothing is said (fix round 1; chart sync's controller).
 // - A sentence only the trader can act on elsewhere (no Charts on this device, an app too old):
 //   the sentence alone.
 // - Over the web's own layout, when it has more panes than the grid shows: how many show.
@@ -18,14 +23,18 @@ import { spacing } from '~/ui/tokens'
 import { Focusable } from '~/ui/tv/Focusable'
 import { CHART_COPY, syncNote } from './copy'
 import { useGridStore } from './gridStore'
+import { PANE_NOTICE_HEIGHT } from './PaneNotice'
 
-/** The line's height in dp: one caption line and a small button with its focus ring. */
-export const SYNC_NOTE_HEIGHT = 32
+/** What the line says: chart sync's sentence and whether Sync now helps, and the panes shown. */
+export type SyncLine = {
+  note: { line: string; syncNow: boolean } | null
+  capped: { shown: number; onWeb: number } | null
+}
 
-export function SyncNote({ onFocus, onLeave }: { onFocus?: () => void; onLeave?: () => void }) {
+/** The line chart sync has now, or null when it has nothing to say (and nothing shows). */
+export function useSyncLine(): SyncLine | null {
   const state = useChartSyncState()
   const tvLayout = useGridStore((s) => s.tvLayout)
-  const { c } = useTheme()
   const note = syncNote(state?.status ?? null)
   const report = state?.report
   // Only over the web's own layout: a layout the TV picked shows what it shows.
@@ -34,15 +43,33 @@ export function SyncNote({ onFocus, onLeave }: { onFocus?: () => void; onLeave?:
     report !== undefined &&
     report.panesShown > 0 &&
     report.panesOnWeb > report.panesShown
-  if (note === null && !capped) return null
+      ? { shown: report.panesShown, onWeb: report.panesOnWeb }
+      : null
+  return note === null && capped === null ? null : { note, capped }
+}
+
+export function SyncNote({
+  line,
+  onFocus,
+  onLeave,
+}: {
+  line: SyncLine
+  onFocus?: () => void
+  onLeave?: () => void
+}) {
+  const { c } = useTheme()
+  const { note, capped } = line
   return (
-    <View testID="chart-sync-line" style={[styles.line, { borderColor: c.border }]}>
+    <View
+      testID="chart-sync-line"
+      style={[styles.line, { backgroundColor: c.card, borderColor: c.border }]}
+    >
       {note === null ? null : (
         <Text testID="chart-sync-text" variant="caption" numberOfLines={1} style={styles.text}>
           {note.line}
         </Text>
       )}
-      {capped ? (
+      {capped === null ? null : (
         <Text
           testID="chart-capped-line"
           variant="caption"
@@ -50,9 +77,9 @@ export function SyncNote({ onFocus, onLeave }: { onFocus?: () => void; onLeave?:
           numberOfLines={1}
           style={styles.text}
         >
-          {CHART_COPY.capped(report.panesShown, report.panesOnWeb)}
+          {CHART_COPY.capped(capped.shown, capped.onWeb)}
         </Text>
-      ) : null}
+      )}
       {note?.syncNow ? <SyncNow onFocus={onFocus} onLeave={onLeave} /> : null}
     </View>
   )
@@ -92,10 +119,15 @@ function SyncNow({ onFocus, onLeave }: { onFocus?: () => void; onLeave?: () => v
 
 const styles = StyleSheet.create({
   line: {
-    height: SYNC_NOTE_HEIGHT,
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: PANE_NOTICE_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+    paddingLeft: spacing.md,
     borderBottomWidth: 1,
   },
   text: { flexShrink: 1 },

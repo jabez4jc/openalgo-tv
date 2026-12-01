@@ -10,7 +10,9 @@
 // - Every button is a TvButton pill (task 8 fix round 1). The symbol ends in an ellipsis past
 //   SYMBOL_CHARS, and the symbol and chart type give up width first in a full row.
 // - `focus` makes one button the preferred view again (a new `n`), so it takes the focus: the
-//   Layout menu or a pane menu panel closed, or the remote's Menu key asked for the top bar.
+//   Layout menu or a pane menu panel closed, or the remote's Menu key asked for the top bar. The
+//   flag is decided as the button is made (TvButton, fix round 1): a value button dimmed while the
+//   chart is built again and enabled at ready never takes the focus back out of the chart.
 import { StyleSheet, View } from 'react-native'
 import { spacing } from '~/ui/tokens'
 import { TvButton } from '~/ui/tv/TvButton'

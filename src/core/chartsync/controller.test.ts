@@ -838,6 +838,43 @@ describe('the answers (design 6)', () => {
     expect(s.c.getState().status).toEqual({ kind: 'synced', asOf: T0 })
   })
 
+  test('a TV that synced before: while the first read of this run is out the status names no fetch time; once that read gives no answer it says when the copy was fetched (task 9a fix round 1)', async () => {
+    const kv = memoryKV()
+    const files = testFiles()
+    const server = new FakeServer()
+    const before = setup({ kv, files, server })
+    await cold(before)
+    expect(before.c.getState().status).toEqual({ kind: 'synced', asOf: null })
+    before.c.dispose()
+    // The app opens again an hour later: the stored record names the copy fetched at T0. Nothing
+    // has failed while the read is out, so nothing says the copy is an old one.
+    const s = setup({ kv, files, server, at: T0 + 3_600 * S })
+    server.next.push('hang')
+    s.c.open('cold')
+    await jest.advanceTimersByTimeAsync(0)
+    expect(server.stateReads).toBe(2)
+    expect(s.c.getState().status).toEqual({ kind: 'synced', asOf: null })
+    // the open applies the copy at 3 s, the read still out: still nothing to say
+    await jest.advanceTimersByTimeAsync(OPEN_WAIT_MS)
+    expect(s.c.getState()).toMatchObject({ epoch: 2, status: { kind: 'synced', asOf: null } })
+    // 15 s of silence: the read is given up, and the copy in use is the one fetched at T0
+    await jest.advanceTimersByTimeAsync(FETCH_IDLE_MS)
+    await s.c.idle()
+    expect(s.c.getState().status).toEqual({ kind: 'synced', asOf: T0 })
+    // the next read is out: the copy is still the one from T0 until it answers
+    server.next.push('hang')
+    s.c.appState('background')
+    s.c.appState('active')
+    await jest.advanceTimersByTimeAsync(0)
+    expect(server.stateReads).toBe(3)
+    expect(s.c.getState().status).toEqual({ kind: 'synced', asOf: T0 })
+    await jest.advanceTimersByTimeAsync(FETCH_IDLE_MS)
+    await s.c.idle()
+    // and one that answers ends it
+    await s.away(LONG_BACKGROUND_MS)
+    expect(s.c.getState().status).toEqual({ kind: 'synced', asOf: null })
+  })
+
   test('an envelope version this build does not read: update_app, the copy kept, nothing applied', async () => {
     const s = setup()
     await cold(s)

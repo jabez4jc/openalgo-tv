@@ -19,13 +19,24 @@
 //   its interval, chart type and Indicators open the pane menu at that panel. OK or Menu inside a
 //   pane opens the pane menu (PaneMenu). While a menu is open the remote is the menu's; when it
 //   closes, the focus goes back where it came from: inside the pane, or the top bar's button.
-// - Chart sync says something only when it applies, in one line between the top bar and the chart
-//   (SyncNote); a pane's notice takes its place while it shows.
+// - Chart sync says something only when it applies, in one line over the chart's top edge in the
+//   pane notice's place (SyncNote); a pane's notice takes its place while it shows. Neither is in
+//   the layout's flow, so the chart (the WebView and its cells) never changes size as they come and
+//   go, and the pane overlays start under whichever shows (fix round 1).
 // - The hint line is true for where the focus is: the loading cover, a pane by its place in the
 //   grid, the notice's Reload, Sync now, and a page that cannot be shown (Reload, and the top bar
 //   over it, from which Back returns to Reload).
 // - Reload takes the focus only when the chart is in front, no menu is open and the focus is on a
 //   pane or nowhere, and never because the remote moved onto a pane already in trouble.
+//
+// Fix round 1 (finding 3): while a menu is open the focus is the menu's. A view the menu takes
+// away while it has the focus leaves it to Android for a moment, which gives it to the first
+// focusable on screen (the top bar's symbol); that focus is not the remote's, so focus reports
+// from outside the menu change nothing while it is open (the pane stays entered, and no pane
+// overlay is made to take the focus out of the menu). A pane menu closes in two steps: the place
+// it was opened from is made again as the preferred view while the menu is still on screen, so
+// the focus moves straight from the menu to it and nothing focused is taken away; the menu goes
+// when that place reports the focus (or after MENU_CLOSE_WAIT_MS, should it never come).
 import { useRouter } from 'expo-router'
 import { type JSX, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -54,7 +65,7 @@ import { PaneMenu, type PanePanel } from './PaneMenu'
 import { PANE_NOTICE_HEIGHT, PaneNotice, usePaneProblem } from './PaneNotice'
 import { PaneOverlay, type PaneViewListener } from './PaneOverlay'
 import type { RemoteEffect } from './remote'
-import { SyncNote } from './SyncNote'
+import { SyncNote, useSyncLine } from './SyncNote'
 import { TopBar, type TopItem } from './TopBar'
 import { useGridPage } from './useGridPage'
 import { useRemote } from './useRemote'
@@ -63,10 +74,27 @@ import { useRemote } from './useRemote'
 // the page again (DomHost): one constant.
 const WEBVIEW = { style: { flex: 1 }, containerStyle: { flex: 1 } }
 
-/** A menu over the chart: the Layout menu, or the pane menu for a pane, opened from `from`. */
+/**
+ * A menu over the chart: the Layout menu, or the pane menu for a pane, opened from `from`. A pane
+ * menu `closing` stays on screen until the focus is back where it was opened from; `n` counts the
+ * openings, so a menu opened again before the last one went is a new one.
+ */
 type Menu =
   | { kind: 'layout' }
-  | { kind: 'pane'; pane: string; start: PanePanel; from: TopItem | 'pane' }
+  | {
+      kind: 'pane'
+      pane: string
+      start: PanePanel
+      from: TopItem | 'pane'
+      n: number
+      closing?: true
+    }
+
+/**
+ * How long a closing pane menu waits for the place it gave the focus to to report it, before it
+ * goes anyway. On the TV the report comes within a frame or two.
+ */
+export const MENU_CLOSE_WAIT_MS = 300
 
 /** Where the focus is, besides what the remote tracks: the hint line says what each one does. */
 type Spot = 'cover' | 'reload' | 'syncNow' | 'failedReload' | null
@@ -91,6 +119,10 @@ export function ChartScreen(): JSX.Element {
   /** The chart area's size in dp, which the page's cells are scaled to. */
   const [host, setHost] = useState<{ width: number; height: number } | null>(null)
   const [menu, setMenu] = useState<Menu | null>(null)
+  const menuRef = useRef(menu)
+  menuRef.current = menu
+  /** The pane menu's openings, for each one's key. */
+  const opened = useRef(0)
   /** What the pane menu says the keys do where the focus is in it. */
   const [menuHint, setMenuHint] = useState<string | null>(null)
   /** A top bar button takes the focus (a menu closed, or Menu asked for the top bar). */
@@ -126,6 +158,9 @@ export function ChartScreen(): JSX.Element {
   const ready = page.phase === 'ready'
   /** The active pane's notice shows: the pane overlays start under it. */
   const notice = usePaneProblem() !== null && ready
+  /** Chart sync's line, in the notice's place when no notice shows. */
+  const syncLine = useSyncLine()
+  const lineShown = !notice && syncLine !== null
   const shown = page.phase === 'loading' || ready
 
   /** The pane the remote is inside, as the screen last drew it (the pane menu's pane). */
@@ -136,14 +171,16 @@ export function ChartScreen(): JSX.Element {
       else if (e === 'focusPane') paneFocusBack()
       else if (e === 'openMenu') {
         const pane = enteredRef.current
-        if (pane !== null) setMenu({ kind: 'pane', pane, start: 'root', from: 'pane' })
+        if (pane !== null) {
+          setMenu({ kind: 'pane', pane, start: 'root', from: 'pane', n: ++opened.current })
+        }
       }
       // 'leaveApp' is Android's own Back.
     },
     [focusTop, paneFocusBack],
   )
   // With the chart not shown (its message and Reload) there is no pane: Back leaves the app. While
-  // a menu is open the keys are the menu's.
+  // a menu is open (or closing) the keys are the menu's.
   const remote = useRemote({ enabled: active && shown && menu === null, post: page.post, onEffect })
   const mode = remote.state.mode
   const entered = mode.kind === 'pane' ? mode.pane : null
@@ -162,6 +199,16 @@ export function ChartScreen(): JSX.Element {
       setMenuHint(null)
     }
   }, [menuPane, order, ready])
+  // A closing pane menu whose place never reported the focus goes anyway.
+  const closing = menu?.kind === 'pane' && menu.closing === true
+  useEffect(() => {
+    if (!closing) return
+    const timer = setTimeout(
+      () => setMenu((m) => (m?.kind === 'pane' && m.closing ? null : m)),
+      MENU_CLOSE_WAIT_MS,
+    )
+    return () => clearTimeout(timer)
+  }, [closing])
 
   useEffect(() => (sync ? sync.chartMounted() : undefined), [sync])
 
@@ -205,40 +252,69 @@ export function ChartScreen(): JSX.Element {
     setMenu(null)
     focusTop('layout')
   }, [focusTop])
+  // Two steps (fix round 1): the place the menu was opened from is made again as the preferred
+  // view while the menu stays, so the focus moves from the menu to it; the menu goes when that
+  // place reports the focus (`outside`). A pane the remote is no longer inside cannot take it so:
+  // the menu goes at once and the active pane's overlay takes the focus.
   const closePaneMenu = useCallback(() => {
-    const from = menu?.kind === 'pane' ? menu.from : 'pane'
-    setMenu(null)
+    const m = menuRef.current
+    if (m?.kind !== 'pane' || m.closing) return
     setMenuHint(null)
-    if (from === 'pane') paneFocusBack()
-    else focusTop(from)
-  }, [menu, paneFocusBack, focusTop])
+    if (m.from === 'pane' && enteredRef.current !== m.pane) {
+      setMenu(null)
+      paneFocusBack()
+      return
+    }
+    setMenu({ ...m, closing: true })
+    if (m.from === 'pane') paneFocusBack()
+    else focusTop(m.from)
+  }, [paneFocusBack, focusTop])
   const onArea = useCallback((e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout
     setHost((h) => (h?.width === width && h.height === height ? h : { width, height }))
   }, [])
 
+  /**
+   * A focus report from outside the menus counts: none is open, or a closing pane menu's focus
+   * has arrived where it sent it (then the menu goes). While a menu is open, the focus is the
+   * menu's: a report from outside is Android's for a moment (a view the menu took away while it
+   * had the focus), and changes nothing.
+   */
+  const outside = useCallback((): boolean => {
+    const m = menuRef.current
+    if (m === null) return true
+    if (m.kind !== 'pane' || m.closing !== true) return false
+    menuRef.current = null
+    setMenu(null)
+    return true
+  }, [])
   // Where the focus went: the remote's mode, and the spot the hint line names.
   const { topBarFocus, paneFocus: onPaneFocus, toolbarFocus, coverFocus } = remote
   const onTopFocus = useCallback(() => {
+    if (!outside()) return
     setSpot(null)
     topBarFocus()
-  }, [topBarFocus])
+  }, [outside, topBarFocus])
   const onPaneFocused = useCallback(
     (pane: string) => {
+      if (!outside()) return
       setSpot(null)
       onPaneFocus(pane)
     },
-    [onPaneFocus],
+    [outside, onPaneFocus],
   )
   const onToolbarFocus = useCallback(() => {
+    if (!outside()) return
     setSpot(null)
     toolbarFocus()
-  }, [toolbarFocus])
+  }, [outside, toolbarFocus])
   const onCoverFocus = useCallback(() => {
+    if (!outside()) return
     setSpot('cover')
     coverFocus()
-  }, [coverFocus])
+  }, [outside, coverFocus])
   const onAboveFocus = (which: 'reload' | 'syncNow') => () => {
+    if (!outside()) return
     setSpot(which)
     topBarFocus()
   }
@@ -247,7 +323,7 @@ export function ChartScreen(): JSX.Element {
   const maximized = useGridStore((s) => s.maximized)
   const row = rowOf({ cells, maximized }, remote.state.focused ?? home)
   const hint = (() => {
-    if (menu?.kind === 'pane') return menuHint ?? HINT_COPY.menu
+    if (menu?.kind === 'pane' && !menu.closing) return menuHint ?? HINT_COPY.menu
     if (menu?.kind === 'layout') return HINT_COPY.menu
     // a page that cannot be shown: Reload, or the top bar over it
     if (!shown) {
@@ -269,11 +345,12 @@ export function ChartScreen(): JSX.Element {
             focus={topFocus}
             onFocus={onTopFocus}
             onSymbol={(pane) => router.push(`/search?pane=${pane}`)}
-            onPanel={(pane, start, from) => setMenu({ kind: 'pane', pane, start, from })}
+            onPanel={(pane, start, from) =>
+              setMenu({ kind: 'pane', pane, start, from, n: ++opened.current })
+            }
             onLayout={openLayout}
             onSettings={() => router.push('/settings')}
           />
-          {notice ? null : <SyncNote onFocus={onAboveFocus('syncNow')} onLeave={paneFocusBack} />}
           <View testID="chart-area" style={styles.chart} onLayout={onArea}>
             {shown ? (
               <>
@@ -297,7 +374,7 @@ export function ChartScreen(): JSX.Element {
                 <PaneOverlay
                   host={host}
                   focusKey={paneFocus}
-                  insetTop={notice ? PANE_NOTICE_HEIGHT : 0}
+                  insetTop={notice || lineShown ? PANE_NOTICE_HEIGHT : 0}
                   entered={entered}
                   onEnter={remote.enter}
                   onEnteredPress={() => remote.press('select')}
@@ -329,12 +406,16 @@ export function ChartScreen(): JSX.Element {
                 </Focusable>
               </View>
             )}
+            {lineShown ? (
+              <SyncNote line={syncLine} onFocus={onAboveFocus('syncNow')} onLeave={paneFocusBack} />
+            ) : null}
             {menu?.kind === 'layout' ? <LayoutMenu onClose={closeLayout} /> : null}
             {menu?.kind === 'pane' ? (
               <PaneMenu
-                key={`${menu.pane}:${menu.start}`}
+                key={menu.n}
                 pane={menu.pane}
                 start={menu.start}
+                closing={menu.closing === true}
                 onClose={closePaneMenu}
                 onHint={setMenuHint}
               />

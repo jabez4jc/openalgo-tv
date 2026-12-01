@@ -215,8 +215,12 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
   let goneFor: string | null = null
   /** A 200 whose envelope this build does not read (only a broken server sends one). */
   let refusedEnvelope = false
-  /** Whether the last state read this run got an answer (a 200 or a 304). */
-  let answered = false
+  /**
+   * The last state read this run ended with no answer (offline, a 503, a timeout): the copy in use
+   * is as fetched before. False until a read has ended, so a read still out (each app open's) says
+   * nothing of the copy's age: nothing has failed yet (TV task 9a fix round 1).
+   */
+  let unanswered = false
   /** A newer revision waits for Sync now, the next open, or a page with no TV change to lose. */
   let pendingApply = false
   /** The TV changed what the grid shows since the last apply (markTvChange). */
@@ -294,7 +298,7 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
     if (refusedEnvelope || (copy && !readable(copy))) return { kind: 'update_app' }
     if (pendingApply && newerThanApplied()) return { kind: 'changed' }
     if (copy?.revision === 0) return { kind: 'empty' }
-    if (record.applied) return { kind: 'synced', asOf: answered ? null : record.fetchedAt }
+    if (record.applied) return { kind: 'synced', asOf: unanswered ? record.fetchedAt : null }
     return { kind: 'waiting' }
   }
 
@@ -402,7 +406,7 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
     const cs = endpoints()
     if (!cs || !mayRequest()) return
     let result = 'failed'
-    answered = false
+    let answered = false
     try {
       const r = await request(
         'state',
@@ -463,6 +467,7 @@ export function createChartSyncController(d: ChartSyncDeps): ChartSyncController
     } catch {
       await save({ lastResult: result }).catch(() => {})
     }
+    unanswered = !answered
     emit()
   }
 

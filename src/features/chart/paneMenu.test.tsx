@@ -578,6 +578,48 @@ test('Back steps out one level', async () => {
   expect(onClose).toHaveBeenCalledTimes(1)
 })
 
+// Task 9a fix round 1 (finding 3): a panel that changes takes the focused row away. On the TV,
+// Android then gives the focus to the first focusable on screen (the top bar's symbol) unless a
+// focus guide above the removed view parks it (react-native-tvos's recoverFocus: only for a guide
+// with autoFocus or destinations, and only when the removed child is a plain view, not a
+// ScrollView). So the trap is such a guide, and each panel is one plain view of its own, never
+// flattened away, made again for each panel; the new panel's preferred row then takes the focus.
+test('the focus stays in the menu as a panel changes: the trap parks it (autoFocus) and each panel is one view of its own, made again for each panel', async () => {
+  await open()
+  const trap = screen.getByTestId('pane-menu-trap')
+  expect(trap.props.autoFocus).toBe(true)
+  const body = () => screen.getByTestId('pane-menu-panel')
+  /** The nearest native view above a view (components in between are not views). */
+  const hostParent = (el: ReturnType<typeof body>) => {
+    let p = el.parent
+    while (p !== null && typeof p.type !== 'string') p = p.parent
+    return p
+  }
+  /** The panel's view is the trap's own child, and kept as a native view. */
+  const inTrap = () => {
+    expect(body().props.collapsable).toBe(false)
+    expect(hostParent(body())?.props.testID).toBe('pane-menu-trap')
+  }
+  inTrap()
+  const root = body()
+  await press('pane-menu-interval')
+  inTrap()
+  expect(body()).not.toBe(root)
+  expect(screen.getByTestId('pane-menu-interval-15m').props.hasTVPreferredFocus).toBe(true)
+  const interval = body()
+  expect(await pressBack()).toBe(true)
+  expect(body()).not.toBe(interval)
+  // a study's settings and its colours: the same
+  await press('pane-menu-indicators')
+  await press('pane-menu-settings')
+  await press('pane-menu-settings-h1')
+  inTrap()
+  const settings = body()
+  await press('study-input-upColor')
+  inTrap()
+  expect(body()).not.toBe(settings)
+})
+
 test('a study change calls markTvChange; Reset view and Full screen do not', async () => {
   await open()
   await press('pane-menu-reset')
