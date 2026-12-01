@@ -1,7 +1,9 @@
 // The option chain's reads (TV design 5.4; Milestone 3, task 7): the underlying's expiries, then the
 // shown expiry's chain with the server's Greeks, polled every 30,000 ms while the feed is live and
 // at the polling rate otherwise, never while the options exchange is closed or the screen is
-// hidden. Every case pins the clock: no result depends on the hour CI runs at.
+// hidden. The list of expiries is read again as the phone keeps it fresh: after 15 minutes, at the
+// IST day change and, when empty, every 30 seconds, while the screen is active. Every case pins the
+// clock: no result depends on the hour CI runs at.
 import { act, renderHook } from '@testing-library/react-native'
 import type { ReactNode } from 'react'
 import type { z } from 'zod'
@@ -16,6 +18,7 @@ import { type OptionChain, OptionChainSchema } from '~/market/options/schemas'
 import type { ChainTarget } from '~/market/options/target'
 import { chainReply } from '../../../test/helpers/chains'
 import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
+import { EXPIRY_EMPTY_RECHECK_MS, EXPIRY_FRESH_MS } from './model'
 import { type OptionChainView, READ_FAILED, useOptionChain } from './useOptionChain'
 
 jest.mock('~/core/realtime/useScreenActive', () => ({ useScreenActive: jest.fn(() => true) }))
@@ -24,6 +27,8 @@ jest.mock('~/core/realtime/useScreenActive', () => ({ useScreenActive: jest.fn((
 const NOW = Date.UTC(2026, 11, 1, 5, 12, 13)
 /** Tuesday 2026-12-01 18:00 IST: NFO closed, MCX open. */
 const EVENING = Date.UTC(2026, 11, 1, 12, 30)
+/** Wednesday 2026-12-02 00:00 IST: the server's next day. */
+const MIDNIGHT = Date.UTC(2026, 11, 1, 18, 30)
 
 const HOME = 'http://192.168.1.20:5000'
 const TUNNEL = 'https://algo.example.com'
@@ -38,7 +43,8 @@ type Call = { id: string; body: Record<string, unknown> }
  * The server behind the API: `/expiry` per underlying (an Error is thrown), `/optionchain` with
  * the server's Greeks and an LTP bump per call so two replies tell apart, and the calendar routes
  * useMarketOpen reads (no rows: the server's default hours). With `hold`, each chain reply waits
- * for the test to release it.
+ * for the test to release it; an expiry in `gone` (DDMMMYY) has no strikes left (the server's 404
+ * once the master contract is reloaded without it).
  */
 function fakeServer() {
   const calls: Call[] = []
@@ -47,7 +53,7 @@ function fakeServer() {
     CRUDEOIL: ['16-DEC-26', '18-JAN-27'],
     RELIANCE: EXPIRIES,
   }
-  const o = { hold: false, chainError: null as unknown }
+  const o = { hold: false, chainError: null as unknown, gone: [] as string[] }
   const held: (() => void)[] = []
   let chainCalls = 0
   const api = {
@@ -69,6 +75,9 @@ function fakeServer() {
           if (o.hold) await new Promise<void>((release) => held.push(release))
           if (o.chainError) throw o.chainError
           const expiry = String(body.expiry_date)
+          if (o.gone.includes(expiry)) {
+            throw new ApiError({ kind: 'Server', status: 404, endpoint: 'optionchain' })
+          }
           return schema.parse(
             chainReply({ underlying: String(body.underlying), expiry, bump, greeks: true }),
           )
@@ -126,6 +135,13 @@ async function setup(
 
 const settle = () => act(async () => {})
 const advance = (ms: number) => act(() => jest.advanceTimersByTimeAsync(ms))
+/**
+ * Hours pass a minute at a time: one `act` renders only at its end, where the app renders each
+ * change (a market opening, a list read again) as it comes.
+ */
+async function walk(ms: number) {
+  for (let left = ms; left > 0; left -= 60_000) await advance(Math.min(60_000, left))
+}
 const setFeed = (feed: FeedState) => act(() => useConnection.getState().set({ feed }))
 
 /** The chain shown, or a failure naming what shows instead. */
@@ -408,4 +424,180 @@ test('a failed first read: failed with userMessage', async () => {
   await settle()
   expect(t.result.current.chain).toEqual({ kind: 'failed', message: READ_FAILED })
   expect(lines).toHaveLength(3)
+})
+
+describe('the list of expiries stays current while the screen is open', () => {
+  /** Wednesday 2026-12-02 09:14:00 IST, a minute before NFO opens. */
+  const BEFORE_OPEN = Date.UTC(2026, 11, 2, 3, 44)
+  /** Wednesday 2026-12-02 09:16:00 IST. */
+  const AFTER_OPEN = Date.UTC(2026, 11, 2, 3, 46)
+  const kinds = (vs: OptionChainView[]) => vs.map((v) => `${v.expiries.kind}/${v.chain.kind}`)
+
+  test('left open overnight across an expiry: the list is read again at the IST day change, and the next session polls the next expiry', async () => {
+    // 18:07:30 IST: the 15 minutes do not land on the midnight
+    const opened = EVENING + 450_000
+    jest.setSystemTime(opened)
+    const server = fakeServer()
+    server.expiries.NIFTY = ['01-DEC-26', '09-DEC-26']
+    const h = await setup({ server })
+    await settle()
+    expect(h.result.current.expiry).toBe('01-DEC-26')
+    expect(shown(h.result.current).chain.expiry_date).toBe('01DEC26')
+    // the server's midnight: it lists the next expiry only, and has no strikes for the one gone
+    await walk(MIDNIGHT - 1 - opened)
+    // read again every 15 minutes through the evening, the last one at 23:52:30
+    expect(server.of('expiry')).toHaveLength(1 + 23)
+    server.expiries.NIFTY = ['09-DEC-26']
+    server.o.gone = ['01DEC26']
+    const reads = server.of('expiry').length
+    await advance(1)
+    await settle()
+    expect(server.of('expiry')).toHaveLength(reads + 1)
+    expect(h.result.current.expiries).toEqual({ kind: 'ready', list: ['09-DEC-26'] })
+    expect(h.result.current.expiry).toBe('09-DEC-26')
+    // 09:16 IST: the session's poll reads the next expiry, and no read of the one gone fails
+    await walk(AFTER_OPEN - MIDNIGHT)
+    await settle()
+    const codes = server.of('optionchain').map((c) => c.body.expiry_date)
+    expect(codes.filter((c) => c === '01DEC26')).toHaveLength(1)
+    // read at the day change, then polled from 09:15
+    expect(codes.filter((c) => c === '09DEC26').length).toBeGreaterThanOrEqual(2)
+    expect(codes.at(-1)).toBe('09DEC26')
+    const s = shown(h.result.current)
+    expect(s.chain.expiry_date).toBe('09DEC26')
+    expect(s.at).toBeGreaterThan(Date.UTC(2026, 11, 2, 3, 45))
+    expect(s.refreshFailedAt).toBeNull()
+  })
+
+  test("an empty list (the server's morning reload) is read again every 30,000 ms while the screen is active, and at once when it shows again", async () => {
+    const server = fakeServer()
+    server.expiries.NIFTY = []
+    const h = await setup({ server })
+    await settle()
+    expect(h.result.current.expiries).toEqual({ kind: 'ready', list: [] })
+    const from = h.views.length
+    await advance(EXPIRY_EMPTY_RECHECK_MS - 1)
+    expect(server.of('expiry')).toHaveLength(1)
+    await advance(1)
+    await settle()
+    expect(server.of('expiry')).toHaveLength(2)
+    expect(h.result.current.expiries).toEqual({ kind: 'ready', list: [] })
+    // the reload ends: the next read lists them, and the nearest expiry's chain is read
+    server.expiries.NIFTY = EXPIRIES
+    await advance(EXPIRY_EMPTY_RECHECK_MS)
+    await settle()
+    expect(server.of('expiry')).toHaveLength(3)
+    expect(h.result.current.expiries).toEqual({ kind: 'ready', list: EXPIRIES })
+    expect(shown(h.result.current).chain.expiry_date).toBe('02DEC26')
+    // the empty layout stayed while the list was read again: no loading between
+    expect(h.views.slice(from).map((v) => v.expiries.kind)).not.toContain('loading')
+    await h.unmount()
+
+    // hidden: the empty list waits; shown again, it is read at once
+    jest.mocked(useScreenActive).mockReturnValue(false)
+    const later = fakeServer()
+    later.expiries.NIFTY = []
+    const hidden = await setup({ server: later })
+    await settle()
+    await advance(120_000)
+    expect(later.of('expiry')).toHaveLength(1)
+    later.expiries.NIFTY = EXPIRIES
+    jest.mocked(useScreenActive).mockReturnValue(true)
+    await hidden.rerender({ target: NIFTY, expiry: null })
+    await advance(0)
+    await settle()
+    expect(later.of('expiry')).toHaveLength(2)
+    expect(shown(hidden.result.current).chain.expiry_date).toBe('02DEC26')
+  })
+
+  test('a list is read again after 15 minutes, the list and the chain staying on screen; hidden, it is read again when the screen shows', async () => {
+    const h = await setup()
+    await settle()
+    const first = h.result.current.expiries
+    const from = h.views.length
+    await advance(EXPIRY_FRESH_MS - 1)
+    expect(h.server.of('expiry')).toHaveLength(1)
+    await advance(1)
+    await settle()
+    expect(h.server.of('expiry')).toHaveLength(2)
+    // the same list: the same object, and neither the list nor the chain went back to loading
+    expect(h.result.current.expiries).toBe(first)
+    expect(kinds(h.views.slice(from))).toEqual(
+      expect.not.arrayContaining([expect.stringContaining('loading')]),
+    )
+
+    // hidden: no read however stale the list gets; shown again, it is read at once
+    jest.mocked(useScreenActive).mockReturnValue(false)
+    await h.rerender({ target: NIFTY, expiry: null })
+    await advance(2 * EXPIRY_FRESH_MS)
+    expect(h.server.of('expiry')).toHaveLength(2)
+    jest.mocked(useScreenActive).mockReturnValue(true)
+    await h.rerender({ target: NIFTY, expiry: null })
+    await advance(0)
+    await settle()
+    expect(h.server.of('expiry')).toHaveLength(3)
+  })
+
+  test('a failed read of a listed underlying keeps the list and the chain, and reads it again 15 minutes later', async () => {
+    const failed = expectLog('info', /\[optionchain\] expiries refresh failed: Network$/)
+    const h = await setup()
+    await settle()
+    const first = h.result.current.expiries
+    h.server.expiries.NIFTY = new ApiError({ kind: 'Network', status: 0, endpoint: 'expiry' })
+    await advance(EXPIRY_FRESH_MS)
+    await settle()
+    expect(h.server.of('expiry')).toHaveLength(2)
+    expect(h.result.current.expiries).toBe(first)
+    expect(shown(h.result.current).chain.expiry_date).toBe('02DEC26')
+    expect(failed).toHaveLength(1)
+    // the next read lists the expiry after it, which then shows
+    h.server.expiries.NIFTY = ['09-DEC-26', '30-DEC-26']
+    await advance(EXPIRY_FRESH_MS - 1)
+    expect(h.server.of('expiry')).toHaveLength(2)
+    await advance(1)
+    await settle()
+    expect(h.server.of('expiry')).toHaveLength(3)
+    expect(h.result.current.expiry).toBe('09-DEC-26')
+    expect(shown(h.result.current).chain.expiry_date).toBe('09DEC26')
+  })
+
+  test("the market's open reads the list again, so a list read during the morning's reload is not kept for the session", async () => {
+    jest.setSystemTime(BEFORE_OPEN)
+    const server = fakeServer()
+    // read during the reload: only some of the expiries
+    server.expiries.NIFTY = ['30-DEC-26']
+    const h = await setup({ server })
+    await settle()
+    expect(h.result.current.expiry).toBe('30-DEC-26')
+    server.expiries.NIFTY = EXPIRIES
+    // 09:15: NFO opens
+    await advance(60_000)
+    await advance(0)
+    await settle()
+    expect(server.of('expiry')).toHaveLength(2)
+    expect(h.result.current.expiry).toBe('02-DEC-26')
+    expect(shown(h.result.current).chain.expiry_date).toBe('02DEC26')
+  })
+
+  test('Try again with a list shown reads the list behind the chain, so an expiry the server dropped gives way to the next', async () => {
+    const lines = expectLog('info', /\[optionchain\] chain refresh failed: Server$/)
+    const h = await setup()
+    await settle()
+    // the server no longer has the shown expiry
+    h.server.expiries.NIFTY = ['09-DEC-26', '30-DEC-26']
+    h.server.o.gone = ['02DEC26']
+    await advance(30_000)
+    expect(shown(h.result.current).refreshFailedAt).toBe(NOW + 30_000)
+    expect(lines).toHaveLength(1)
+    const from = h.views.length
+    await act(() => h.result.current.retry())
+    await settle()
+    expect(h.server.of('expiry')).toHaveLength(2)
+    expect(h.result.current.expiries).toEqual({ kind: 'ready', list: ['09-DEC-26', '30-DEC-26'] })
+    const s = shown(h.result.current)
+    expect(s.chain.expiry_date).toBe('09DEC26')
+    expect(s.refreshFailedAt).toBeNull()
+    // the list stayed on screen while it was read again
+    expect(h.views.slice(from).map((v) => v.expiries.kind)).not.toContain('loading')
+  })
 })

@@ -6,7 +6,8 @@
 // for word, with `istTime` from src/ui/clock.ts (task 3b). Left out: the link targets (the TV's are
 // market/options/target.ts), the order ticket (the TV places no order), the spoken leg label, the
 // picker's sort, the Greek pair and session view, the polling note and the TanStack query. The poll's
-// rate and the nearest strike are the TV's.
+// rate and the nearest strike are the TV's. EXPIRY_FRESH_MS is the phone's src/market/options/data.ts
+// (77b8a83), word for word; expiriesStaleAt is that file's staleTime rule, as a time.
 import { istDate } from '~/core/realtime/marketHours'
 import { POLL_RATES } from '~/core/realtime/polling'
 import { expiryInstantMs, toDashed } from '~/market/options/expiry'
@@ -183,4 +184,37 @@ export function nearestStrike(strikes: readonly number[], strike: number): numbe
     if (best === null || Math.abs(s - strike) < Math.abs(best - strike)) best = s
   }
   return best
+}
+
+// --- When the expiries are read again ---------------------------------------------------------------
+
+/**
+ * How long a listed expiry read stays fresh, within its server IST day. The server rebuilds its
+ * symbol table at the day's first broker login (delete, then insert) and answers 200 with no or
+ * only some expiries meanwhile, so a read is never kept for the whole day: an empty one is stale
+ * at once, any other after this, one cheap read.
+ */
+export const EXPIRY_FRESH_MS = 15 * 60_000
+
+/**
+ * How soon an empty list is read again while the screen shows it: the phone's "stale at once",
+ * paced for a screen that stays open (an underlying with no options says so every read).
+ */
+export const EXPIRY_EMPTY_RECHECK_MS = 30_000
+
+const IST_OFFSET_MS = 19_800_000
+
+/** The first IST midnight after `ms`. */
+function nextIstMidnight(ms: number): number {
+  return Date.parse(istDate(ms)) - IST_OFFSET_MS + DAY_MS
+}
+
+/**
+ * When a list of expiries read at `at` is read again (the phone's data.ts staleTime): an empty one
+ * after EXPIRY_EMPTY_RECHECK_MS; any other after EXPIRY_FRESH_MS or at the next IST midnight,
+ * whichever is first, since the server lists no expiry before its own day.
+ */
+export function expiriesStaleAt(list: readonly string[], at: number): number {
+  if (list.length === 0) return at + EXPIRY_EMPTY_RECHECK_MS
+  return Math.min(at + EXPIRY_FRESH_MS, nextIstMidnight(at))
 }

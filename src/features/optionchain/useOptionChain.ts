@@ -5,6 +5,13 @@
 // while the options exchange is closed (read once). A reply for an expiry or an underlying no
 // longer shown never renders, and a failed refresh keeps the rows on screen.
 //
+// The list of expiries is kept fresh as the phone's data.ts keeps it, for a screen that can stay
+// open for days (keep-awake): while the screen is active it is read again once stale (after
+// EXPIRY_FRESH_MS, at the IST midnight, when the server drops the day's expiry, and every
+// EXPIRY_EMPTY_RECHECK_MS while empty, as during the server's morning reload), when the options
+// exchange opens, and behind the chain on Try again. The list and the chain stay on screen
+// meanwhile; a new nearest expiry then shows as any switch of expiry does.
+//
 // Written for the TV: it stands for the phone's hooks/useOptionChain.ts, hooks/useChainFeed.ts and
 // market/options/data.ts (openalgo-mobile 77b8a83), which read through TanStack Query.
 import {
@@ -28,7 +35,7 @@ import { toDdmmmyy } from '~/market/options/expiry'
 import { DEFAULT_STRIKE_COUNT } from '~/market/options/live'
 import { ExpirySchema, type OptionChain, OptionChainSchema } from '~/market/options/schemas'
 import type { ChainTarget } from '~/market/options/target'
-import { chainEveryMs } from './model'
+import { chainEveryMs, expiriesStaleAt } from './model'
 
 const TAG = 'optionchain'
 
@@ -52,7 +59,10 @@ export type OptionChainView = {
   /** The expiry shown: the one asked for while the list holds it, else the nearest; null with no list. */
   expiry: string | null
   chain: ChainRead
-  /** Reads again what is missing: the expiries when there is no list or an empty one, else the chain. */
+  /**
+   * Reads again what is missing: the expiries when there is no list or an empty one (loading
+   * meanwhile), else the chain, with the list read again behind it (still shown).
+   */
   retry(): void
 }
 
@@ -65,6 +75,11 @@ const kindOf = (e: unknown): string =>
 
 /** A read's outcome, with the request it answered. */
 type Held<T> = { key: string; value: T }
+/** The expiries' outcome, and when a list is read again: null with none, or while it is read. */
+type HeldList = Held<ExpiriesRead> & { staleAt: number | null }
+
+const sameList = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((e, i) => e === b[i])
 
 /** The list's own form of the expiry asked for (either form), else the nearest. */
 function shownExpiry(list: readonly string[] | null, asked: string | null): string | null {
@@ -124,7 +139,8 @@ async function readChain(
 
 /**
  * The chain of `target` at the expiry `asked` (DD-MMM-YY or DDMMMYY; null for the nearest). The
- * expiries are read once per underlying, the chain once per expiry shown; both again on `retry`.
+ * expiries are read per underlying and again whenever the list goes stale while the screen is
+ * active, the chain once per expiry shown and then polled; both again on `retry`.
  */
 export function useOptionChain(target: ChainTarget, asked: string | null): OptionChainView {
   const s = useServices()
@@ -134,22 +150,40 @@ export function useOptionChain(target: ChainTarget, asked: string | null): Optio
   const open = useMarketOpen(optionsExchange)
   const everyMs = chainEveryMs(live, pollNetwork(s.profile.get().restOrigin), open)
 
-  // The expiries: one read per underlying, and one more per retry.
+  // The expiries: one read per underlying, one more per retry, and one each time the list goes
+  // stale while the screen is active. A list stays shown while it is read again.
   const [expiryReads, setExpiryReads] = useState(0)
-  const [ex, setEx] = useState<Held<ExpiriesRead> | null>(null)
-  const expiriesKey = `${optionsExchange}:${underlying}#${expiryReads}`
+  const [ex, setEx] = useState<HeldList | null>(null)
+  const heldList = useRef(ex)
+  useEffect(() => {
+    heldList.current = ex
+  }, [ex])
+  const expiriesKey = `${optionsExchange}:${underlying}`
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `expiryReads` is a read again
   useEffect(() => {
     let current = true
-    const key = `${optionsExchange}:${underlying}#${expiryReads}`
+    const key = `${optionsExchange}:${underlying}`
     const body = { symbol: underlying, exchange: optionsExchange, instrumenttype: 'options' }
     s.api.call('expiry', body, ExpirySchema).then(
       (list) => {
-        if (current) setEx({ key, value: { kind: 'ready', list } })
+        if (!current) return
+        const staleAt = expiriesStaleAt(list, Date.now())
+        setEx((p) =>
+          p?.key === key && p.value.kind === 'ready' && sameList(p.value.list, list)
+            ? { key, value: p.value, staleAt }
+            : { key, value: { kind: 'ready', list }, staleAt },
+        )
       },
       (e: unknown) => {
         if (!current) return
-        log.info(TAG, `expiries read failed: ${kindOf(e)}`)
-        setEx({ key, value: { kind: 'failed', message: messageOf(e) } })
+        const p = heldList.current
+        const kept = p?.key === key && p.value.kind === 'ready' ? p.value : null
+        log.info(TAG, `expiries ${kept ? 'refresh' : 'read'} failed: ${kindOf(e)}`)
+        setEx(
+          kept
+            ? { key, value: kept, staleAt: expiriesStaleAt(kept.list, Date.now()) }
+            : { key, value: { kind: 'failed', message: messageOf(e) }, staleAt: null },
+        )
       },
     )
     return () => {
@@ -159,6 +193,30 @@ export function useOptionChain(target: ChainTarget, asked: string | null): Optio
   const expiries = ex?.key === expiriesKey ? ex.value : LOADING
   const list = expiries.kind === 'ready' ? expiries.list : null
   const expiry = shownExpiry(list, asked)
+
+  /** Reads the shown list again, keeping it on screen; none while it is being read. */
+  const readListAgain = useCallback(() => {
+    setEx((p) => (p === null || p.staleAt === null ? p : { ...p, staleAt: null }))
+    setExpiryReads((n) => n + 1)
+  }, [])
+  const staleAt = ex?.key === expiriesKey ? ex.staleAt : null
+  useEffect(() => {
+    if (!active || staleAt === null) return
+    const id = setTimeout(readListAgain, Math.max(0, staleAt - Date.now()))
+    return () => clearTimeout(id)
+  }, [active, staleAt, readListAgain])
+  // The options exchange opening: a list read before it (during the server's morning reload,
+  // say) is stale now.
+  const wasOpen = useRef(open)
+  useEffect(() => {
+    const opened = open && !wasOpen.current
+    wasOpen.current = open
+    if (!opened) return
+    const now = Date.now()
+    setEx((p) =>
+      p === null || p.staleAt === null || p.staleAt <= now ? p : { ...p, staleAt: now },
+    )
+  }, [open])
 
   // The chain: one read when its expiry shows, one more per retry, and the poll while it shows.
   const code = expiry === null ? null : (toDdmmmyy(expiry) ?? expiry)
@@ -209,12 +267,15 @@ export function useOptionChain(target: ChainTarget, asked: string | null): Optio
   const chainFailed = chain.kind === 'failed'
   const retry = useCallback(() => {
     if (noList) {
+      setEx(null)
       setExpiryReads((n) => n + 1)
       return
     }
+    // the list too: a failing chain can be an expiry the server no longer lists
+    readListAgain()
     if (chainFailed) setCh(null)
     setChainReads((n) => n + 1)
-  }, [noList, chainFailed])
+  }, [noList, chainFailed, readListAgain])
 
   return useMemo(() => ({ expiries, expiry, chain, retry }), [expiries, expiry, chain, retry])
 }
