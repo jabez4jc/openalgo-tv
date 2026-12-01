@@ -183,3 +183,48 @@ describe("discovery's chart_sync block on the sign-in record (chart sync design 
     expect(loaded?.auth?.endpoints.chartSync).toBeNull()
   })
 })
+
+describe("discovery's watchlists block on the sign-in record (Milestone 3, design 8)", () => {
+  const O = 'https://algo.example.com'
+  const watchlists = { version: 1, lists: `${O}/watchlist/api/device/lists` }
+  const endpoints = {
+    origin: O,
+    authorization: `${O}/oauth/device/code`,
+    token: `${O}/oauth/device/token`,
+    revocation: `${O}/oauth/device/revoke`,
+    verification: `${O}/device`,
+    scopes: ['read:market' as const, 'read:charts' as const],
+    websocket: { url: null, reachableFromNetwork: true },
+  }
+  const auth = (e: unknown) => ({
+    deviceName: 'OpenAlgo TV (MiTV)',
+    deviceId: 'grant-1',
+    scopes: ['read:market' as const, 'read:charts' as const],
+    endpoints: e,
+    signedInAt: 5,
+  })
+
+  test('survives a save and a load beside chart sync, and so does a refused one (null)', async () => {
+    const repo = createProfileRepo(memoryKV())
+    await repo.save({ ...base, auth: auth({ ...endpoints, watchlists }) } as ServerProfile)
+    expect((await repo.load())?.auth?.endpoints.watchlists).toEqual(watchlists)
+    await repo.save({ ...base, auth: auth({ ...endpoints, watchlists: null }) } as ServerProfile)
+    expect((await repo.load())?.auth?.endpoints.watchlists).toBeNull()
+    await repo.save({ ...base, auth: auth(endpoints) } as ServerProfile)
+    expect((await repo.load())?.auth?.endpoints).not.toHaveProperty('watchlists')
+  })
+
+  test("a stored block of { version: 'x' } loads as null, and the sign-in record stays", async () => {
+    const kv = memoryKV({
+      'oa.profiles.v1': JSON.stringify({
+        activeId: 'p1',
+        profiles: [{ ...base, auth: auth({ ...endpoints, watchlists: { version: 'x' } }) }],
+      }),
+    })
+    const loaded = await createProfileRepo(kv).load()
+    expect(loaded?.auth).toBeDefined()
+    expect(loaded?.auth?.deviceId).toBe('grant-1')
+    expect(loaded?.auth?.endpoints.watchlists).toBeNull()
+    expect(loaded?.auth?.endpoints.origin).toBe(O)
+  })
+})

@@ -10,6 +10,9 @@
 // re-probe. A broker error on the feed asks `ping`. Chart sync is driven here as on the phone, and
 // Settings' sign-out goes through this container's own session (`signOut`). It imports no native
 // module: deps.ts binds those.
+//
+// Milestone 3: the web's watchlists (core/watchlists) are driven beside chart sync, with its
+// XMLHttpRequest, its token, its sending rules and its end.
 import { createContext, type ReactNode, useContext } from 'react'
 import type { AppStateStatus } from 'react-native'
 import type { DeviceAvailability, DeviceEndpoints } from '~/core/auth/contract'
@@ -34,7 +37,7 @@ import type { SecureKV } from '~/core/credentials/secureKV'
 import { createBrokerStatus } from '~/core/credentials/status'
 import { createApi, type FieldGate, type KeyedApi } from '~/core/http/api'
 import { createHttpClient, type HttpClient } from '~/core/http/client'
-import type { XhrFactory } from '~/core/http/conditional'
+import type { BearerSource, XhrFactory } from '~/core/http/conditional'
 import { ApiError } from '~/core/http/errors'
 import { createScheduler, type Scheduler } from '~/core/http/scheduler'
 import { AppInfoSchema } from '~/core/http/schemas'
@@ -45,6 +48,8 @@ import { pricesStale } from '~/core/realtime/staleness'
 import { createTickStore, type TickStore } from '~/core/realtime/tickStore'
 import { createWsCaps } from '~/core/realtime/wsCaps'
 import { createRealtime, type Realtime, type WebSocketCtor } from '~/core/realtime/wsClient'
+import { WatchlistsContext } from '~/core/watchlists/contract'
+import { createWebWatchlists, type WebWatchlistsController } from '~/core/watchlists/controller'
 import { CONNECTION_DEFAULTS, markSemiAuto, transportOf, useConnection } from './connection'
 
 const TAG = 'services'
@@ -64,13 +69,14 @@ export type AppDeps = {
   /**
    * Chart sync's platform (chart sync design 4.3, 7): the TV's files, its XMLHttpRequest and its
    * OS. Absent, chart sync is off: nothing is fetched, stored or shown, and the grid opens on its
-   * fallback.
+   * fallback; and the web's watchlists, which read over the same XMLHttpRequest, show the default
+   * list.
    */
   chartSync?: { files: ChartSyncFiles; xhr: XhrFactory; os: string }
   /**
    * This device's sign-in is over: the server ended it, or no tokens are stored. The tokens are
-   * already deleted, and chart sync's files and the TV's desk are on their way out; the app group
-   * leaves for the server step. Called once.
+   * already deleted, and chart sync's files, the TV's desk and the web watchlists' copy are on their
+   * way out; the app group leaves for the server step. Called once.
    */
   onSignedOut: () => void
 }
@@ -132,6 +138,11 @@ export type Services = {
    * provides as ChartSyncContext, driven by the lifecycle here. Never sees a token.
    */
   chartSync: ChartSyncController
+  /**
+   * The web's watchlists (TV design 8): read on every app open beside chart sync, which
+   * ServicesProvider provides as WatchlistsContext. Never sees a token.
+   */
+  watchlists: WebWatchlistsController
   signOut: SignOutSeam
   /**
    * OpenAlgo's version as the server names it now (task 11a): `/auth/app-info`, keyless, the full
@@ -222,9 +233,13 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
     left = true
     // The sign-in is over without Settings (the server ended it, or no tokens are stored): as
     // Settings' sign-out does, chart sync's copy and the TV's desk go, so nothing of this sign-in's
-    // chart setup is left for the next one to the profile (M2 final review).
+    // chart setup is left for the next one to the profile (M2 final review); and so does the web
+    // watchlists' copy (Milestone 3).
     chartSync.forget().catch((e: unknown) => {
       log.warn(TAG, 'the chart sync files were not deleted', e)
+    })
+    watchlists.forget().catch((e: unknown) => {
+      log.warn(TAG, 'the web watchlists were not deleted', e)
     })
     deps.onSignedOut()
   }
@@ -441,22 +456,39 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
   })
 
   // Chart sync (chart sync design 4.3): the device token for each read, a request only while
-  // unlocked, talking and not signing out, a ban through the guard.
+  // unlocked, talking and not signing out, a ban through the guard. The web's watchlists read on
+  // the same terms (Milestone 3).
+  const deviceBearer: BearerSource = {
+    token: () => session.access('read'),
+    rejected: (token) => session.rejected(token),
+    accepted: (token) => session.accepted(token),
+  }
+  const canSend = () => !disposed && session.has() && !session.isLeaving() && talking()
+  const onBan = (e: unknown) => {
+    try {
+      guard(e)
+    } catch {}
+  }
   const chartSync = createChartSyncController({
     profile: () => profile.get(),
     storage,
     platform: deps.chartSync ?? null,
-    bearer: {
-      token: () => session.access('read'),
-      rejected: (token) => session.rejected(token),
-      accepted: (token) => session.accepted(token),
-    },
-    canSend: () => !disposed && session.has() && !session.isLeaving() && talking(),
-    onBan: (e) => {
-      try {
-        guard(e)
-      } catch {}
-    },
+    bearer: deviceBearer,
+    canSend,
+    onBan,
+    now: deps.now,
+    monotonicNow: deps.monotonicNow ?? deps.now,
+  })
+  // The web's watchlists (TV design 8): over chart sync's XMLHttpRequest, so a build without the
+  // platform shows the default list; discovery when the profile holds no block.
+  const watchlists = createWebWatchlists({
+    profile: () => profile.get(),
+    storage,
+    xhr: deps.chartSync?.xhr ?? null,
+    bearer: deviceBearer,
+    canSend,
+    onBan,
+    readDiscovery: () => readAvailability(),
     now: deps.now,
     monotonicNow: deps.monotonicNow ?? deps.now,
   })
@@ -477,6 +509,7 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
     startFeed()
     syncRecheck()
     chartSync.poke()
+    watchlists.poke()
     // What failed while quiet is stale.
     if (talking() && session.has()) void broker.check()
   }
@@ -539,13 +572,16 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
       }
       if (st.brokerSession === 'active' && prev.brokerSession !== 'active') startFeed()
       syncRecheck()
-      // A ban lifted or a sign-in working again: a chart sync open waiting to talk may start.
+      // A ban lifted or a sign-in working again: a chart sync open (or a watchlists read) waiting
+      // to talk may start.
       chartSync.poke()
+      watchlists.poke()
     }),
     () => {
       disposed = true
       syncRecheck()
       chartSync.dispose()
+      watchlists.dispose()
     },
   ]
   syncPause()
@@ -553,8 +589,10 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
 
   const lifecycle: Lifecycle = {
     async coldStart() {
-      // Every group mount is an open (chart sync design 4.4): it fetches once unlocked and talking.
+      // Every group mount is an open (chart sync design 4.4): it fetches once unlocked and talking,
+      // and so do the web's watchlists.
       chartSync.open('cold')
+      watchlists.open('cold')
       let unlocked: boolean
       try {
         unlocked = await session.unlock()
@@ -573,6 +611,7 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
       syncPause()
       // A token can be had now: the open's fetch may start (chart sync design 4.3).
       chartSync.poke()
+      watchlists.poke()
       if (!talking()) return
       realtime.start()
       realtime.setAppState(appActive ? 'active' : 'background')
@@ -586,6 +625,7 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
       if (disposed || session.isSignedOut()) return
       appActive = next === 'active'
       chartSync.appState(next)
+      watchlists.appState(next)
       // The app's own sign-out is under way: what starts again is `signOut.stay()`'s to say.
       if (session.isLeaving()) return
       syncPause()
@@ -614,6 +654,7 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
     polling,
     lifecycle,
     chartSync,
+    watchlists,
     signOut,
     serverVersion,
   }
@@ -660,11 +701,16 @@ export function usePlatformDeps(): PlatformDeps {
 
 const ServicesContext = createContext<Services | null>(null)
 
-/** The services, and their chart sync for the chart screen (useChartSync, useChartSyncState). */
+/**
+ * The services, their chart sync for the chart screen (useChartSync, useChartSyncState), and the
+ * web's watchlists for the watchlist and the search (useWatchlists).
+ */
 export function ServicesProvider({ value, children }: { value: Services; children: ReactNode }) {
   return (
     <ServicesContext.Provider value={value}>
-      <ChartSyncContext.Provider value={value.chartSync}>{children}</ChartSyncContext.Provider>
+      <ChartSyncContext.Provider value={value.chartSync}>
+        <WatchlistsContext.Provider value={value.watchlists}>{children}</WatchlistsContext.Provider>
+      </ChartSyncContext.Provider>
     </ServicesContext.Provider>
   )
 }

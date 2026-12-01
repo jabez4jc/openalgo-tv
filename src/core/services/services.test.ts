@@ -2,15 +2,16 @@
 // the API over it, the live feed with its polling fallback, chart sync, the minute broker check,
 // Settings' sign-out through this session, and the app's lifecycle. Against the in-memory OpenAlgo
 // with device sign-in; tokens are made at run time.
-import { renderHook } from '@testing-library/react-native'
+import { act, renderHook } from '@testing-library/react-native'
 import { createElement, type ReactNode } from 'react'
 import type { DeviceEndpoints } from '~/core/auth/contract'
 import { SIGNED_OUT_NOTICE_KEY } from '~/core/auth/notice'
-import { LONG_BACKGROUND_MS, useChartSync } from '~/core/chartsync/contract'
+import { LONG_BACKGROUND_MS, OPEN_WAIT_MS, useChartSync } from '~/core/chartsync/contract'
 import { testFiles } from '~/core/chartsync/testFiles'
 import { createProfileRepo, type ProfileAuth, type ServerProfile } from '~/core/config/profile'
 import type { XhrLike } from '~/core/http/conditional'
 import { useConnection } from '~/core/services/connection'
+import { DEFAULT_LIST, useWatchlists } from '~/core/watchlists/contract'
 import { HistorySchema } from '~/market/chart/schemas'
 import fixture from '../../../test/fixtures/chartSync/state-reply.json'
 import server2039 from '../../../test/fixtures/openalgo-2.0.3.9/server.json'
@@ -56,8 +57,19 @@ const PING_OK = {
 /** Ping on a device whose account's broker is logged out: the gate's key is refused. */
 const LOGGED_OUT = { status: 403, body: { status: 'error', message: 'Invalid openalgo apikey' } }
 const ETAG = '"cs1-00000000000000000000000000000042"'
+/** OpenAlgo 2.0.3.9's watchlists block, as a sign-in on that server keeps it (design 8). */
+const WL = { version: 1, lists: `${ORIGIN}/watchlist/api/device/lists` }
+const WL_ETAG = '"wl1-0000000000000000000000000000000a"'
+/** The web's lists as the device route sends them. */
+const WEB_LISTS = [
+  { id: 3, name: 'Banks', items: [{ symbol: 'HDFCBANK', exchange: 'NSE' }] },
+  { id: 4, name: 'F&O', items: [{ symbol: 'NIFTY', exchange: 'NSE_INDEX' }] },
+]
 
-/** The chart sync routes behind XMLHttpRequest: the fixture, 304 on its ETag, modules by hash. */
+/**
+ * The chart sync routes behind XMLHttpRequest: the fixture, 304 on its ETag, modules by hash; and
+ * the web's watchlists (OpenAlgo 2.0.3.9), 304 on theirs.
+ */
 function chartSyncServer() {
   const requests: { url: string; headers: Record<string, string> }[] = []
   const xhr = (): XhrLike => {
@@ -87,6 +99,18 @@ function chartSyncServer() {
       abort() {},
       send() {
         requests.push({ url: x.url, headers: { ...headers } })
+        if (x.url === WL.lists) {
+          const same = headers['If-None-Match'] === WL_ETAG
+          res.etag = WL_ETAG
+          void Promise.resolve().then(() => {
+            ;(x as { status: number }).status = same ? 304 : 200
+            ;(x as { responseText: string }).responseText = same
+              ? ''
+              : JSON.stringify({ version: 1, lists: WEB_LISTS })
+            x.onload?.()
+          })
+          return
+        }
         const state = x.url.startsWith(`${CS.state}?`)
         const notModified = state && headers['If-None-Match'] === ETAG
         void Promise.resolve().then(() => {
@@ -103,6 +127,7 @@ function chartSyncServer() {
     xhr: jest.fn(xhr),
     requests,
     stateReads: () => requests.filter((r) => r.url.startsWith(CS.state)).length,
+    listReads: () => requests.filter((r) => r.url === WL.lists).length,
   }
 }
 const HISTORY_OK = {
@@ -123,8 +148,13 @@ const HISTORY_BODY = {
 const made: Services[] = []
 
 type SetupOptions = {
-  /** Discovery named chart sync, and the TV binds its files and XMLHttpRequest. */
+  /**
+   * Discovery named chart sync, and the TV binds its files and XMLHttpRequest. The sign-in's
+   * endpoints then hold the watchlists block too (a 2.0.3.9 server), unless `watchlists` is false.
+   */
   chartSync?: boolean
+  /** False: the sign-in was made on a server without the watchlists block (2.0.3.8). */
+  watchlists?: boolean
   /** What ping answers (the broker check). */
   ping?: Route
   /** The live feed's address; null: the TV polls. */
@@ -158,6 +188,7 @@ function setup(o: SetupOptions = {}) {
       ...E,
       websocket: { url: wsUrl, reachableFromNetwork: true },
       ...(o.chartSync ? { chartSync: CS } : {}),
+      ...(o.chartSync && o.watchlists !== false ? { watchlists: WL } : {}),
     },
     signedInAt: T0,
   }
@@ -514,6 +545,189 @@ describe('chart sync in the services (chart sync design 4.3, 4.4)', () => {
       createElement(ServicesProvider, { value: h.s, children })
     const { result } = await renderHook(() => useChartSync(), { wrapper })
     expect(result.current).toBe(h.s.chartSync)
+  })
+})
+
+// Milestone 3, task 2: the web's watchlists are read on every app open beside chart sync, with the
+// same token, the same sending rules and the same end.
+describe('the web watchlists in the services (Milestone 3, design 8)', () => {
+  const KEY = `oa.${PID}.webWatchlists`
+  const DISCOVERY = `${ORIGIN}/.well-known/openalgo-device`
+  const discoveryReads = (h: ReturnType<typeof setup>) =>
+    h.fake.fetch.calls.filter((c) => c.url === DISCOVERY).length
+  /** The 2.0.3.9 discovery document at this origin, with both blocks. */
+  const DOC_2039 = {
+    device_sign_in: true,
+    device_auth_version: 1,
+    openalgo_version: '2.0',
+    device_authorization_endpoint: `${ORIGIN}/oauth/device/code`,
+    token_endpoint: `${ORIGIN}/oauth/device/token`,
+    revocation_endpoint: `${ORIGIN}/oauth/device/revoke`,
+    verification_uri: `${ORIGIN}/device`,
+    clients_supported: ['openalgo-mobile', 'openalgo-tv'],
+    scopes_supported: ['read:market', 'read:charts'],
+    api_bearer: true,
+    websocket: { url: WS_URL, auth_field: 'access_token', reachable_from_network: true },
+    chart_sync: {
+      version: 1,
+      state_endpoint: CS.state,
+      module_endpoint: CS.modules,
+      instrument_endpoint: CS.instrument,
+    },
+    watchlists: { version: 1, lists_endpoint: WL.lists },
+  }
+
+  test('coldStart() reads the lists once, with the token, and shows them', async () => {
+    const h = setup({ chartSync: true })
+    await h.s.lifecycle.coldStart()
+    await h.s.watchlists.idle()
+    expect(h.cs.listReads()).toBe(1)
+    const read = h.cs.requests.find((r) => r.url === WL.lists)
+    expect(read?.headers.Authorization).toBe(`Bearer ${h.grant.access_token}`)
+    expect(JSON.stringify(read)).not.toMatch(/apikey|api_key/i)
+    expect(h.s.watchlists.getState().view).toEqual({
+      kind: 'lists',
+      source: 'web',
+      lists: [
+        { id: '3', name: 'Banks', items: [{ exchange: 'NSE', symbol: 'HDFCBANK' }] },
+        { id: '4', name: 'F&O', items: [{ exchange: 'NSE_INDEX', symbol: 'NIFTY' }] },
+      ],
+      note: null,
+    })
+    // nothing asked discovery: the sign-in holds the block
+    expect(discoveryReads(h)).toBe(0)
+    const kept = h.kv.data.get(KEY) ?? ''
+    expect(kept).toContain('"wl1-')
+    expect(kept).not.toContain(h.grant.access_token)
+    expect(kept).not.toContain(h.grant.refresh_token)
+  })
+
+  test('a long background reads them again (a 304); a short one does not', async () => {
+    const h = setup({ chartSync: true, wsUrl: null })
+    await h.s.lifecycle.coldStart()
+    await h.s.watchlists.idle()
+    const appState = jest.spyOn(h.s.watchlists, 'appState')
+    h.s.lifecycle.appState('background')
+    await jest.advanceTimersByTimeAsync(60_000)
+    h.s.lifecycle.appState('active')
+    await h.s.watchlists.idle()
+    expect(h.cs.listReads()).toBe(1)
+    h.s.lifecycle.appState('background')
+    await jest.advanceTimersByTimeAsync(LONG_BACKGROUND_MS)
+    h.s.lifecycle.appState('active')
+    await h.s.watchlists.idle()
+    expect(appState.mock.calls).toEqual([['background'], ['active'], ['background'], ['active']])
+    expect(h.cs.listReads()).toBe(2)
+    expect(h.cs.requests.filter((r) => r.url === WL.lists)[1]?.headers['If-None-Match']).toBe(
+      WL_ETAG,
+    )
+  })
+
+  test('a read held while banned goes out when the ban lifts', async () => {
+    const h = setup({ chartSync: true, wsUrl: null })
+    useConnection.getState().set({ banned: 'text' })
+    await h.s.lifecycle.coldStart()
+    await flush()
+    expect(h.cs.listReads()).toBe(0)
+    await jest.advanceTimersByTimeAsync(OPEN_WAIT_MS)
+    expect(h.s.watchlists.getState().view).toMatchObject({
+      source: 'default',
+      note: 'unreachable',
+    })
+    useConnection.getState().set({ banned: null })
+    await h.s.watchlists.idle()
+    expect(h.cs.listReads()).toBe(1)
+    expect(h.s.watchlists.getState().view).toMatchObject({ source: 'web', note: null })
+  })
+
+  test('signed in on 2.0.3.8, the server since upgraded to 2.0.3.9: the next app open reads discovery once, then the web lists', async () => {
+    const h = setup({ chartSync: true, watchlists: false, wsUrl: WS_URL })
+    h.fake.control.failNext.set('/.well-known/openalgo-device', { status: 200, body: DOC_2039 })
+    await h.s.lifecycle.coldStart()
+    await h.s.watchlists.idle()
+    expect(discoveryReads(h)).toBe(1)
+    expect(h.cs.listReads()).toBe(1)
+    expect(h.s.watchlists.getState().view).toMatchObject({ source: 'web', note: null })
+    // the profile now holds the block: the next open asks discovery nothing
+    expect(h.s.profile.get().auth.endpoints.watchlists).toEqual(WL)
+    expect((await createProfileRepo(h.kv).load())?.auth?.endpoints.watchlists).toEqual(WL)
+    h.s.lifecycle.appState('background')
+    await jest.advanceTimersByTimeAsync(LONG_BACKGROUND_MS)
+    h.s.lifecycle.appState('active')
+    await h.s.watchlists.idle()
+    expect(discoveryReads(h)).toBe(1)
+    expect(h.cs.listReads()).toBe(2)
+  })
+
+  test('a 2.0.3.8 server (discovery names no watchlists): one discovery read, the default list with old_server, and no list read', async () => {
+    const h = setup({ chartSync: true, watchlists: false })
+    await h.s.lifecycle.coldStart()
+    await h.s.watchlists.idle()
+    expect(discoveryReads(h)).toBe(1)
+    expect(h.cs.listReads()).toBe(0)
+    expect(h.s.watchlists.getState().view).toEqual({
+      kind: 'lists',
+      source: 'default',
+      lists: [DEFAULT_LIST],
+      note: 'old_server',
+    })
+  })
+
+  test('a build without the platform (no XMLHttpRequest): the default list, nothing asked', async () => {
+    const h = setup({ chartSync: false })
+    await h.s.lifecycle.coldStart()
+    await h.s.watchlists.idle()
+    expect(h.s.watchlists.getState().view).toMatchObject({ source: 'default', note: null })
+    expect(discoveryReads(h)).toBe(0)
+    expect(h.cs.xhr).not.toHaveBeenCalled()
+  })
+
+  test('a sign-in the server ended runs watchlists.forget(): the copy goes before the server step', async () => {
+    const h = setup({ chartSync: true })
+    const forget = jest.spyOn(h.s.watchlists, 'forget')
+    await h.s.lifecycle.coldStart()
+    await h.s.watchlists.idle()
+    expect(h.kv.data.has(KEY)).toBe(true)
+    h.fake.revokeAll()
+    await h.s.api.call('history', HISTORY_BODY, HistorySchema).catch(() => {})
+    await flush()
+    expect(h.onSignedOut).toHaveBeenCalledTimes(1)
+    expect(forget).toHaveBeenCalledTimes(1)
+    expect(h.kv.data.has(KEY)).toBe(false)
+  })
+
+  test('no tokens stored at a cold start: the copy goes too', async () => {
+    const h = setup({ chartSync: true })
+    h.kv.data.set(KEY, JSON.stringify({ v: 1, signIn: T0, etag: null, lists: [], fetchedAt: T0 }))
+    h.secure.data.clear()
+    await h.s.lifecycle.coldStart()
+    await flush()
+    expect(h.onSignedOut).toHaveBeenCalledTimes(1)
+    expect(h.kv.data.has(KEY)).toBe(false)
+    expect(h.cs.listReads()).toBe(0)
+  })
+
+  test('disposeServices stops it: an open still waiting for the unlock never sends', async () => {
+    const h = setup({ chartSync: true })
+    h.s.watchlists.open('cold')
+    made.splice(made.indexOf(h.s), 1)
+    disposeServices(h.s)
+    await h.s.watchlists.idle()
+    expect(h.cs.listReads()).toBe(0)
+  })
+
+  test("under ServicesProvider, useWatchlists() gives the controller's state, and setShown reaches it", async () => {
+    const h = setup({ chartSync: true })
+    await h.s.lifecycle.coldStart()
+    await h.s.watchlists.idle()
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(ServicesProvider, { value: h.s, children })
+    const { result } = await renderHook(() => useWatchlists(), { wrapper })
+    expect(result.current.view).toBe(h.s.watchlists.getState().view)
+    expect(result.current.shown).toBeNull()
+    await act(async () => result.current.setShown('4'))
+    expect(h.s.watchlists.getState().shown).toBe('4')
+    expect(result.current.shown).toBe('4')
   })
 })
 

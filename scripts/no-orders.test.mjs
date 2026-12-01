@@ -26,6 +26,7 @@ const SCANNED = [
   'src/features/chart',
   'src/core/chartsync',
   'src/core/realtime',
+  'src/core/watchlists',
   'src/market',
 ]
 

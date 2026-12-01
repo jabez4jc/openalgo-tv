@@ -685,12 +685,17 @@ The TV reads the lists on every app open, with the chart setup. No edits on the 
   read is none (null), and the sign-in record stays. While the profile holds no valid block, each app open reads
   discovery once. Only an answer with device sign-in on and no valid block means an old server; no answer means the
   lists could not be fetched.
-- The copy is kept as `oa.<pid>.webWatchlists` with its sign-in and origin: the lists only, never a token. It is
-  deleted at the end of the sign-in (Settings' sign-out, a sign-in the server ended, a cold start with no stored
-  tokens), and deleted when read under another sign-in.
-- 404 means an old server. 403 means no scope, and the copy is deleted. 429, a 401 after its one retry, a 5xx or no
-  answer keeps the copy. A 200 whose body cannot be read keeps the copy and does not store its ETag. The read logs
-  `watchlists.lists <status> <ms>` (or `watchlists.lists unreadable`) and nothing else.
+- The copy is kept as `oa.<pid>.webWatchlists` with the sign-in it was fetched under (the profile's `signedInAt`):
+  the lists, their ETag and when they were confirmed, never a token and never the server's address (task 2: another
+  server always means another sign-in, and a server address move keeps the same grant and account, so the sign-in
+  alone tells a copy that is not this one's). It is deleted at the end of the sign-in (Settings' sign-out, a sign-in
+  the server ended, a cold start with no stored tokens), and deleted when read under another sign-in.
+- 404 means an old server, and so does discovery on with no valid block: the copy is deleted, so the next open does
+  not show it for a moment before the update line (task 2). 403 means no scope, and the copy is deleted. 429, a 401
+  after its one retry, a 5xx or no answer keeps the copy. A 429's Retry-After (60 s when it names none, at most
+  600 s) holds every read, Try again and app opens included. A 200 whose body cannot be read keeps the copy and does
+  not store its ETag. The read logs `watchlists.lists <status> <ms>` (or `watchlists.lists unreadable`) and nothing
+  else.
 
 **Order of work** (Claude's call): the server route was built alongside the TV app and released as OpenAlgo 2.0.3.9
 on 2026-11-30. TV 0.1.0 does not need it: on 2.0.3.8 and older it shows the default list (section 5.2).

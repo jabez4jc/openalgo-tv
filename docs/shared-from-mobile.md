@@ -628,3 +628,32 @@ the phone needs none of these changes: it shows one chart with the widget's own 
   (the entered pane is its own overlay, trapped with `nextFocus*` on itself, so the focus never leaves it),
   `Focusable.tsx` (`nextFocusDown`, `nextFocusLeft`, `nextFocusRight`), `ChartScreen.tsx` (a pick keeps the grid),
   `PaneMenu.tsx` and `copy.ts` (Type to find, Page Up and Page Down), `remote.ts` (the channel keys).
+
+## The web's watchlists reach the TV (milestone 3, task 2)
+
+OpenAlgo 2.0.3.9's read-only device lists route (TV design 8), read on every app open beside chart sync. Nothing was
+copied from the phone in this task: the shared sign-in, discovery, profile and conditional GET files gained what the
+route needs, and the controller is the TV's own. The phone needs none of these changes: it keeps and edits its own
+lists, and never reads the web's.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/core/auth/contract.ts` | `77b8a83` | `src/core/auth/contract.ts` | New `WATCHLIST_PATHS` (`/watchlist/api/device/lists`) and `WatchlistsEndpoints`; `DeviceEndpoints.watchlists` (absent on an older server, null for a block the app refuses). |
+| `src/core/auth/discovery.ts` | `77b8a83` | `src/core/auth/discovery.ts` | `watchlistsOf(v, base)`, by `chartSyncOf`'s rules: the URL the origin plus exactly its path, a positive integer version; else null, and device sign-in stays on. |
+| `src/core/auth/discovery.test.ts` | `77b8a83` | `src/core/auth/discovery.test.ts` | Test changed: new cases for the block (the 2.0.3.9 fixture's, another origin or path, versions 0 and 1.5, no block, the availability cache). |
+| `src/core/config/profile.ts` | `77b8a83` | `src/core/config/profile.ts` | `WatchlistsEndpointsSchema`; `DeviceEndpointsSchema.watchlists` kept as chart sync's is (`nullable().optional().catch(null)`), so an upgraded server's block survives a load and one the build cannot read is none. |
+| `src/core/config/profile.test.ts` | `77b8a83` | `src/core/config/profile.test.ts` | Test changed: the block round-trips, and `{ version: 'x' }` loads as null with the sign-in record kept. |
+| `src/core/http/conditional.ts` | `77b8a83` | `src/core/http/conditional.ts` | `ConditionalRequest.area` (default `chartsync`): the log line and the error's endpoint are `<area>.<route>`. A 429's Retry-After in seconds comes back as the reply's `retryAfterS` (only when present). The phone does not need either. |
+| `src/core/http/conditional.test.ts` | `77b8a83` | `src/core/http/conditional.test.ts` | Test changed: the area's log line, its failure and ban endpoints, and `retryAfterS`. |
+| `src/core/chartsync/controller.test.ts` | `77b8a83` | `src/core/chartsync/controller.test.ts` | Test changed: imports the `Xhr` fake and its `Reply` type from `test/helpers/fakeXhr.ts`; no case changed. |
+| `src/core/services/services.tsx` | `77b8a83` | `src/core/services/services.tsx` | `Services.watchlists` (`createWebWatchlists`), over chart sync's XMLHttpRequest, bearer source, `canSend` and ban guard, with `readAvailability` as its discovery; `open('cold')`, `poke()`, `appState()` and `dispose()` wherever chart sync's are called; `leave()` forgets it beside chart sync; `ServicesProvider` also provides `WatchlistsContext`. |
+| `src/core/services/services.test.ts` | `77b8a83` | `src/core/services/services.test.ts` | Test changed: the fake XMLHttpRequest also answers the lists route, a chart sync profile also holds the watchlists block; new watchlists cases (the cold read, a long return, a ban lifted, a 2.0.3.8 sign-in on a server since upgraded, a 2.0.3.8 server, no platform, a sign-in the server ended, no tokens, dispose, `useWatchlists`). |
+
+Written for the TV (not a copy): `src/core/watchlists/` (`contract.ts`, `schemas.ts`, `controller.ts` and their
+tests; the phone's nearest file is `src/market/watchlists/store.ts`, its own editable lists),
+`src/features/account/signOut.ts` and `signOut.test.ts` (sign-out forgets the web watchlists' copy),
+`test/helpers/fakeXhr.ts` (the `Xhr` fake moved out of chart sync's controller test, its server now an interface) and
+`test/helpers/fakeWatchlists.ts` (the screens' fake), and `scripts/no-orders.test.mjs` (`src/core/watchlists` scanned).
+
+Not copied, on purpose: the phone's `src/market/watchlists/store.ts` (the phone edits its lists; the TV only reads the
+web's).

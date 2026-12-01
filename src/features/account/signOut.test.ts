@@ -145,6 +145,31 @@ test("after sign-out the TV's desk is gone: no chart setup of this account stays
   expect(s.kv.data.has('oa.pother.chartTvDesk')).toBe(true)
 })
 
+// Milestone 3, task 2: the web's watchlists kept for this sign-in go with it (design 8).
+test("sign-out deletes oa.<pid>.webWatchlists, and only this profile's", async () => {
+  const s = await seedSignedIn()
+  const { services: svc } = await services(s)
+  const pid = s.profile.id
+  const forget = jest.spyOn(svc.watchlists, 'forget')
+  // the cold start's own read has ended (this server names no watchlists): only sign-out is left
+  await svc.watchlists.idle()
+  await s.kv.set(
+    `oa.${pid}.webWatchlists`,
+    JSON.stringify({
+      v: 1,
+      signIn: s.profile.auth.signedInAt,
+      etag: null,
+      lists: [{ id: '1', name: 'Banks', items: [{ exchange: 'NSE', symbol: 'SBIN' }] }],
+      fetchedAt: 1,
+    }),
+  )
+  await s.kv.set('oa.pother.webWatchlists', '{"v":1}')
+  await signOut(svc)
+  expect(forget).toHaveBeenCalledTimes(1)
+  expect(s.kv.data.has(`oa.${pid}.webWatchlists`)).toBe(false)
+  expect(s.kv.data.has('oa.pother.webWatchlists')).toBe(true)
+})
+
 // Final review (task 10 carry): sign-out deleted the desk outside the desk's own order, and the
 // chart, still mounted under Settings, kept it again 2 s after its last change. The desk now goes
 // in its own order and nothing keeps it again on the services' storage (tvDesk.test.ts has the
