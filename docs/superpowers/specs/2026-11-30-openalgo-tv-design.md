@@ -93,6 +93,10 @@ this, and the Milestone 2 TV check and every later milestone's check test it on 
 9. The TV check includes a first-time-person walk: reach the watchlist, open a symbol, zoom, change the layout,
    return to the chart, with the presses each takes recorded; anything that confuses or takes too many is fixed.
 
+**Text size** (Claude's call, Milestone 3 plan): no text on the watchlist or the option chain is below `type.caption`
+(16 sp, the hint line's size). Line heights are `ceil(1.2 x size)`. Layout tests measure the fullest rows in Roboto
+(the plan's Review Focus 1: the fullest tile, depth panel and ladder row), and the TV check reads them from 3 m.
+
 ### 5.1 First run
 
 1. **Server address.** One field with the TV keyboard, pre-filled `http://192.168.` and a hint
@@ -123,8 +127,9 @@ this, and the Milestone 2 TV check and every later milestone's check test it on 
 ### 5.2 Watchlist: tiles with market depth (owner, 2026-12-01)
 
 Owner: "in openalgo tv i want a beautiful watchlist tiles with market depth as well"; depth follows the focused tile
-(owner's pick over depth in every tile and depth on Select). Reached from the top bar's **Watchlist** (section 5.3);
-built first in Milestone 3, and until then the top bar does not show it.
+(owner's pick over depth in every tile and depth on Select). Reached from the **Watchlist** button at the left end of
+the chart's bottom row (section 5.3; owner, 2026-12-01, ruling M3-R1); built first in Milestone 3, and until then the
+chart does not show it.
 
 ```
 +----------------------------------------------------------------------------------+
@@ -167,6 +172,71 @@ built first in Milestone 3, and until then the top bar does not show it.
   the line says "Update OpenAlgo to 2.0.3.9 to see your web watchlists".
 - **The 32-bit TV:** the grid is virtualised; tiles re-render only when their own values change.
 
+**Milestone 3's decisions** (each Claude's call, Milestone 3 plan):
+
+- **Screen rows.** Top to bottom, inside 864 x 486 dp: the tabs (36 dp of dense pills), the list line (32 dp), the tiles
+  and the panel (370 dp), the hint line (24 dp), with 8 dp between them.
+- **Tiles.**
+  - 3 columns (`TILE_COLUMNS`) and 3 rows on screen (`TILE_ROWS_SHOWN`). Tiles take two thirds of the width after a
+    16 dp gap, the panel one third. By the plan's arithmetic a tile is about 180 x 116 dp, and its inner box, inside the
+    3 dp ring and 4 dp padding, about 166 x 102 dp.
+  - Four lines, no gaps between them: the name (`type.body` 20, bold), the detail (`type.caption` 16: the contract for a
+    derivative, `26000 CE 2 Dec`, else the exchange), the price (`type.heading` 26, the live price large), and the
+    change with its percentage (`type.caption` 16). A 4 dp range bar sits under them. A derivative's underlying is the
+    name, so no two contracts look the same.
+  - The rows are windowed by hand: those on screen and one either side are mounted. Rows are keyed by row index and
+    tiles by `EXCHANGE:SYMBOL`. The window moves a row at a time to keep the focused tile shown, and after a list
+    refresh it is recomputed from the focused tile's new index.
+  - A repeated `EXCHANGE:SYMBOL` within a list is shown once, the first time.
+  - When rows mount, one batched `multiquotes` read seeds the newly mounted tiles (the phone's snapshot), so a price
+    shows before the first tick and after the close. A newer tick wins. The seeded set starts again each time the
+    screen comes to the front.
+- **Depth panel.**
+  - The panel switches 300 ms after the focus stops. It is not focusable.
+  - Inside its 8 dp padding, top to bottom: the header (the name and contract, `type.caption` bold), the status line
+    (the sentence on the left, `Updated 10:42:13` on the right), the level head, 5 level rows (quantities in `fmtOi`,
+    prices in `fmtPrice`), the totals with the ratio bar, the stats as three rows of two label-over-value cells (Open,
+    High, Low, Prev close, Volume, ATP), and the circuit line, with 2 dp between blocks. All at `type.caption`. When a
+    sentence replaces the levels (index, no depth, read failed), it takes up to two lines.
+  - Depth is WS mode 3 with 5 levels. A level priced 0 is not drawn, and a book with no priced level, from the stream
+    or the read, counts as no depth. While the feed is live and no priced depth tick has come within 2,000 ms, there is
+    one REST `depth` read. While the feed is not live (polling, reconnecting, or any other state), depth comes from the
+    polling engine's depth consumer, which it skips while depth is live; back to live, the 2,000 ms wait and its one
+    read run again.
+  - "Market closed" comes from the server's calendars, timings and holidays, as the chart reads them once per services
+    container. Until they are read, the fixed hours (`isExchangeOpen`) answer. An open screen checks again every
+    60,000 ms. `NSE_INDEX` and `BSE_INDEX` follow NSE and BSE, `MCX_INDEX` follows MCX, and CRYPTO is always open.
+  - One line, in this order of precedence: index, then closed, then no depth, then read failed. While the symbol's
+    market is closed, the panel never shows the no-depth sentence: it shows "Market closed" with the last priced book,
+    or with the quote's values when there is none.
+  - A failed read says "Market depth could not be read", the quote's values stay, and the focus resting on the tile
+    again reads once more.
+  - Index exchanges are `*_INDEX`.
+  - Quantity bars scale to the largest quantity on either side. Bars and Buy are `trade.buy`; Sell is `trade.sell`.
+  - While the lists load, the tile area shows 3 x 3 empty tile frames and the panel an empty frame.
+- **Lines.** One line under the list tabs says one of:
+  - "from OpenAlgo web"
+  - the update sentence, "Update OpenAlgo to 2.0.3.9 to see your web watchlists" (discovery answered with no
+    `watchlists` block)
+  - "Sign this TV in again with Charts ticked to see your web watchlists" (403, or no `read:charts`)
+  - "Could not fetch your web watchlists: showing the default list" (no copy)
+  - "Could not refresh your web watchlists: showing the last ones fetched" (copy kept)
+  - "Fetching your web watchlists…" (first read out, no copy, at most 3,000 ms; then the default list with the
+    could-not-fetch line, and the read can still land)
+  - The two could-not lines have one button, `Try again`, at the right end of the tabs row. The update and sign-in
+    sentences have none, as chart sync's do.
+- **Hints.**
+  - A tile in the top row: the spec's hint, "OK: open chart · Up: lists · Back: return to chart".
+  - Any other row: "OK: open chart · Arrows: move · Back: return to chart".
+  - The tabs: "OK or Down: symbols" unless the list is empty, then "Left/Right: lists" when there is more than one list
+    (else "Right: try again" when Try again shows), then "Back: return to chart", joined by " · ".
+  - Try again: "OK: try again · Back: return to chart".
+  - A tab the focus rests on for 300 ms shows its list; OK on a tab shows it at once and moves the focus to its first
+    tile. Up from the top row reaches the shown list's tab.
+- **The default list** (section 13 decided): `NSE_INDEX:NIFTY`, `NSE_INDEX:BANKNIFTY`, `BSE_INDEX:SENSEX`,
+  `NSE:RELIANCE`, `NSE:HDFCBANK`, `NSE:INFY`, `NSE:TCS`, `NSE:ICICIBANK`, `NSE:SBIN`. These are the phone's default list
+  widened to three rows of three.
+
 ### 5.3 Chart: the landing screen
 
 The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens on every app open for a signed-in TV.
@@ -188,8 +258,17 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   word ending in an ellipsis; measured in Roboto, the longest option beside any of the library's chart types still
   leaves Indicators, Layout and Settings whole on the screen. The interval is the short code the web shows (`15m`), the menu names it in words. While
   the chart loads or cannot be shown, the value buttons are dimmed and the focus passes them by (so are the chart
-  tools); Layout and Settings work all the time. Milestone 3 puts Watchlist and Option chain before Layout. Its hint:
-  "OK: change · Left/Right: move · Down: chart".
+  tools); Layout and Settings work all the time. Its hint: "OK: change · Left/Right: move · Down: chart"; on Layout
+  and Settings "OK: open · Left/Right: move · Down: chart" (Claude's call, Milestone 3 plan). Milestone 3 leaves the
+  top bar as it is: its 20 sp pills, chart controls only (the symbol, the interval, the chart type, Indicators,
+  Layout, Settings); Watchlist and Option chain are on the chart's bottom row (ruling M3-R1, below).
+- **Watchlist and Option chain** (owner, 2026-12-01, ruling M3-R1: "Bottom row, left", which replaces the Milestone 3
+  plan's dense 16 sp top bar): the two buttons sit at the left end of the chart's bottom row, before Zoom in, Zoom out,
+  Reset view and Grid lines, pills like the chart tools'. The top bar does not shrink anywhere: it keeps its 20 sp
+  pills and stays the active pane's chart controls. On Watchlist and Option chain the hint line reads "OK: open · Up:
+  chart"; the tools keep "OK: apply · Up: back to the chart". Back from the watchlist or the option chain with no pick
+  returns the focus to its own button. The TV check confirms the bottom row's words read from 3 m (Milestone 3,
+  task 9).
 - **Chart sync's line** (task 9a): chart sync is no longer said in the top bar. Only when it applies, one line across
   the chart's top edge, under the top bar, in the pane notice's place, says: an empty web setup, "Open the chart on
   OpenAlgo web once to bring its setup here"; a setup the TV could not fetch (still waiting, or a copy from earlier) or
@@ -243,8 +322,10 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   10). Hints: in the field "Type a symbol · Down: results" while there are rows and "Type a symbol · Back: return to
   chart" while there are none, in the list "OK: open chart · Back: return to chart", on Retry "OK: try again · Back:
   return to chart". The remote's search and microphone keys open the TV's own Assistant, not the app's search (section
-  5.6). Web watchlists
-  arrive in Milestone 3.
+  5.6). **The watchlist in the search** (Claude's call, Milestone 3 plan): before anything is typed, the search lists
+  the shown watchlist's first 50 symbols under "From your watchlist: <name>", and the field's hint is "Type a symbol ·
+  Down: your watchlist". With the shown list empty there is no heading, and the hint stays "Type a symbol · Back:
+  return to chart".
 - **What the page refuses** (task 9b): a change the page cannot make (an interval it lacks, a study it refuses, a
   setting out of range, a symbol it cannot load as asked) is one line over the chart's bottom edge for 4 s, "Could not
   change the interval" (the symbol, the chart type, the indicators, the <study> settings), never focusable; nothing
@@ -256,7 +337,8 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
     - Left and Right scroll the time axis.
     - Up and Down zoom.
     - Select (or Menu) opens **the pane menu** (rulings M2-R14, M2-R16, M2-R18), a side panel the focus stays in,
-      with seven items: Symbol (the symbol search; watchlists in Milestone 3); Interval (the web's favourites first,
+      with seven items: Symbol (the symbol search, which lists the shown watchlist's first 50 symbols before
+      anything is typed); Interval (the web's favourites first,
       then the server's list, in plain words: "15 minutes"); Chart type (every chart type the widget offers, by
       name: 17 in openalgo-charts 2.7.5 with the indicator and transform tiers); Indicators (Add indicator: a group,
       then a study, the built-ins and the trader's OpenScript studies, never a custom JavaScript indicator; at its top
@@ -292,8 +374,9 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   - Back in the grid restores a maximized pane; otherwise it leaves the app, as Milestone 1's Home did. It never signs out.
   - Media play/pause, where the remote has it, toggles full screen for the focused pane.
 - **The chart tools** (owner, 2026-12-01, ruling M2-R17): one row under the chart, inside the safe area: `Zoom in`,
-  `Zoom out`, `Reset view`, `Grid lines: On` / `Grid lines: Off` (the label says what the chart shows). The first three
-  act on the active pane; Reset view is the pane's first view, the web's (the latest 120 bars with a 4-bar pad, the
+  `Zoom out`, `Reset view`, `Grid lines: On` / `Grid lines: Off` (the label says what the chart shows). From Milestone 3
+  the row starts with `Watchlist` and `Option chain` (ruling M3-R1, above). Zoom in, Zoom out and Reset view act on
+  the active pane; Reset view is the pane's first view, the web's (the latest 120 bars with a 4-bar pad, the
   price scale on auto). Grid lines switches every pane's lines at once; the choice is kept on the TV for the signed-in
   profile (ruling M2-R12), and every page is built with it before its first paint. Without a choice each pane keeps
   the web's lines. Down from a bottom-row pane reaches Zoom in, Left and Right move along the row, and Up or Back
@@ -306,7 +389,8 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   move"); on the loading cover "The chart is loading · Up: top bar"; on a pane notice's Reload "OK: reload · Up: top
   bar · Down: chart"; on a page that cannot be shown "OK: reload · Up: top bar" (from its top bar, Back returns to
   Reload); inside a pane "Left and Right scroll, Up and Down zoom, Select for the menu, Back to leave"; on the tools
-  "OK: apply · Up: back to the chart"; in the pane menu what OK, Left/Right and Back do there. A pane the remote is
+  "OK: apply · Up: back to the chart"; on Watchlist and Option chain "OK: open · Up: chart" (ruling M3-R1); in the
+  pane menu what OK, Left/Right and Back do there. A pane the remote is
   inside has a thicker ring in an accent blue, so entering it shows.
 - Changes made on the TV stay on the TV across app opens until Sync now (rulings M2-R12, M2-R13, task 11b; section
   5.3.1). The phone differs: its changes last until the app is opened again.
@@ -322,7 +406,9 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   Settings, the search over the chart, the app in the background, and sign-in let the screensaver run, and so does a
   chart that cannot be shown ("The chart didn't load.", a second lost renderer: M2 final review), so a TV left on
   overnight over it still sleeps. Keep-awake needs no setting. Milestone 3 adds Watchlist and Option chain to the
-  screens that keep it.
+  screens that keep it. Each screen has its own tag (Claude's call, Milestone 3 plan): `openalgo-tv-chart`
+  (unchanged), `openalgo-tv-watchlist` and `openalgo-tv-option-chain`. The option chain releases its tag while its
+  chain cannot be shown (a failed first read), as the chart does.
 - **The TV keeps its changes** (owner, 2026-12-01: "Keep on the TV"; rulings M2-R12, M2-R13). What the trader changes on
   the TV (a symbol, an interval, a chart type, a study and its settings, a layout and the panes it filled) is kept on
   the TV for the signed-in profile, as its **desk**: the grid's workspace as the page last sent it (2 s after each change,
@@ -360,7 +446,40 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
 The phone's option chain at TV size: an underlying picker (watchlist symbols and search), an expiry row, and strikes
 around the ATM with call and put LTP, change, OI, IV and Greeks. Select on a leg opens its chart. It uses
 `/api/v1/expiry`, `/api/v1/search` and `/api/v1/optionchain` with `with_greeks`, all `read:market` (the web's panel uses
-session-only scalping routes a device cannot call).
+session-only scalping routes a device cannot call). It is reached from the **Option chain** button on the chart's
+bottom row (ruling M3-R1, section 5.3).
+
+**At TV size** (each Claude's call, Milestone 3 plan):
+
+- **Layout.** Top to bottom, inside 864 x 486 dp: a header row (44 dp) with `Underlying: NIFTY`, the live spot, and the
+  view pill (`View: Prices` or `View: Greeks`); the expiry row (36 dp of dense pills), nearest first, using the phone's
+  `expiryChip`; the column head (`type.caption`); the ladder; the footer with `footerLine`; the hint line; 8 dp between
+  them. The ladder has 21 strikes (`strike_count` 10, ATM centred) plus the spot row, with 7 rows on screen
+  (`LADDER_ROW_H` 38 dp, 4 dp between rows) and windowed like the tiles. Each row has a call half and a put half, each
+  focusable, with 8 dp side padding and 4 dp top and bottom inside its ring, around a 96 dp strike column. Rows are
+  keyed by `strikeId`.
+- **Columns.** Prices: `OI · IV · Change · LTP | Strike | LTP · Change · IV · OI`. Greeks: `Vega · Theta · Gamma ·
+  Delta | Strike | Delta · Gamma · Theta · Vega`. Each half's columns, outer to inner, are 68, 68, 94 and 94 dp with
+  6 dp between them. Values are `type.body` (20 sp).
+- **Live data.** While the feed is live, legs on mounted rows hold WS mode 1 for a live LTP, and the change follows it.
+  While it is not live, the legs show the chain poll's values and register no polling consumers of their own. OI, IV
+  and Greeks are the server's, from the chain poll. The poll runs every 30,000 ms while the feed is live, and every
+  5,000 home or 10,000 tunnel ms while polling. While the options exchange is closed, the chain is read once when the
+  screen opens or the expiry changes, and not polled. There is no Black-76 repricing on the TV, because the web's
+  engine is not in the phone's git.
+- **The spot.** The header's spot is live (mode 2 on the underlying). The ladder's spot row and its ATM and
+  in-the-money shading follow the latest chain read, so a tick never re-renders a strike row. The two can differ by up
+  to one poll; this is deliberate.
+- **Focus after a refresh.** The focus is kept as a strike and a side. After each chain read the window is recomputed
+  from that strike's new place. If the strike is gone, the nearest strike's same side takes the focus.
+- **Where it opens.** On the active pane's underlying (`chainTargetOf`, which accepts only underlyings matching the
+  phone's `/^[A-Z0-9&-]{1,40}$/`), else NIFTY on NFO. The first focus is the ATM call.
+- **The underlying picker.** Not a menu: a side panel with a search field over a windowed list, like the search's rows,
+  of at most 50 rows: the index underlyings (`INDEX_OPTION_UNDERLYINGS`: NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY,
+  NIFTYNXT50, SENSEX, BANKEX, SENSEX50), then the shown watchlist's underlyings. Typing searches as the symbol search
+  does. A search that finds nothing says "No underlyings match <words>"; one that fails says the search's sentence with
+  Retry. Back closes the picker.
+- **No expiries.** "No option expiries for <underlying>." with one button, `Change underlying`, which opens the picker.
 
 ### 5.5 Settings
 
@@ -477,8 +596,8 @@ it. Panes past the cap are never built. Panes share one bar cache and one bridge
 
 - **One pane maximized:** the hidden panes keep their state but give up their live subscription, stop their 30 s history
   polls and draw nothing.
-- **The chart screen hidden** (Settings or Search on top, or the app in the background): every pane is switched off and
-  native holds back requests.
+- **The chart screen hidden** (Settings, Search, the watchlist or the option chain on top, or the app in the
+  background): every pane is switched off and native holds back requests.
 - **Its market closed** (before the open, after the close, weekends and holidays, by the calendars native pushes): a
   pane makes no history polls, and its price scale shows no countdown to a bar's close (task 11a: the owner's TV
   counted down 00:10:22 on an NFO pane at 20:19). openalgo-charts 2.7.5 draws the countdown wherever it is on, so the
@@ -559,6 +678,20 @@ Before 2.0.3.9 `/watchlist/api/*` accepted the web session only. OpenAlgo 2.0.3.
 
 The TV reads the lists on every app open, with the chart setup. No edits on the TV.
 
+**On the TV** (each Claude's call, Milestone 3 plan):
+
+- `DeviceEndpointsSchema` (the profile's `auth.endpoints`) gains the `watchlists` block, kept when its URL is the
+  profile's origin plus `/watchlist/api/device/lists` and its `version` a positive integer; a block this build cannot
+  read is none (null), and the sign-in record stays. While the profile holds no valid block, each app open reads
+  discovery once. Only an answer with device sign-in on and no valid block means an old server; no answer means the
+  lists could not be fetched.
+- The copy is kept as `oa.<pid>.webWatchlists` with its sign-in and origin: the lists only, never a token. It is
+  deleted at the end of the sign-in (Settings' sign-out, a sign-in the server ended, a cold start with no stored
+  tokens), and deleted when read under another sign-in.
+- 404 means an old server. 403 means no scope, and the copy is deleted. 429, a 401 after its one retry, a 5xx or no
+  answer keeps the copy. A 200 whose body cannot be read keeps the copy and does not store its ETag. The read logs
+  `watchlists.lists <status> <ms>` (or `watchlists.lists unreadable`) and nothing else.
+
 **Order of work** (Claude's call): the server route was built alongside the TV app and released as OpenAlgo 2.0.3.9
 on 2026-11-30. TV 0.1.0 does not need it: on 2.0.3.8 and older it shows the default list (section 5.2).
 
@@ -595,7 +728,8 @@ requests:
   budgets, gitleaks over the history and over the exported bundles.
 - **Android TV APK:** a release build (unsigned until the signing key is decided) uploaded as an artifact.
 - **Android TV e2e** (once the screens exist): Maestro flows on an Android TV emulator, driven by D-pad keys, against
-  the phone's mock OpenAlgo server; at 1080p, dark and light.
+  the phone's mock OpenAlgo server; at 1080p, dark and light. The Maestro TV e2e joins in the release plan (owner,
+  2026-12-01: the release is its own plan).
 
 ## 12. Release
 
@@ -611,7 +745,9 @@ new TV key kept beside the phone's, outside every repository.
   20 and 10,000 bars. When the visible range starts before bar 10, the pane fetches older history, one page request at
   a time.
 - The Maestro TV emulator image and API level.
-- The default watchlist's symbols for old servers (the phone's default list is the starting point).
+- ~~The default watchlist's symbols for old servers (the phone's default list is the starting point).~~ Decided
+  (Claude's call, Milestone 3 plan): the phone's default list widened to three rows of three (section 5.2, "The
+  default list").
 
 ## 14. Owner decisions (2026-11-30)
 
@@ -636,3 +772,6 @@ new TV key kept beside the phone's, outside every repository.
 13. 2026-12-01: "Keep on the TV": the TV's chart changes, the layout among them, stay on the TV across app opens; when
     the web's setup is newer the chart says so with Sync now, which replaces them (section 5.3.1; rulings M2-R12,
     M2-R13).
+14. 2026-12-01: one 0.1.0 release holds Milestones 2 and 3; the release is a later plan.
+15. 2026-12-01 (ruling M3-R1, "Bottom row, left"): Watchlist and Option chain sit at the left end of the chart's
+    bottom row, before the chart tools; the top bar keeps its 20 sp pills and stays chart controls (section 5.3).
