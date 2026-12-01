@@ -16,7 +16,9 @@
 // - "Market closed" is the server's calendars (useMarketOpen), and comes before "no depth": closed,
 //   the panel never blames the broker.
 // - At most four renders a second: the quote is throttled as the tiles' are, under the screen's
-//   ticker, so a tick that moves a tile and the panel is one commit.
+//   ticker, so a tick that moves a tile and the panel is one commit. The feed's state is read where
+//   it acts, in an effect that follows the connection store, never in a render, so a feed that
+//   flips between live and polling does not re-render the panel (task 6b).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DepthSchema } from '~/core/http/schemas'
 import { log } from '~/core/log/logger'
@@ -99,7 +101,6 @@ function observe(s: Seen, q: Quote | undefined): boolean {
 export function useDepthPanel(item: WatchItem | null): DepthPanelState {
   const { api, realtime, polling, store } = useServices()
   const active = useScreenActive()
-  const live = useConnection((c) => c.feed === 'live')
   const exchange = item?.exchange ?? null
   const symbol = item?.symbol ?? null
   const key = exchange === null || symbol === null ? null : quoteKey(exchange, symbol)
@@ -138,38 +139,51 @@ export function useDepthPanel(item: WatchItem | null): DepthPanelState {
     })
   }, [wants, store, key, rest, hear])
 
-  // Not live: the polling engine reads the book.
+  // The feed's state as it changes, followed here and not in a render (task 6b). Not live: the
+  // polling engine reads the book. Live: one REST read when no priced book has come 2,000 ms after
+  // the wait began; each return to live begins the wait again.
   useEffect(() => {
-    if (!wants || live || key === null) return
-    return polling.register({ kind: 'depth', key: () => key }, true)
-  }, [wants, live, polling, key])
-
-  // Live: one REST read when no priced book has come 2,000 ms after the wait began.
-  useEffect(() => {
-    if (!wants || !live || key === null || exchange === null || symbol === null) return
-    const from = seen.current.books
-    const ctrl = new AbortController()
-    const timer = setTimeout(() => {
-      if (seen.current.rest !== rest || seen.current.books > from) return
-      api
-        .call('depth', { symbol, exchange }, DepthSchema, { signal: ctrl.signal })
-        .then((data) => {
-          const patch = bookOf(depthRestToPatch(data))
-          store.put(key, patch, 'poll')
-          if (!hasPricedLevel(patch.depth)) hear(rest, 'empty')
-        })
-        .catch((e: unknown) => {
-          // dropped on purpose (the rest or the feed changed, the screen went): no one's
-          if (ctrl.signal.aborted) return
-          log.warn('watchlist', 'could not read market depth', e)
-          hear(rest, 'failed')
-        })
-    }, DEPTH_STREAM_WAIT_MS)
-    return () => {
-      clearTimeout(timer)
-      ctrl.abort()
+    if (!wants || key === null || exchange === null || symbol === null) return
+    const poll = () => polling.register({ kind: 'depth', key: () => key }, true)
+    const wait = () => {
+      const from = seen.current.books
+      const ctrl = new AbortController()
+      const timer = setTimeout(() => {
+        if (seen.current.rest !== rest || seen.current.books > from) return
+        api
+          .call('depth', { symbol, exchange }, DepthSchema, { signal: ctrl.signal })
+          .then((data) => {
+            const patch = bookOf(depthRestToPatch(data))
+            store.put(key, patch, 'poll')
+            if (!hasPricedLevel(patch.depth)) hear(rest, 'empty')
+          })
+          .catch((e: unknown) => {
+            // dropped on purpose (the rest or the feed changed, the screen went): no one's
+            if (ctrl.signal.aborted) return
+            log.warn('watchlist', 'could not read market depth', e)
+            hear(rest, 'failed')
+          })
+      }, DEPTH_STREAM_WAIT_MS)
+      return () => {
+        clearTimeout(timer)
+        ctrl.abort()
+      }
     }
-  }, [wants, live, api, store, key, exchange, symbol, rest, hear])
+    let live: boolean | null = null
+    let stop: (() => void) | null = null
+    const follow = (now: boolean) => {
+      if (now === live) return
+      stop?.()
+      live = now
+      stop = now ? wait() : poll()
+    }
+    follow(useConnection.getState().feed === 'live')
+    const unsubscribe = useConnection.subscribe((c) => follow(c.feed === 'live'))
+    return () => {
+      unsubscribe()
+      stop?.()
+    }
+  }, [wants, api, polling, store, key, exchange, symbol, rest, hear])
 
   const book = index ? null : seen.current.book
   const mine = heard?.rest === rest ? heard : null

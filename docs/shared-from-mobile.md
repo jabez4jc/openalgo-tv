@@ -823,3 +823,39 @@ Not copied, on purpose: the phone's level ticket (`levelTicket` and its case: th
 (5, 20 or 30 levels) and level check (`CONFIRM_SETTLE_MS`, `LEVEL_TICKS`, the downgraded broker pairs on `Trading`),
 `NO_BOOK_MS` and its read-error card with a retry button (the TV says "Market depth could not be read" and reads again
 when the focus rests on a tile again), `src/features/depth/screens/DepthScreen.tsx` and `depth.test.tsx`.
+
+## The depth panel's finishing fixes, and the Type to find box (milestone 3, task 6b)
+
+From task 6's review and task 11c's. One shared file changed: the REST depth read's totals. The phone needs the same
+change: its depth screen shows "Total buy qty" and "Total sell qty" from the same `depthRestToPatch`, and a broker
+that answers all zeros after the close replaces the day's last totals there too. For each path below, the tree at
+`77b8a83` is the same as at the v0.2.0 merge `c1963f7` and at mobile HEAD `f085058`.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/core/realtime/protocol.ts` | `77b8a83` | `src/core/realtime/protocol.ts` | `depthRestToPatch`: totals of 0 on both sides are not sent (absent from the patch), as a 0 price is not; one side at 0 is kept (a stock locked at a circuit has no sellers, or no buyers). The tick's totals (`tickToPatch`) are unchanged. |
+| `src/core/realtime/protocol.test.ts` | `77b8a83` | `src/core/realtime/protocol.test.ts` | Test changed: new case for the all-zero reply, one side at 0 and one total alone. |
+
+Written for the TV (not a copy):
+
+- `src/features/watchlist/DepthPanel.tsx`: the live price (`type.body` bold) and the day's change under the header;
+  the ladder's head is Buy and Sell with the day's totals over the ratio bar (the Qty, Bid and Ask head is gone to
+  make the price's room); every word and number in the foreground or the muted foreground; a level row's halves
+  16 dp apart, each quantity `levelQty`; the empty list's sentence.
+- `src/features/watchlist/depth.ts` (`levelQty`, `LEVEL_QTY_MAX`), `layout.ts` (`DEPTH_PRICE_TEXT`, `QUOTE_GAP`,
+  `DEPTH_ROWS.quote`, `LEVELS_HEIGHT`, `LADDER_HEIGHT` as the ladder's head, ratio bar and levels, `DEPTH_MIDDLE` and
+  `depthHalf` in place of `DEPTH_COLUMNS` and `depthColumns`), `copy.ts` (`DEPTH_COPY.emptyList`; `qty`, `bid` and
+  `ask` gone), `model.ts` (`dayChange`, shared by the tile and the panel), `useDepthPanel.ts` (the feed's state
+  followed in an effect, not read in a render, so a feed that flips does not re-render the panel) and
+  `WatchlistScreen.tsx` (the panel's `empty` idle state); the tests `depth.test.ts`, `layout.test.ts` and
+  `watchlist.test.tsx`.
+- `src/ui/tokens.ts`: `dayText`, the day's colours as text at 4.5:1 or more in both themes.
+- `src/ui/tv/Focusable.tsx` (`held`: the ring and the grow stay while the focus is in what the control holds) and
+  `src/ui/tv/TvTextField.tsx` (a framed box rests with a thin edge in the `outline` token inside the ring's place;
+  while the box or its TextInput has the focus, the standard ring and the grow; the comments on a plain field's
+  `preferred` say what it does on Android TV), with their tests.
+- `src/features/chart/copy.ts`: Type to find's hints say OK types (`OK: type · Down: results`, `OK: type · Down:
+  groups`, `OK: type · Back: go back`); `paneMenu.test.tsx` follows.
+
+Not copied, on purpose: the phone's ladder shows a level's whole quantity (`fmtQty`) in a screen of its own; the TV's
+third-of-the-screen panel needs `levelQty`, and the phone does not.

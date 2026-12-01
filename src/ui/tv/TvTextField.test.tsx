@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react-native'
 import { Animated, StyleSheet, TextInput } from 'react-native'
 import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
 import { buildTheme, ThemeProvider } from '../theme'
-import { tokens } from '../tokens'
+import { focus, outline, tokens } from '../tokens'
 import { TvTextField } from './TvTextField'
 
 const flat = (el: { props: { style?: unknown } }) => StyleSheet.flatten(el.props.style as never)
@@ -216,7 +216,8 @@ test('framed: the keyboard Done key submits, closes the keyboard and gives the f
   await fireEvent(again, 'focus')
   expect(flat(screen.getByTestId('find')).borderColor).toBe(tokens.dark.primary)
   await fireEvent(screen.getByTestId('find'), 'blur')
-  expect(flat(screen.getByTestId('find')).borderColor).toBe(tokens.dark.ring)
+  expect(flat(screen.getByTestId('find')).borderColor).toBe('transparent')
+  expect(flat(screen.getByTestId('find-edge')).borderColor).toBe(outline.dark)
   // OK, Done again: made again once more (a flag already true would ask for nothing)
   await fireEvent.press(screen.getByTestId('find'))
   await fireEvent(screen.getByTestId('find-input'), 'focus')
@@ -240,34 +241,44 @@ describe.each(['dark', 'light'] as const)('framed, %s', (scheme) => {
   beforeEach(() => usePrefs.setState({ ...PREFS_DEFAULTS, theme: scheme }))
   afterEach(() => usePrefs.setState(PREFS_DEFAULTS))
 
-  test('at rest its edge reads at 3 m on the card and is told from the focus ring (3:1 against both); focused, the ring shows and the box grows, so colour is not the only change', async () => {
+  test("at rest a thin edge in the outline token, 3:1 on the card and against the focus ring, with the ring's place clear; focused, the box or its TextInput, the standard 3 dp ring and the grow of every control (task 6b)", async () => {
     const grows = jest.spyOn(Animated, 'timing')
+    const lastGrow = () => grows.mock.calls.at(-1)?.[1].toValue
     try {
       await framed(false)
       const box = () => flat(screen.getByTestId('find'))
-      const rest = box().borderColor as string
-      expect(box().borderWidth).toBe(3)
+      const edge = () => flat(screen.getByTestId('find-edge'))
+      // at rest: the ring's place is clear, and inside it the quieter edge, thin as a tile's
+      expect(box()).toMatchObject({ borderWidth: focus.ringWidth, borderColor: 'transparent' })
       expect(box().backgroundColor).toBe(c.card)
+      expect(edge()).toMatchObject({ borderWidth: 1, borderColor: outline[scheme] })
+      expect(edge().borderWidth as number).toBeLessThan(focus.ringWidth)
       // WCAG 1.4.11's 3:1 for a control's edge, against the card the pane menu is drawn in
-      expect(contrast(rest, c.card)).toBeGreaterThanOrEqual(3)
+      expect(contrast(outline[scheme], c.card)).toBeGreaterThanOrEqual(3)
       // WCAG 2.4.13's 3:1 between the focused and the unfocused state, and design 5.0 item 3
       // (a large, unmistakable ring): the ring that replaces the edge is told from it at 3 m
-      expect(contrast(rest, ring)).toBeGreaterThanOrEqual(3)
+      expect(contrast(outline[scheme], ring)).toBeGreaterThanOrEqual(3)
       // what is typed, and the placeholder colour, read from 3 m too (WCAG 1.4.3's 4.5:1 for text)
       const input = screen.getByTestId('find-input')
       expect(flat(input).color).toBe(c.foreground)
       expect(input.props.placeholderTextColor).toBe(c.mutedForeground)
       expect(contrast(c.mutedForeground, c.card)).toBeGreaterThanOrEqual(4.5)
-      // the box's focus: the large ring in the focus colour, and the gentle grow of every control
+      // the box's focus: the standard ring, three times the edge, and the gentle grow
       await fireEvent(screen.getByTestId('find'), 'focus')
-      expect(box()).toMatchObject({ borderWidth: 3, borderColor: ring })
-      expect(grows.mock.calls.map(([, to]) => to.toValue)).toEqual([1.05])
-      // OK: the focus goes to the TextInput, and the ring stays while it types
+      expect(box()).toMatchObject({ borderWidth: focus.ringWidth, borderColor: ring })
+      expect(screen.queryByTestId('find-edge')).toBeNull()
+      expect(grows.mock.calls.map(([, to]) => to.toValue)).toEqual([focus.scale])
+      // OK: the focus goes to the TextInput; the field still has it, so the ring and the grow stay
       await fireEvent(screen.getByTestId('find'), 'blur')
       await fireEvent(screen.getByTestId('find-input'), 'focus')
       expect(box().borderColor).toBe(ring)
+      expect(lastGrow()).toBe(focus.scale)
+      expect(screen.queryByTestId('find-edge')).toBeNull()
+      // the TextInput lets go (Down to the results): back to rest
       await fireEvent(screen.getByTestId('find-input'), 'blur')
-      expect(box().borderColor).toBe(rest)
+      expect(box().borderColor).toBe('transparent')
+      expect(lastGrow()).toBe(1)
+      expect(edge().borderColor).toBe(outline[scheme])
     } finally {
       grows.mockRestore()
     }

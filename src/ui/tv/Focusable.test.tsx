@@ -50,6 +50,39 @@ test('focus shows a 3 dp accent ring and grows to 1.05 over 150 ms; blur drops b
   ])
 })
 
+test('held: the ring and the grow stay while the focus is in what it holds (a framed field typing), and go once it lets go (task 6b)', async () => {
+  const started = grows()
+  const at = (held: boolean) => (
+    <Focusable testID="f" held={held} onPress={() => {}}>
+      <Text>Go</Text>
+    </Focusable>
+  )
+  const { rerender } = await render(at(false))
+  const last = () => started().at(-1)?.toValue
+  // held without its own focus: the ring and the grow
+  await rerender(at(true))
+  expect(flat(screen.getByTestId('f'))).toMatchObject({
+    borderWidth: 3,
+    borderColor: tokens.dark.primary,
+  })
+  expect(last()).toBe(1.05)
+  await rerender(at(false))
+  expect(flat(screen.getByTestId('f')).borderColor).toBe('transparent')
+  expect(last()).toBe(1)
+  // focused, then held as the focus goes inside: the blur keeps the ring and the grow
+  await fireEvent(screen.getByTestId('f'), 'focus')
+  await rerender(at(true))
+  const n = started().length
+  await fireEvent(screen.getByTestId('f'), 'blur')
+  expect(flat(screen.getByTestId('f')).borderColor).toBe(tokens.dark.primary)
+  expect(started()).toHaveLength(n)
+  expect(last()).toBe(1.05)
+  // let go: both go
+  await rerender(at(false))
+  expect(flat(screen.getByTestId('f')).borderColor).toBe('transparent')
+  expect(last()).toBe(1)
+})
+
 test('preferred sets hasTVPreferredFocus; otherwise it is off', async () => {
   await render(
     <>

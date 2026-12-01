@@ -292,11 +292,17 @@ const restLevels = (
   a: ({ price: number; quantity: number; orders?: number | undefined } | null)[] | undefined,
 ) => priced((a ?? []).filter((l) => l !== null) as DepthLevel[])
 
-/** Maps a `/depth` response's data (S2) to a patch. Padding rows (price 0) are dropped. */
+/**
+ * Maps a `/depth` response's data (S2) to a patch. Padding rows (price 0) are dropped. Totals of 0
+ * on both sides are not sent, as a 0 price is not: some brokers answer all zeros after the close,
+ * which must not replace the day's last totals. One side at 0 is an answer (a stock locked at a
+ * circuit has no sellers, or no buyers), so it stays.
+ */
 export const depthRestToPatch = (d: unknown): QuotePatch => {
   const p = RestDepth.safeParse(d)
   if (!p.success) return {}
   const x = p.data
+  const totals = (x.totalbuyqty ?? 0) !== 0 || (x.totalsellqty ?? 0) !== 0
   return compact({
     ltp: price(x.ltp),
     lastQty: price(x.ltq),
@@ -306,8 +312,8 @@ export const depthRestToPatch = (d: unknown): QuotePatch => {
     close: price(x.prev_close),
     volume: x.volume,
     oi: x.oi,
-    totalBuyQty: x.totalbuyqty,
-    totalSellQty: x.totalsellqty,
+    totalBuyQty: totals ? x.totalbuyqty : undefined,
+    totalSellQty: totals ? x.totalsellqty : undefined,
     depth: x.bids || x.asks ? book(restLevels(x.bids), restLevels(x.asks)) : undefined,
   })
 }

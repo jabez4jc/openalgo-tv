@@ -70,20 +70,32 @@ export function nameOf(item: WatchItem, now: number): { name: string; detail: st
 }
 
 /**
- * A tile's lines: the name and its detail (nameOf), the price, and the change with its percentage
- * (`+14.10 (+1.11%)`, or `--` without a previous close). `now` dates the expiry.
+ * The day's change with its percentage (`+14.10 (+1.11%)`, or `--` without a previous close) and
+ * its direction: a tile's, and the depth panel's under its header (task 6b).
  */
-export function tileModel(item: WatchItem, q: Quote | undefined, now: number): TileModel {
-  const { name, detail } = nameOf(item, now)
+export function dayChange(q: Quote | undefined): { change: string; dir: 1 | -1 | 0 } {
   const change = q?.change
   const pct = q?.changePct
   const moved = usable(change) && usable(pct)
   return {
+    change: moved ? `${fmtSigned(change)} (${fmtPct(pct)})` : '--',
+    dir: moved ? signOf(change) : 0,
+  }
+}
+
+/**
+ * A tile's lines: the name and its detail (nameOf), the price, and the change with its percentage
+ * (dayChange). `now` dates the expiry.
+ */
+export function tileModel(item: WatchItem, q: Quote | undefined, now: number): TileModel {
+  const { name, detail } = nameOf(item, now)
+  const { change, dir } = dayChange(q)
+  return {
     name,
     detail,
     price: fmtPrice(q?.ltp),
-    change: moved ? `${fmtSigned(change)} (${fmtPct(pct)})` : '--',
-    dir: moved ? signOf(change) : 0,
+    change,
+    dir,
     mark: rangeMark(q?.low, q?.high, q?.ltp),
   }
 }

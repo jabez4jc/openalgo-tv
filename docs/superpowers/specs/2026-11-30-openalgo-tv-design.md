@@ -193,11 +193,18 @@ chart does not show it.
     screen comes to the front.
 - **Depth panel.**
   - The panel switches 300 ms after the focus stops. It is not focusable.
-  - Inside its 8 dp padding, top to bottom: the header (the name and contract, `type.caption` bold), the status line
-    (the sentence on the left, `Updated 10:42:13` on the right), the level head, 5 level rows (quantities in `fmtOi`,
-    prices in `fmtPrice`), the totals with the ratio bar, the stats as three rows of two label-over-value cells (Open,
-    High, Low, Prev close, Volume, ATP), and the circuit line, with 2 dp between blocks. All at `type.caption`. When a
-    sentence replaces the levels (index, no depth, read failed), it takes up to two lines.
+  - Inside its 8 dp padding, top to bottom: the header (the name and contract, `type.caption` bold), the live price
+    (`type.body` bold) with the day's change and its percentage beside it, as the tile words them, the status line
+    (the sentence on the left, `Updated 10:42:13` on the right), the ladder (Buy and Sell with the day's totals over
+    the ratio bar, then 5 level rows), the stats as three rows of two label-over-value cells (Open, High, Low, Prev
+    close, Volume, ATP), and the circuit line, with 2 dp between blocks. All at `type.caption` but the price. When a
+    sentence replaces the levels (index, no depth, read failed), it takes up to two lines. (Task 6b: the price row
+    needed the room of the old Qty, Bid and Ask head; Buy and Sell over the sides say the same in plain words.)
+  - A level row is two halves 16 dp apart, so the bid and ask prices never read as one run of digits from 3 m: the
+    bid's quantity at its outer edge and its price at the middle, the ask's the other way round. A level's quantity
+    is exact below 1,000, else two figures and the Indian unit (`1.2K`, `46K`, `1.2L`, `13L`, `1.5Cr`), carried to
+    the next unit when it rounds up to it, and 99 crore or more shows `99Cr`: the widest it can be fits beside the
+    widest price (`fmtOi`'s `100.0K`, `10.00L` and wider did not). Prices are `fmtPrice`.
   - Depth is WS mode 3 with 5 levels. A level priced 0 is not drawn, and a book with no priced level, from the stream
     or the read, counts as no depth. While the feed is live and no priced depth tick has come within 2,000 ms, there is
     one REST `depth` read. While the feed is not live (polling, reconnecting, or any other state), depth comes from the
@@ -212,7 +219,15 @@ chart does not show it.
   - A failed read says "Market depth could not be read", the quote's values stay, and the focus resting on the tile
     again reads once more.
   - Index exchanges are `*_INDEX`.
-  - Quantity bars scale to the largest quantity on either side. Bars and Buy are `trade.buy`; Sell is `trade.sell`.
+  - Quantity bars scale to the largest quantity on either side. The bid bars and Buy's share of the ratio bar are
+    `trade.buy`, the ask bars and Sell's share `trade.sell`. Every word and number is the foreground or the muted
+    foreground, at least 4.5:1 on the panel in light and dark (`trade.buy` is 3.2:1 on white and `trade.sell` 3.8:1
+    on the dark card as 16 sp text); the change is `dayText`, the day's colour at 4.5:1 or more (light's rise is the
+    palette's green-700).
+  - Totals of 0 on both sides from a REST depth read or a poll are not sent, as a 0 price is not (some brokers answer
+    all zeros after the close): the day's last totals stay. One side at 0 is an answer (a stock locked at a circuit).
+  - With no symbol to follow, the panel says "Move to a symbol to see its market depth" while the shown list has
+    symbols (the focus on the tabs), and "Add symbols to this list on OpenAlgo web" when the shown list is empty.
   - While the lists load, the tile area shows 3 x 3 empty tile frames and the panel an empty frame.
 - **Lines.** One line under the list tabs says one of:
   - "from OpenAlgo web"
@@ -350,13 +365,15 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
       then a study, the built-ins and the trader's OpenScript studies, never a custom JavaScript indicator; at its top
       a "Type to find" field, its first focus (task 11b, ruling M2-R23: Trend lists about 41 studies, Momentum about
       30; task 11c: the field's box takes that focus, with no keyboard, and OK in it opens the TV keyboard, since
-      Android TV gives a panel's first focus only to a View, never to a text field; its edge at rest reads at 3 m
-      and is 3:1 against its focus ring, and the box grows as it takes the focus; the keyboard's Done closes the
-      keyboard and gives the focus back to the box, never out of the menu):
+      Android TV gives a panel's first focus only to a View, never to a text field; at rest a thin edge in the outline
+      token, which reads at 3 m and is 3:1 against the focus ring; while the box or its keyboard has the focus, the
+      standard focus ring and the grow of every control (task 6b); the keyboard's Done closes the keyboard, and
+      Android gives the focus to the top bar for a moment, which the screen ignores while the menu is open, until the
+      box, made again as the preferred view, takes it back):
       typed with the TV keyboard, it finds studies by name in every group, whatever the case, in the groups'
       place, Down goes into them and OK adds one, words that find nothing say "No indicators match <words>", and Back
-      closes the keyboard, then the panel; its hint "Type to find · Down: results" (with nothing typed "Down: groups",
-      with nothing found "Back: go back"); in any of the menu's lists Page Up and Page Down, the channel keys where
+      closes the keyboard, then the panel; its hint "OK: type · Down: results" (with nothing typed "OK: type · Down:
+      groups", with nothing found "OK: type · Back: go back": nothing types until OK, task 6b); in any of the menu's lists Page Up and Page Down, the channel keys where
       the remote has them, move the focus seven rows; Remove
       indicator: the pane's studies; Indicator settings: a study, then its settings as native rows built from its
       input descriptor, a number stepped with Left and Right by its step within its bounds, a switch turned with OK,

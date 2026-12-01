@@ -6,9 +6,11 @@
 // - The tiles take two thirds of the width after a 16 dp gap, the panel one third. Three rows of
 //   three tiles, 8 dp apart, inside the window's inset (a focused tile's grow is never cut): a tile
 //   is about 180 x 116 dp, its inside about 166 x 102 dp within the 3 dp ring and 4 dp padding.
-// - The depth panel (task 6), inside its 8 dp padding, about 267 x 354 dp: the header, the status
-//   line, the ladder (its head and 5 levels), the totals with the ratio bar, three rows of stats
-//   and the circuit line, 2 dp between them, all at type.caption.
+// - The depth panel (task 6), inside its 8 dp padding, about 267 x 354 dp: the header, the live
+//   price and the day's change (task 6b), the status line, the ladder (Buy and Sell with their
+//   totals over the ratio bar, then 5 levels), three rows of stats and the circuit line, 2 dp
+//   between them, all at type.caption but the price, at type.body. A level's two halves are 16 dp
+//   apart in the middle (task 6b), so the bid and ask prices never read as one run of digits.
 import { densePill, focus, spacing, type } from '~/ui/tokens'
 import { type Box, CONTENT, lineOf } from '~/ui/tv/box'
 import { windowInset } from '~/ui/tv/WindowedRows'
@@ -42,35 +44,42 @@ export const PANEL_PADDING = spacing.sm
 /** The panel's edge, drawn in the 8 dp of its padding (so its inside is the same with it). */
 export const PANEL_EDGE = 1
 
-/** The depth panel's words, every one at the hint line's size (design 5.2). */
+/** The depth panel's words, every one at the hint line's size (design 5.2), but the price. */
 export const DEPTH_TEXT = type.caption
+/** The live price under the header, large (design 5.2: "the symbol, price and change"; task 6b). */
+export const DEPTH_PRICE_TEXT = type.body
+/** Between the price and the change beside it. */
+export const QUOTE_GAP = spacing.sm
 const DEPTH_LINE = lineOf(DEPTH_TEXT)
 /** The depth panel's rows, in dp, top to bottom. */
 export const DEPTH_ROWS = {
   /** The name and the contract, bold. */
   header: DEPTH_LINE,
+  /** The live price, bold at DEPTH_PRICE_TEXT, and the day's change with its percentage. */
+  quote: lineOf(DEPTH_PRICE_TEXT),
   /** The sentence on the left, the time of the last update on the right. */
   status: DEPTH_LINE,
-  /** Qty, Bid | Ask, Qty over the levels. */
-  head: DEPTH_LINE,
-  /** A level: its line, with its quantity bar 1 dp in from its top and bottom. */
-  level: DEPTH_LINE + 2,
-  /** Buy and its total on the left, Sell and its total on the right. */
+  /** The ladder's head: Buy and its total over the bids, Sell and its total over the asks. */
   totals: DEPTH_LINE,
   /** Buy's share of the two totals, under them. */
   ratio: 6,
+  /** A level: its line, with its quantity bar 1 dp in from its top and bottom. */
+  level: DEPTH_LINE + 2,
   /** A row of two stats cells, each a label over its value. */
   stats: 2 * DEPTH_LINE,
   circuit: DEPTH_LINE,
 } as const
-/** Between the panel's blocks. */
+/** Between the panel's blocks, and inside the ladder between its head, its ratio bar and levels. */
 export const DEPTH_GAP = 2
-/** The ladder: its head and its levels; a sentence that replaces the levels takes this place. */
-export const LADDER_HEIGHT = DEPTH_ROWS.head + DEPTH_LEVELS * DEPTH_ROWS.level
-/** Between a level row's four columns. */
+/** The levels; a sentence that replaces them (index, no depth, read failed) takes this place. */
+export const LEVELS_HEIGHT = DEPTH_LEVELS * DEPTH_ROWS.level
+/** The ladder: Buy and Sell with their totals, the ratio bar under them, then the levels. */
+export const LADDER_HEIGHT =
+  DEPTH_ROWS.totals + DEPTH_GAP + DEPTH_ROWS.ratio + DEPTH_GAP + LEVELS_HEIGHT
+/** Between a level's quantity and its price, at least. */
 export const DEPTH_COLUMN_GAP = spacing.xs
-/** A level row's columns, as weights: bid quantity, bid price | ask price, ask quantity. */
-export const DEPTH_COLUMNS = [1, 2, 2, 1] as const
+/** Between the bid half and the ask half of a level: the bid price and the ask price, apart. */
+export const DEPTH_MIDDLE = spacing.md
 /** Rows of stats: Open and High, Low and Prev close, Volume and ATP. */
 export const STATS_ROWS = 3
 /** Between the two cells of a stats row. */
@@ -78,11 +87,12 @@ export const STATS_GAP = spacing.sm
 /** Between Buy's total and Sell's, at least. */
 export const TOTALS_GAP = spacing.sm
 
-/** The four columns' widths in a row `width` wide, `DEPTH_COLUMN_GAP` apart. */
-export function depthColumns(width: number): number[] {
-  const room = width - (DEPTH_COLUMNS.length - 1) * DEPTH_COLUMN_GAP
-  const weights = DEPTH_COLUMNS.reduce((a, b) => a + b, 0)
-  return DEPTH_COLUMNS.map((w) => (room * w) / weights)
+/**
+ * A level's half in a row `width` wide: the bid's quantity at its outer edge and its price at the
+ * middle, the ask's the other way round, `DEPTH_MIDDLE` between the halves.
+ */
+export function depthHalf(width: number): number {
+  return (width - DEPTH_MIDDLE) / 2
 }
 
 /** A stats cell's width in a row `width` wide: half, less half the gap. */

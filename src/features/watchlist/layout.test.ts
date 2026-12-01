@@ -2,22 +2,28 @@
 // 5.2's rows): the fullest tile, measured in Roboto, fits its tile, and three rows of tiles with the
 // window's inset fit the grid beside a panel a third of the width. Jest lays nothing out, so the
 // words are measured with Roboto Regular's advance widths (bold at 1.05 times their Regular width).
-// Milestone 3, task 6: the fullest depth panel fits the panel's inside.
-import { fmtOi, fmtPrice, fmtQty } from '~/ui/format'
+// Milestone 3, task 6: the fullest depth panel fits the panel's inside. Task 6b: with the live price
+// and the change under the header, the two prices of a level 16 dp apart, and the widest quantity
+// the ladder can show, computed.
+import { fmtPct, fmtPrice, fmtQty, fmtSigned } from '~/ui/format'
 import { focus, spacing, type } from '~/ui/tokens'
 import { CONTENT, lineOf } from '~/ui/tv/box'
 import { windowInset } from '~/ui/tv/WindowedRows'
 import { textWidth } from '../../../test/helpers/textWidth'
 import { DEPTH_COPY } from './copy'
-import { DEPTH_LEVELS } from './depth'
+import { DEPTH_LEVELS, levelQty } from './depth'
 import {
   DEPTH_COLUMN_GAP,
   DEPTH_GAP,
+  DEPTH_MIDDLE,
+  DEPTH_PRICE_TEXT,
   DEPTH_ROWS,
   DEPTH_TEXT,
-  depthColumns,
+  depthHalf,
   LADDER_HEIGHT,
+  LEVELS_HEIGHT,
   PANEL_GAP,
+  QUOTE_GAP,
   RANGE_BAR_HEIGHT,
   STATS_GAP,
   STATS_ROWS,
@@ -136,11 +142,27 @@ const wrap = (text: string, size: number, width: number): string[] => {
   return lines
 }
 
+/**
+ * Every string `levelQty` can return, computed: each quantity below 2,000, then each with four
+ * figures at every size from 1,000 to 10^13 (so every rounding, and every carry to the next unit),
+ * past the cap, below 0, and none.
+ */
+const allLevelQuantities = (): string[] => {
+  const out = new Set<string>()
+  for (let n = 0; n < 2_000; n++) out.add(levelQty(n))
+  for (let e = 0; e <= 10; e++) {
+    for (let k = 1_000; k < 10_000; k++) out.add(levelQty(k * 10 ** e))
+  }
+  for (const n of [-1, 1e15, Number.MAX_SAFE_INTEGER, undefined]) out.add(levelQty(n))
+  return [...out]
+}
+
 test('the fullest panel fits', () => {
   const { width, height } = L.panelInner
   const size = DEPTH_TEXT
-  // all at the hint line's size (design 5.2), never below it (5.0)
+  // all at the hint line's size (design 5.2), never below it (5.0), but the live price, larger
   expect(size).toBe(type.caption)
+  expect(DEPTH_PRICE_TEXT).toBe(type.body)
   const fits = (line: string, w: number, room: number) =>
     expect({ line, fits: w <= room }).toEqual({ line, fits: true })
 
@@ -154,6 +176,17 @@ test('the fullest panel fits', () => {
   expect(header).toBe('BAJAJ-AUTO 10000 CE 30 Dec')
   fits(header, bold(header, size), width)
 
+  // under it (design 5.2: "the symbol, price and change"): the live price large and bold, and the
+  // day's change with its percentage beside it, as the tile words them
+  const price = fmtPrice(130_000)
+  const change = `${fmtSigned(-12_345.6)} (${fmtPct(-10)})`
+  expect([price, change]).toEqual(['1,30,000.00', '-12,345.60 (-10.00%)'])
+  fits(
+    `${price} | ${change}`,
+    bold(price, DEPTH_PRICE_TEXT) + QUOTE_GAP + textWidth(change, size),
+    width,
+  )
+
   // the status line: the sentence on the left, the time on the right, 8 dp at least between them
   const updated = DEPTH_COPY.updated(Date.UTC(2026, 11, 1, 5, 12, 13))
   expect(updated).toBe('Updated 10:42:13')
@@ -163,36 +196,29 @@ test('the fullest panel fits', () => {
     width,
   )
 
-  // a level row: quantity, price | price, quantity, each within its column, 4 dp between them
-  const qty = fmtOi(9_990_000)
-  const price = fmtPrice(130_000)
-  expect([qty, price]).toEqual(['99.9L', '1,30,000.00'])
-  const level = [qty, price, price, qty]
-  const columns = depthColumns(width)
-  expect(DEPTH_COLUMN_GAP).toBe(4)
-  expect(columns).toHaveLength(4)
-  const used = columns.reduce((a, b) => a + b, 0) + 3 * DEPTH_COLUMN_GAP
-  expect(used).toBeCloseTo(width, 6)
-  for (const [i, text] of level.entries()) {
-    fits(`level column ${i}: ${text}`, textWidth(text, size), columns[i] ?? 0)
-  }
-  const head = [DEPTH_COPY.qty, DEPTH_COPY.bid, DEPTH_COPY.ask, DEPTH_COPY.qty]
-  for (const [i, text] of head.entries()) {
-    fits(`head column ${i}: ${text}`, textWidth(text, size), columns[i] ?? 0)
-  }
-  fits(
-    level.join(' '),
-    level.reduce((sum, t) => sum + textWidth(t, size), 0) + 3 * DEPTH_COLUMN_GAP,
-    width,
-  )
-
-  // the totals: Buy on the left, Sell on the right
+  // the ladder's head: Buy and its total over the bids, Sell and its total over the asks
   const most = fmtQty(123_456_789)
   expect(most).toBe('12,34,56,789')
   const buy = `${DEPTH_COPY.buy} ${most}`
   const sell = `${DEPTH_COPY.sell} ${most}`
   expect([buy, sell]).toEqual(['Buy 12,34,56,789', 'Sell 12,34,56,789'])
   fits(`${buy} | ${sell}`, textWidth(buy, size) + TOTALS_GAP + textWidth(sell, size), width)
+
+  // a level row: the bid half (quantity, then price) and the ask half (price, then quantity), at
+  // least 16 dp apart in the middle, so the two prices never read as one run of digits from 3 m
+  expect(DEPTH_MIDDLE).toBeGreaterThanOrEqual(16)
+  expect(DEPTH_COLUMN_GAP).toBe(4)
+  const half = depthHalf(width)
+  expect(2 * half + DEPTH_MIDDLE).toBeCloseTo(width, 6)
+  // the widest quantity the ladder can show, computed over every quantity, not picked
+  const quantities = allLevelQuantities()
+  expect(quantities.length).toBeGreaterThan(100)
+  const widest = quantities.reduce((a, b) => (textWidth(b, size) > textWidth(a, size) ? b : a))
+  fits(
+    `level half: ${widest} ${price}`,
+    textWidth(widest, size) + DEPTH_COLUMN_GAP + textWidth(price, size),
+    half,
+  )
 
   // a stats cell, half the width: a label over its value
   const cell = statsCell(width)
@@ -206,19 +232,24 @@ test('the fullest panel fits', () => {
   expect(circuit).toBe('Circuit 1,17,000.00 to 1,43,000.00')
   fits(circuit, textWidth(circuit, size), width)
 
-  // the lines' heights, top to bottom, 2 dp between the blocks: the header, the status line, the
-  // ladder (its head and 5 levels), the totals with the ratio bar, three rows of stats, the circuit
+  // the lines' heights, top to bottom, 2 dp between the blocks: the header, the price and change,
+  // the status line, the ladder (Buy and Sell over the ratio bar, then 5 levels), three rows of
+  // stats, the circuit
   const line = lineOf(size)
   expect(DEPTH_ROWS.header).toBe(line)
+  expect(DEPTH_ROWS.quote).toBe(lineOf(DEPTH_PRICE_TEXT))
   expect(DEPTH_ROWS.level).toBeGreaterThanOrEqual(line)
   expect(DEPTH_LEVELS).toBe(5)
-  expect(LADDER_HEIGHT).toBe(DEPTH_ROWS.head + DEPTH_LEVELS * DEPTH_ROWS.level)
+  expect(LEVELS_HEIGHT).toBe(DEPTH_LEVELS * DEPTH_ROWS.level)
+  expect(LADDER_HEIGHT).toBe(
+    DEPTH_ROWS.totals + DEPTH_GAP + DEPTH_ROWS.ratio + DEPTH_GAP + LEVELS_HEIGHT,
+  )
   expect(STATS_ROWS).toBe(3)
   const blocks = [
     DEPTH_ROWS.header,
+    DEPTH_ROWS.quote,
     DEPTH_ROWS.status,
     LADDER_HEIGHT,
-    DEPTH_ROWS.totals + DEPTH_GAP + DEPTH_ROWS.ratio,
     STATS_ROWS * DEPTH_ROWS.stats,
     DEPTH_ROWS.circuit,
   ]
@@ -227,19 +258,20 @@ test('the fullest panel fits', () => {
   const total = blocks.reduce((a, b) => a + b, 0) + (blocks.length - 1) * DEPTH_GAP
   expect(total).toBeLessThanOrEqual(height)
 
-  // a sentence in the ladder's place (index, no depth, read failed) takes up to two lines, and
-  // two lines fit there; so does the panel's sentence with no symbol to show
+  // a sentence in the levels' place (index, no depth, read failed) takes up to two lines, and two
+  // lines fit there; so do the panel's sentences with no symbol to show
   for (const sentence of [
     DEPTH_COPY.noDepth,
     DEPTH_COPY.index,
     DEPTH_COPY.readFailed,
     DEPTH_COPY.closed,
     DEPTH_COPY.none,
+    DEPTH_COPY.emptyList,
   ]) {
     const lines = wrap(sentence, size, width)
     expect({ sentence, lines: lines.length <= 2 }).toEqual({ sentence, lines: true })
   }
   expect(DEPTH_COPY.noDepth).toBe('Your broker sends no depth for this symbol')
   expect(wrap(DEPTH_COPY.noDepth, size, width)).toHaveLength(2)
-  expect(2 * line).toBeLessThanOrEqual(LADDER_HEIGHT)
+  expect(2 * line).toBeLessThanOrEqual(LEVELS_HEIGHT)
 })

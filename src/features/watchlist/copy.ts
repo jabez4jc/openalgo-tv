@@ -18,20 +18,19 @@ export const WATCHLIST_COPY = {
 
 /**
  * The depth panel's words (design 5.2): its one sentence for each line, the time of its last
- * update, and its labels. Buy and Sell name the day's totals: words, never a control (charting
- * only).
+ * update, and its labels. Buy and Sell name the day's totals over the bids and the asks: words,
+ * never a control (charting only).
  */
 export const DEPTH_COPY = {
   index: 'Indices have no market depth',
   noDepth: 'Your broker sends no depth for this symbol',
   closed: 'Market closed',
   readFailed: 'Market depth could not be read',
-  /** No symbol to show: the list is empty, or the focus is on the tabs. */
+  /** No symbol to show while the shown list has some: the focus is on the tabs. */
   none: 'Move to a symbol to see its market depth',
+  /** The shown list is empty: there is no symbol to move to (task 6b). */
+  emptyList: 'Add symbols to this list on OpenAlgo web',
   updated: (ms: number) => `Updated ${istTime(ms)}`,
-  qty: 'Qty',
-  bid: 'Bid',
-  ask: 'Ask',
   buy: 'Buy',
   sell: 'Sell',
   open: 'Open',

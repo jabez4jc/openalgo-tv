@@ -18,7 +18,8 @@
 // - The shown list follows the tab the focus rested on for 300 ms, so tabs the focus only passes
 //   show nothing and hold no quote; OK on a tab shows its list at once and focuses its first tile.
 // - The depth panel follows the tile the focus rested on for 300 ms (task 6), so tiles the focus
-//   only passes acquire no depth; the panel's quote ticks under the tiles' ticker, so a tick that
+//   only passes acquire no depth; with no tile rested on it asks for one, or, the shown list empty,
+//   says how to fill it (task 6b); the panel's quote ticks under the tiles' ticker, so a tick that
 //   moves a tile and the panel is one commit. The ticker lives with the effect that owns it: a
 //   cleanup and a setup again on the same screen (StrictMode, an Activity hidden and shown) make
 //   it anew rather than leave every tile frozen (task 4's review).
@@ -466,7 +467,13 @@ export function WatchlistScreen() {
             <View style={styles.panel}>
               <DepthPanel
                 item={view.kind === 'loading' ? null : restedItem}
-                idle={view.kind === 'loading' || focusedItem !== null ? 'frame' : 'none'}
+                idle={
+                  view.kind === 'loading' || focusedItem !== null
+                    ? 'frame'
+                    : items.length === 0
+                      ? 'empty'
+                      : 'none'
+                }
               />
             </View>
           </View>

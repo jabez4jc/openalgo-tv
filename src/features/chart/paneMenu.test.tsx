@@ -9,7 +9,7 @@ import { usePrefs } from '~/core/config/prefs'
 import { type Services, ServicesProvider } from '~/core/services/services'
 import type { GridCommand, PaneInfo, PaneStudy } from '~/dom/bridge/protocol'
 import { buildTheme, ThemeProvider } from '~/ui/theme'
-import { focus as FOCUS, spacing } from '~/ui/tokens'
+import { focus as FOCUS, outline, spacing } from '~/ui/tokens'
 import { type FakeChartSync, fakeChartSync } from '../../../test/helpers/fakeChartSync'
 import { type GridControls, GridControlsContext } from './controls'
 import { HINT_COPY, intervalName, MENU_COPY, NAMED_COLOURS } from './copy'
@@ -1128,7 +1128,8 @@ test('Add indicator has a Type to find field at the top, first in focus; the gro
   expect(screen.getByTestId('pane-menu-category-Trend').props.hasTVPreferredFocus).toBe(false)
   await focus('pane-menu-find')
   expect(lastHint()).toBe(HINT_COPY.findGroups)
-  expect(HINT_COPY.findGroups).toBe('Type to find · Down: groups')
+  // the box has the focus and nothing types until OK: the hint says so (task 6b)
+  expect(HINT_COPY.findGroups).toBe('OK: type · Down: groups')
 })
 
 test('typing finds studies by name across every group, whatever the case; Down goes into the results, OK adds one', async () => {
@@ -1142,7 +1143,7 @@ test('typing finds studies by name across every group, whatever the case; Down g
   expect(items('pane-menu-study-')).toEqual(['pane-menu-study-rsi', 'pane-menu-study-stochrsi'])
   expect(items('pane-menu-category-')).toEqual([])
   expect(lastHint()).toBe(HINT_COPY.find)
-  expect(HINT_COPY.find).toBe('Type to find · Down: results')
+  expect(HINT_COPY.find).toBe('OK: type · Down: results')
   await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), 'SUPER')
   await flush()
   expect(items('pane-menu-study-')).toEqual(['pane-menu-study-supertrend'])
@@ -1162,7 +1163,7 @@ test('words that find nothing say so, and the groups come back once the field is
   expect(items('pane-menu-study-')).toEqual([])
   expect(text('pane-menu-find-none')).toBe('No indicators match zzz')
   expect(lastHint()).toBe(HINT_COPY.findEmpty)
-  expect(HINT_COPY.findEmpty).toBe('Type to find · Back: go back')
+  expect(HINT_COPY.findEmpty).toBe('OK: type · Back: go back')
   await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), '')
   await flush()
   expect(items('pane-menu-category-')).toHaveLength(4)
@@ -1348,8 +1349,11 @@ test('OK on Type to find opens the TV keyboard: the box gives the focus to its T
   // Down into the results: the ring goes from the field
   await fireEvent(screen.getByTestId('pane-menu-find-input'), 'blur')
   await focus('pane-menu-study-supertrend')
-  // the edge at rest: dark's ring colour, 3:1 against the card and against the focus ring
-  expect(look('pane-menu-find').borderColor).toBe(c.ring)
+  // at rest (task 6b): the ring's place clear, and the thin edge in the outline token inside it,
+  // 3:1 against the card and against the focus ring
+  expect(look('pane-menu-find').borderColor).toBe('transparent')
+  expect(look('pane-menu-find-edge')).toMatchObject({ borderWidth: 1, borderColor: outline.dark })
+  expect(outline.dark).toBe(c.ring)
   expect(lastHint()).toBe(HINT_COPY.submenu)
 })
 

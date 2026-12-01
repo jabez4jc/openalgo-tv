@@ -91,3 +91,15 @@ export const outline = {
   light: tokens.light.mutedForeground,
   dark: tokens.dark.ring,
 } as const
+
+/**
+ * The day's direction as 16 sp text (Milestone 3, task 6b): a rise and a fall at least 4.5:1
+ * against the card in each theme (WCAG 1.4.3). Light's profit green (#00a63e, the palette's
+ * green-600) is 3.2:1 on white, so a rise there is the same palette's green-700 (#008236, 4.95:1);
+ * light's loss (4.8:1) and dark's profit and loss (10.1:1 and 6.2:1 on the dark card) are the
+ * trade tokens. The trade tokens stay for marks, bars and edges, which need 3:1.
+ */
+export const dayText = {
+  light: { profit: '#008236', loss: tokens.trade.light.loss },
+  dark: { profit: tokens.trade.dark.profit, loss: tokens.trade.dark.loss },
+} as const

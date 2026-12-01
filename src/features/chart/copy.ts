@@ -100,12 +100,16 @@ export const HINT_COPY = {
   /** A setting its study turns off while another one has some value (task 9b). */
   inactive: 'Off with these settings · Back: go back',
   inactiveChanged: 'Off with these settings · Back: cancel changes',
-  /** Add indicator's Type to find field, with studies found under it (task 11b, M2-R23). */
-  find: 'Type to find · Down: results',
+  /**
+   * Add indicator's Type to find field, with studies found under it (task 11b, M2-R23). Its box
+   * takes the focus and nothing types until OK opens the TV keyboard (task 11c), so the hint says
+   * OK types (task 6b); on the keyboard OK types too.
+   */
+  find: 'OK: type · Down: results',
   /** ...with nothing typed: the groups are under it. */
-  findGroups: 'Type to find · Down: groups',
+  findGroups: 'OK: type · Down: groups',
   /** ...and with words that find nothing: Down goes nowhere. */
-  findEmpty: 'Type to find · Back: go back',
+  findEmpty: 'OK: type · Back: go back',
 } as const
 
 /** The top bar's buttons (ruling M2-R18): what each is, until the chart says what it shows. */

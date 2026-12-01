@@ -1,6 +1,7 @@
 // The depth panel's numbers (Milestone 3, task 6; TV design 5.2's depth panel): the ladder's rows
 // and their bars, whether a book has a level to show, Buy's share of the day's totals, and the
-// panel's one sentence. Pure, so the panel and its tests share them.
+// panel's one sentence. Pure, so the panel and its tests share them. Task 6b: a level's quantity
+// as the ladder's narrow column holds it (levelQty).
 // `ladderRows` is the phone's (openalgo-mobile 77b8a83, src/features/depth/model.ts), changed for
 // the TV: a level priced 0 (a broker's padding, S12) is dropped, and a bar is a level's quantity
 // over the largest on either side, so the two sides read on one scale across the panel.
@@ -50,6 +51,40 @@ export function buyShare(totalBuy?: number, totalSell?: number): number | null {
   if (!usable(totalBuy) || !usable(totalSell) || totalBuy < 0 || totalSell < 0) return null
   const all = totalBuy + totalSell
   return all > 0 ? totalBuy / all : null
+}
+
+/** The units a level's quantity is read in, largest first: crore, lakh, thousand. */
+const LEVEL_UNITS = [
+  [1e7, 'Cr'],
+  [1e5, 'L'],
+  [1e3, 'K'],
+] as const
+/**
+ * The largest quantity a level shows: 99 crore. A wider figure does not fit the ladder's column,
+ * and no exchange's book holds that much at one price.
+ */
+export const LEVEL_QTY_MAX = 99e7
+
+/**
+ * A level's quantity in the ladder (task 6b): exact below 1,000, else two figures and the Indian
+ * unit (`1.2K`, `46K`, `1.2L`, `13L`, `1.5Cr`, `99Cr`), rounded, and carried to the next unit when
+ * it rounds up to it (99,950 is `1.0L`, never `100.0K`). Never wider than `9.9Cr`, so it always fits
+ * beside the widest price (the layout test computes it). A negative is 0; no number is `--`.
+ * `fmtOi`'s widest outputs (`100.0K`, `10.00L`, `100.0L`, and the crores without a bound) did not.
+ */
+export function levelQty(n?: number): string {
+  if (!usable(n)) return '--'
+  const q = Math.min(Math.max(Math.round(n), 0), LEVEL_QTY_MAX)
+  if (q < 1_000) return String(q)
+  // two significant figures
+  const step = 10 ** (Math.floor(Math.log10(q)) - 1)
+  const r = Math.round(q / step) * step
+  for (const [size, unit] of LEVEL_UNITS) {
+    if (r < size) continue
+    const v = r / size
+    return `${v < 10 ? v.toFixed(1) : v.toFixed(0)}${unit}`
+  }
+  return String(r)
 }
 
 /** An index exchange (`NSE_INDEX`, `BSE_INDEX`, `MCX_INDEX`): indices have no book. */

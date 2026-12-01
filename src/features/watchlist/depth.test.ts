@@ -10,7 +10,9 @@ import {
   depthLine,
   hasPricedLevel,
   isIndex,
+  LEVEL_QTY_MAX,
   ladderRows,
+  levelQty,
 } from './depth'
 
 describe('ladderRows', () => {
@@ -114,5 +116,46 @@ describe('the panel', () => {
     expect(depthLine({ ...none, index: true })).toBe('index')
     expect(depthLine({ ...none, closed: true })).toBe('closed')
     expect(depthLine({ ...none, noDepth: true })).toBe('noDepth')
+  })
+})
+
+describe('levelQty (task 6b: a quantity that fits the ladder at any size)', () => {
+  test('exact below 1,000; then two figures and the Indian unit, rounded, carried to the next unit when it rounds up to it', () => {
+    const cases: [number, string][] = [
+      [0, '0'],
+      [80, '80'],
+      [999, '999'],
+      [999.4, '999'],
+      [1_000, '1.0K'],
+      [1_234, '1.2K'],
+      [1_250, '1.3K'],
+      [9_949, '9.9K'],
+      [9_950, '10K'],
+      [45_600, '46K'],
+      [99_499, '99K'],
+      // fmtOi says '100.0K' here, too wide for the column
+      [99_950, '1.0L'],
+      [99_999, '1.0L'],
+      [1_23_456, '1.2L'],
+      // fmtOi: '10.00L'
+      [9_99_500, '10L'],
+      [12_50_000, '13L'],
+      // fmtOi: '100.0L'
+      [99_95_000, '1.0Cr'],
+      [1_50_00_000, '1.5Cr'],
+      [12_00_00_000, '12Cr'],
+      [LEVEL_QTY_MAX, '99Cr'],
+    ]
+    for (const [n, out] of cases) expect({ n, out: levelQty(n) }).toEqual({ n, out })
+  })
+
+  test('a level of 99 crore or more shows 99Cr (no wider figure fits), a negative 0, and no number --', () => {
+    expect(LEVEL_QTY_MAX).toBe(99_00_00_000)
+    expect(levelQty(99_60_00_000)).toBe('99Cr')
+    expect(levelQty(1e15)).toBe('99Cr')
+    expect(levelQty(-5)).toBe('0')
+    expect(levelQty(undefined)).toBe('--')
+    expect(levelQty(Number.NaN)).toBe('--')
+    expect(levelQty(Number.POSITIVE_INFINITY)).toBe('--')
   })
 })

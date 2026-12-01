@@ -33,7 +33,7 @@ import {
 import { pickForChart } from '~/features/chart'
 import { DEFAULT_TIMINGS, IST_OFFSET_MS } from '~/market/chart/calendar'
 import { ThemeProvider } from '~/ui/theme'
-import { densePill, focus, outline, tokens } from '~/ui/tokens'
+import { dayText, densePill, focus, outline, tokens, type } from '~/ui/tokens'
 import { windowInset } from '~/ui/tv/WindowedRows'
 import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
 import type { Route, ScriptedReply, ScriptedRequest } from '../../../test/helpers/fakeFetch'
@@ -41,8 +41,9 @@ import { AUTH_OK, type FakeSocket } from '../../../test/helpers/fakeSocket'
 import { type FakeWatchlists, fakeWatchlists } from '../../../test/helpers/fakeWatchlists'
 import { seedSignedIn } from '../../../test/helpers/signedIn'
 import { DEPTH_COPY, WATCHLIST_COPY, WATCHLIST_HINT } from './copy'
-import * as depth from './depth'
+import { DEPTH_MIDDLE, depthHalf, watchlistLayout } from './layout'
 import * as model from './model'
+import * as depthHook from './useDepthPanel'
 
 jest.mock('~/features/chart', () => ({ pickForChart: jest.fn() }))
 
@@ -1508,6 +1509,26 @@ const backToFront = () =>
     mockFocus.on = true
     for (const fn of mockFocus.subs) fn()
   })
+/**
+ * Each render of the depth panel from now on, by its time (task 6b): the panel calls its data hook
+ * once a render, so this counts the panel's renders, whatever made them.
+ */
+const panelRenders = () => {
+  const real = depthHook.useDepthPanel
+  const at: number[] = []
+  jest.spyOn(depthHook, 'useDepthPanel').mockImplementation((item) => {
+    at.push(Date.now())
+    return real(item)
+  })
+  return at
+}
+/** No two of these times closer than 250 ms: at most four renders a second (design 5.2). */
+const expectApart = (at: number[]) => {
+  for (let i = 1; i < at.length; i++) {
+    const gap = (at[i] ?? 0) - (at[i - 1] ?? 0)
+    expect({ i, gap, apart: gap >= 250 }).toEqual({ i, gap, apart: true })
+  }
+}
 
 describe('the depth panel follows the resting focus (Milestone 3, task 6; Review Focus 3)', () => {
   test('focus passing three tiles 100 ms apart acquires depth for none of them; resting 300 ms on HDFCBANK acquires {mode: 3, depth: 5} for it once, and moving on releases it', async () => {
@@ -1557,9 +1578,9 @@ describe('the depth panel follows the resting focus (Milestone 3, task 6; Review
     expect(level('bid', 4)).toEqual(['500', '1,741.85'])
     expect(level('ask', 0)).toEqual(['400', '1,742.15'])
     expect(level('ask', 4)).toEqual(['80', '1,742.35'])
-    // the head over the levels
-    for (const word of ['Qty', 'Bid', 'Ask'])
-      expect(screen.getAllByText(word).length).toBeGreaterThan(0)
+    // the ladder's head (task 6b): Buy and its total over the bids, Sell and its total over the
+    // asks, in plain words; no Qty, Bid or Ask
+    for (const word of ['Qty', 'Bid', 'Ask']) expect(screen.queryByText(word)).toBeNull()
     // the bars: one scale for the panel, the largest level (500) full
     expect(flat('wl-depth-bidbar-4').width).toBe('100%')
     expect(flat('wl-depth-bidbar-0').width).toBe('20%')
@@ -1616,32 +1637,136 @@ describe('the depth panel follows the resting focus (Milestone 3, task 6; Review
     expect(has('wl-depth-ratio')).toBe(false)
   })
 
-  test('10 depth ticks in 1,000 ms: no two panel renders closer than 250 ms, and the last tick shows within 250 ms of it', async () => {
+  test('10 depth ticks in 1,000 ms: no two renders of the panel closer than 250 ms, and the last tick shows within 250 ms of it (task 6b: renders counted, not ladderRows calls)', async () => {
     await open({ view: web([HDFC_FIRST]) })
     await pass(300)
     await depthTick(HDFCBANK, HDFC_TICK)
     await pass(1_000)
-    const real = depth.ladderRows
-    const seen: { at: number; best: number | undefined }[] = []
-    jest.spyOn(depth, 'ladderRows').mockImplementation((book, n) => {
-      const rows = real(book, n)
-      seen.push({ at: Date.now(), best: rows.bids[0]?.price })
-      return rows
-    })
+    const renders = panelRenders()
     const start = Date.now()
     for (let i = 0; i < 10; i++) {
       await depthTick(HDFCBANK, { ...HDFC_TICK, depth: bookAbout(1742.1 + i) })
       await pass(100)
     }
     await pass(300)
-    expect(seen.length).toBeGreaterThan(1)
-    for (let i = 1; i < seen.length; i++) {
-      expect((seen[i]?.at ?? 0) - (seen[i - 1]?.at ?? 0)).toBeGreaterThanOrEqual(250)
-    }
-    const last = seen.at(-1)
-    expect(last?.best).toBe(1751.05)
-    expect((last?.at ?? 0) - (start + 900)).toBeLessThanOrEqual(250)
+    expect(renders.length).toBeGreaterThan(1)
+    expectApart(renders)
+    expect((renders.at(-1) ?? 0) - (start + 900)).toBeLessThanOrEqual(250)
     expect(level('bid', 0)).toEqual(['100', '1,751.05'])
+  })
+
+  test('10 price-only ticks in 1,000 ms: no two renders of the panel closer than 250 ms, and the last price shows within 250 ms of it (task 6b)', async () => {
+    await open({ view: web([HDFC_FIRST]) })
+    await pass(300)
+    await depthTick(HDFCBANK, HDFC_TICK)
+    await pass(1_000)
+    const renders = panelRenders()
+    const start = Date.now()
+    for (let i = 0; i < 10; i++) {
+      await tick(HDFCBANK, { ltp: 1742.1 + i })
+      await pass(100)
+    }
+    await pass(300)
+    expect(renders.length).toBeGreaterThan(1)
+    expectApart(renders)
+    expect((renders.at(-1) ?? 0) - (start + 900)).toBeLessThanOrEqual(250)
+    expect(text('wl-depth-price')).toBe('1,751.10')
+  })
+
+  test('the feed flipping between live and polling 10 times in 1,000 ms: no two renders of the panel closer than 250 ms, and the depth consumer follows the last state (task 6b)', async () => {
+    await open({ view: web([HDFC_FIRST]) })
+    await pass(300)
+    await depthTick(HDFCBANK, HDFC_TICK)
+    await pass(1_000)
+    const renders = panelRenders()
+    for (let i = 0; i < 10; i++) {
+      await act(() => useConnection.getState().set({ feed: i % 2 === 0 ? 'polling' : 'live' }))
+      await pass(100)
+    }
+    await pass(300)
+    expectApart(renders)
+    // live again: no depth consumer, mode 3 held, the book shown
+    expect(useConnection.getState().feed).toBe('live')
+    expect(depthPolls).toEqual([])
+    expect([...depthHeld.keys()]).toEqual(['NSE:HDFCBANK'])
+    expect(level('bid', 0)).toEqual(['100', '1,742.05'])
+    // and polling once more: the consumer registers, as before
+    await act(() => useConnection.getState().set({ feed: 'polling' }))
+    await pass(10)
+    expect(depthPolls).toEqual(['NSE:HDFCBANK'])
+  })
+
+  test("under the header: the rested symbol's live price, large, and the day's change with its percentage in the day's colour, as its tile shows them and in the same 250 ms window (design 5.2; task 6b)", async () => {
+    await open({ view: web([HDFC_FIRST]) })
+    await answered()
+    await pass(300)
+    expect(text('wl-depth-price')).toBe('1,742.10')
+    expect(text('wl-depth-change')).toBe('-7.90 (-0.45%)')
+    expect(text('wl-depth-price')).toBe(text('wl-price-NSE-HDFCBANK'))
+    expect(text('wl-depth-change')).toBe(text('wl-change-NSE-HDFCBANK'))
+    expect(flat('wl-depth-price')).toMatchObject({
+      fontSize: type.body,
+      fontWeight: '700',
+      color: tokens.dark.cardForeground,
+    })
+    expect(flat('wl-depth-change').color).toBe(dayText.dark.loss)
+    // a tick: the tile and the panel move together, once the window ends
+    await tick(HDFCBANK, { ltp: 1760 })
+    await pass(250)
+    expect(text('wl-depth-price')).toBe('1,760.00')
+    expect(text('wl-depth-change')).toBe('+10.00 (+0.57%)')
+    expect(text('wl-price-NSE-HDFCBANK')).toBe('1,760.00')
+    expect(text('wl-change-NSE-HDFCBANK')).toBe('+10.00 (+0.57%)')
+    expect(flat('wl-depth-change').color).toBe(dayText.dark.profit)
+    // an index: its price and change too
+    await cleanup()
+    if (services) disposeServices(services)
+    await open({ view: web([list('i', 'Indices', [NIFTY, RELIANCE])]) })
+    await answered()
+    await pass(300)
+    expect(text('wl-depth-price')).toBe('24,112.95')
+    expect(text('wl-depth-change')).toBe(text('wl-change-NSE_INDEX-NIFTY'))
+    expect(flat('wl-depth-change').color).toBe(dayText.dark.profit)
+  })
+
+  test("a level's bid price and ask price are at least 16 dp apart, so they never read as one run of digits; each half is half the rest; a quantity of any size shows as at most two figures and its unit (task 6b)", async () => {
+    await open({ view: web([HDFC_FIRST]) })
+    await pass(300)
+    await depthTick(HDFCBANK, {
+      ...HDFC_TICK,
+      depth: {
+        buy: [
+          { price: 1742.05, quantity: 99_950 },
+          { price: 1742, quantity: 9_99_500 },
+          { price: 1741.95, quantity: 999 },
+        ],
+        sell: [
+          { price: 1742.15, quantity: 99_95_000 },
+          { price: 1742.2, quantity: 1_234 },
+          { price: 1742.25, quantity: 45_67_89_01_234 },
+        ],
+      },
+    })
+    await pass(300)
+    const { panelInner } = watchlistLayout()
+    expect(DEPTH_MIDDLE).toBeGreaterThanOrEqual(16)
+    for (const i of [0, 1, 2, 3, 4]) {
+      const row = flat(`wl-depth-level-${i}`)
+      expect(row.columnGap ?? row.gap).toBe(DEPTH_MIDDLE)
+    }
+    expect(levelsDrawn('bid')).toEqual([0, 1, 2])
+    for (const i of [0, 1, 2]) {
+      expect(flat(`wl-depth-bid-${i}`).width).toBeCloseTo(depthHalf(panelInner.width), 6)
+      expect(flat(`wl-depth-ask-${i}`).width).toBeCloseTo(depthHalf(panelInner.width), 6)
+    }
+    expect(2 * depthHalf(panelInner.width) + DEPTH_MIDDLE).toBeCloseTo(panelInner.width, 6)
+    // fmtOi would say 100.0K, 10.00L and 100.0L here: too wide for the column
+    expect(level('bid', 0)).toEqual(['1.0L', '1,742.05'])
+    expect(level('bid', 1)).toEqual(['10L', '1,742.00'])
+    expect(level('bid', 2)).toEqual(['999', '1,741.95'])
+    expect(level('ask', 0)).toEqual(['1.0Cr', '1,742.15'])
+    expect(level('ask', 1)).toEqual(['1.2K', '1,742.20'])
+    expect(level('ask', 2)).toEqual(['99Cr', '1,742.25'])
   })
 
   test('while the lists load, the panel shows its empty frame (wl-depth-frame)', async () => {
@@ -1669,9 +1794,11 @@ describe('the depth panel follows the resting focus (Milestone 3, task 6; Review
       expect(flat(`wl-depth-bidbar-${i}`).backgroundColor).toBe(buy)
       expect(flat(`wl-depth-askbar-${i}`).backgroundColor).toBe(sell)
     }
-    // Buy and its share of the ratio bar are green, Sell and its share red (CLAUDE.md)
-    expect(flat('wl-depth-buy-label').color).toBe(buy)
-    expect(flat('wl-depth-sell-label').color).toBe(sell)
+    // Buy's share of the ratio bar is green, Sell's red (CLAUDE.md); the words over it are the
+    // foreground, which reads at 16 sp (task 6b: trade.buy on white is 3.2:1, trade.sell on the
+    // dark card 3.8:1)
+    expect(flat('wl-depth-buy-label').color).toBe(tokens.dark.cardForeground)
+    expect(flat('wl-depth-sell-label').color).toBe(tokens.dark.cardForeground)
     expect(flat('wl-depth-ratio-buy').backgroundColor).toBe(buy)
     expect(flat('wl-depth-ratio-sell').backgroundColor).toBe(sell)
   })
@@ -1701,13 +1828,14 @@ describe('the depth panel follows the resting focus (Milestone 3, task 6; Review
     expect([...depthHeld.keys()]).toEqual(['NSE:HDFCBANK'])
   })
 
-  test("with an empty shown list the panel shows its frame with a plain line, never a blank space, and the hint stays true (the owner's one empty 'Watchlist')", async () => {
+  test("with an empty shown list the panel shows its frame with a plain line that says how to fill the list, never a blank space or a symbol that is not there, and the hint stays true (the owner's one empty 'Watchlist'; task 6b)", async () => {
     await open({ view: web([list('w', 'Watchlist', [])]) })
     await pass(1_000)
     expect(text('wl-empty')).toBe(WATCHLIST_COPY.empty)
     expect(screen.getByTestId('wl-depth-frame')).toBeTruthy()
-    expect(text('wl-depth-line')).toBe('Move to a symbol to see its market depth')
-    expect(DEPTH_COPY.none).toBe('Move to a symbol to see its market depth')
+    expect(text('wl-depth-line')).toBe('Add symbols to this list on OpenAlgo web')
+    expect(DEPTH_COPY.emptyList).toBe('Add symbols to this list on OpenAlgo web')
+    expect(screen.queryByText(DEPTH_COPY.none)).toBeNull()
     expect(hint()).toBe('Back: return to chart')
     expect(depthAcquired).toEqual([])
     await cleanup()
@@ -1715,9 +1843,91 @@ describe('the depth panel follows the resting focus (Milestone 3, task 6; Review
 
     await open({ view: web([EMPTY, NIFTY50]) })
     await pass(1_000)
-    expect(text('wl-depth-line')).toBe(DEPTH_COPY.none)
+    expect(text('wl-depth-line')).toBe(DEPTH_COPY.emptyList)
     expect(hint()).toBe('Left/Right: lists · Back: return to chart')
+    // the tab of a list with symbols: once it rests there, the panel asks for a symbol
+    await focusOn('wl-tab-n50')
+    await pass(300)
+    expect(text('wl-depth-line')).toBe('Move to a symbol to see its market depth')
+    expect(DEPTH_COPY.none).toBe('Move to a symbol to see its market depth')
+    // and back on the empty list's tab, it says how to fill that list again
+    await focusOn('wl-tab-empty')
+    await pass(300)
+    expect(text('wl-depth-line')).toBe(DEPTH_COPY.emptyList)
   })
+})
+
+describe('the depth panel reads from 3 m (Milestone 3, task 6b)', () => {
+  test.each(['light', 'dark'] as const)(
+    'in %s every word and number on the panel is at least 4.5:1 against it, in every state: a fall, a rise, an index, the closed line, the circuit and the frame',
+    async (scheme) => {
+      const c = tokens[scheme]
+      jest.setSystemTime(SATURDAY)
+      await open({
+        view: web([list('r', 'Read', [HDFCBANK, RELIANCE, NIFTY]), EMPTY]),
+        theme: scheme,
+      })
+      await answered()
+      await pass(2_000)
+      await answered()
+      await depthTick(HDFCBANK, { ...HDFC_TICK, upper_circuit: 1927, lower_circuit: 1577 })
+      await pass(300)
+      const seen: string[] = []
+      const reads = (root: string) => {
+        const panel = screen.getByTestId(root)
+        expect(StyleSheet.flatten(panel.props.style).backgroundColor).toBe(c.card)
+        const texts = panel.queryAll((n) => n.type === 'Text')
+        expect(texts.length).toBeGreaterThan(0)
+        for (const n of texts) {
+          const color = StyleSheet.flatten(n.props.style).color as string
+          const words = textOf(n)
+          seen.push(words)
+          const ratio = Math.round(contrast(color, c.card) * 100) / 100
+          expect({ words, color, ratio, reads: ratio >= 4.5 }).toEqual({
+            words,
+            color,
+            ratio,
+            reads: true,
+          })
+        }
+      }
+      // HDFCBANK falls: the closed line, the book, the totals, the stats and the circuit
+      expect(text('wl-depth-line')).toBe('Market closed')
+      expect(has('wl-depth-circuit')).toBe(true)
+      expect(flat('wl-depth-change').color).toBe(dayText[scheme].loss)
+      reads('wl-depth')
+      // RELIANCE rises
+      await focusOn(tileId(RELIANCE))
+      await pass(300)
+      await pass(2_000)
+      await answered()
+      expect(text('wl-depth-header')).toBe('RELIANCE NSE')
+      expect(flat('wl-depth-change').color).toBe(dayText[scheme].profit)
+      reads('wl-depth')
+      // an index: its sentence in the levels' place
+      await focusOn(tileId(NIFTY))
+      await pass(300)
+      expect(text('wl-depth-line')).toBe(DEPTH_COPY.index)
+      reads('wl-depth')
+      // the frame's sentences: the tabs, and an empty list
+      await focusOn('wl-tab-r')
+      await pass(300)
+      expect(text('wl-depth-line')).toBe(DEPTH_COPY.none)
+      reads('wl-depth-frame')
+      await focusOn('wl-tab-empty')
+      await pass(300)
+      expect(text('wl-depth-line')).toBe(DEPTH_COPY.emptyList)
+      reads('wl-depth-frame')
+      // every kind of text was looked at
+      for (const words of ['Buy', 'Sell', 'Open', 'Circuit', 'Market closed', DEPTH_COPY.index]) {
+        expect(seen).toContain(words)
+      }
+      // the day's colours as text: 4.5:1 in both themes (light's trade green is 3.2:1 on white)
+      for (const tone of [dayText[scheme].profit, dayText[scheme].loss]) {
+        expect(contrast(tone, c.card)).toBeGreaterThanOrEqual(4.5)
+      }
+    },
+  )
 })
 
 describe('the depth panel at any hour, with any broker (Milestone 3, task 6; Review Focus 4)', () => {
@@ -1898,6 +2108,44 @@ describe('the depth panel at any hour, with any broker (Milestone 3, task 6; Rev
     expect(levelsDrawn('bid')).toEqual([])
     await pass(20_000)
     expect(depthCalls()).toHaveLength(1)
+  })
+
+  test("after the close, an all-zero REST depth read (the ALL_ZERO fixture) keeps the day's last Buy and Sell totals and their ratio bar, as it keeps the last prices (task 6b)", async () => {
+    jest.setSystemTime(EVENING)
+    await open({ view: web([HDFC_FIRST]), routes: { 'POST /api/v1/depth': ALL_ZERO } })
+    await pass(300)
+    // the day's last totals came with a tick whose book the broker padded (not an answer: the
+    // read still goes)
+    await depthTick(HDFCBANK, { ...HDFC_TICK, depth: { buy: ZERO_LEVELS, sell: ZERO_LEVELS } })
+    await pass(300)
+    expect(text('wl-depth-buy')).toBe('Buy 1,20,000')
+    await pass(1_700)
+    await answered()
+    expect(depthCalls()).toHaveLength(1)
+    expect(text('wl-depth-buy')).toBe('Buy 1,20,000')
+    expect(text('wl-depth-sell')).toBe('Sell 90,000')
+    expect(flat('wl-depth-ratio-buy').flexGrow).toBeCloseTo(120 / 210, 6)
+    expect(text('wl-depth-line')).toBe('Market closed')
+  })
+
+  test("after the close, feed polling: a poll of all zeros after one with the day's book keeps that book's totals (task 6b)", async () => {
+    jest.setSystemTime(EVENING)
+    const full = depthReply() as (r: ScriptedRequest) => ScriptedReply
+    const zero = ALL_ZERO as (r: ScriptedRequest) => ScriptedReply
+    let reads = 0
+    await open({
+      view: web([HDFC_FIRST]),
+      live: false,
+      routes: { 'POST /api/v1/depth': (req) => (reads++ === 0 ? full(req) : zero(req)) },
+    })
+    await pass(300)
+    expect(depthPolls).toEqual(['NSE:HDFCBANK'])
+    for (let i = 0; i < 30 && depthCalls().length < 3; i++) await pass(1_000)
+    expect(depthCalls().length).toBeGreaterThanOrEqual(3)
+    await pass(300)
+    expect(text('wl-depth-buy')).toBe('Buy 1,500')
+    expect(text('wl-depth-sell')).toBe('Sell 1,200')
+    expect(levelsDrawn('bid')).toEqual([0, 1, 2, 3, 4])
   })
 
   test("on Saturday 11:00 IST the panel says 'Market closed' and keeps the last values", async () => {

@@ -220,6 +220,31 @@ describe('patches', () => {
     expect(p.depth?.levels).toBe(5)
   })
 
+  test("depthRestToPatch: totals of 0 on both sides are not sent (a broker's all-zero reply after the close), as a 0 price is not; one side at 0 is an answer (a stock locked at a circuit)", () => {
+    const zero = depthRestToPatch({
+      ltp: 0,
+      volume: 0,
+      totalbuyqty: 0,
+      totalsellqty: '0',
+      bids: padded(0),
+      asks: padded(0),
+    })
+    expect(zero).not.toHaveProperty('totalBuyQty')
+    expect(zero).not.toHaveProperty('totalSellQty')
+    expect(zero).not.toHaveProperty('ltp')
+    // one side 0: buyers and no sellers at the upper circuit, and the reverse at the lower one
+    expect(depthRestToPatch({ totalbuyqty: 5_000, totalsellqty: 0 })).toMatchObject({
+      totalBuyQty: 5_000,
+      totalSellQty: 0,
+    })
+    expect(depthRestToPatch({ totalbuyqty: 0, totalsellqty: 700 })).toMatchObject({
+      totalBuyQty: 0,
+      totalSellQty: 700,
+    })
+    // one total sent alone stays
+    expect(depthRestToPatch({ totalbuyqty: 11 })).toEqual({ totalBuyQty: 11 })
+  })
+
   /** The patch of a market_data frame carrying `data`, as the socket delivers it. */
   const tickOf = (data: Record<string, unknown>) => {
     const m = parse({ type: 'market_data', symbol: 'RELIANCE', exchange: 'NSE', mode: 2, data })
