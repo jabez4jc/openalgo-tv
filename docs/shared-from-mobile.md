@@ -223,9 +223,9 @@ cycle's platform and final unmount (`test/signInCycle.test.tsx`).
 ## Chart sync for the grid (milestone 2, task 3)
 
 The phone's chart sync, adapted to the TV's grid (TV design 7, the plan's decision 4): the web's setup is fetched with
-the device token on every app open and projected onto the grid in memory, capped at `TV_MAX_PANES` (1 until task 7).
-The grid page saves nothing, so there is no chart-storage reset, storage gate, copy from before sync or drawing budget;
-custom JavaScript is never on.
+the device token on every app open and projected onto the grid in memory, capped at `TV_MAX_PANES` (1 until task 7;
+4 since, provisionally until the TV measures it). The grid page saves nothing, so there is no chart-storage reset,
+storage gate, copy from before sync or drawing budget; custom JavaScript is never on.
 
 | Mobile path | Mobile commit | TV path | What changed |
 |---|---|---|---|
@@ -242,7 +242,7 @@ custom JavaScript is never on.
 | `src/core/chartsync/store.ts` | `77b8a83` | `src/core/chartsync/store.ts` | No copy from before sync: `writeBeforeSync`, `readBeforeSync`, the record's `beforeSyncTaken` and `forget`'s `keepBeforeSync` removed; a server move deletes both folders whole. |
 | `src/core/chartsync/store.test.ts` | `77b8a83` | `src/core/chartsync/store.test.ts` | Test changed: the before-sync cases left with that code; the server-move case expects no file left. |
 | `src/core/chartsync/contract.ts` | `77b8a83` | `src/core/chartsync/contract.ts` | The TV's whole contract. Kept: the envelope, fetch, open and module constants, `ModuleKind`, `ChartSyncStatus`, `SkippedModule`, `ChartSyncState`, `ChartSyncContext`, `useChartSync`, `useChartSyncState`. `ChartSyncReport` gains `panesOnWeb` and `panesShown`. `ChartSync` is the grid's: `prepareGrid()`, `markTvChange()` and `syncNow()` replace `prepareChart(inst)`, `storageHandler` and `beforeSync`. New: `TV_MAX_PANES`, `GridProjection`, `GridPrepared`. Removed: `ChartRecordsCopy`, `CUSTOM_JS_PLATFORMS` and the `PROJECTION_MAX_*` storage budget. Comments say TV. |
-| `src/core/chartsync/contract.test.tsx` | `77b8a83` | `src/core/chartsync/contract.test.tsx` | Test changed: the fake `ChartSync` is the grid's; the report has the pane counts; the `MAX_VALUE`, projection budget and custom JavaScript switch assertions left with those constants; new: `TV_MAX_PANES` is 1, `LONG_BACKGROUND_MS` is 120 s. |
+| `src/core/chartsync/contract.test.tsx` | `77b8a83` | `src/core/chartsync/contract.test.tsx` | Test changed: the fake `ChartSync` is the grid's; the report has the pane counts; the `MAX_VALUE`, projection budget and custom JavaScript switch assertions left with those constants; new: `TV_MAX_PANES` is 1 (4 since task 7), `LONG_BACKGROUND_MS` is 120 s. |
 | `src/core/chartsync/controller.ts` | `77b8a83` | `src/core/chartsync/controller.ts` | The apply bumps the epoch, saves `applied` and keeps `projectGrid(copy, TV_MAX_PANES)` in memory (no chart-storage reset, storage gate, settings marker, rail or before-sync copy). `prepareChart(inst)` is `prepareGrid()`: the applied projection while `synced`, `changed` or `empty` (revision 0's, with no workspace), else null; its setup has `settings: null` (the settings are per pane, in the grid), `customJs: false` and no indicator; in a run that has not applied yet (a start that cannot talk) it applies the copy on the TV. A late answer after a cold or long open is applied unless a mounted grid shows the TV's changes (`markTvChange`), then it waits as `changed` (the phone holds it whenever a chart is mounted). New `syncNow()` (a long open, resolved when it ends). No indicator module is fetched, kept or served (`readModule('indicator', …)` is always null). `admit`, `storageHandler`, `beforeSync` and `forget`'s option removed. `AppStateName` is declared here (the phone's comes from `core/credentials/lock.ts`). |
 | `src/core/chartsync/controller.test.ts` | `77b8a83` | `src/core/chartsync/controller.test.ts` | Test changed: the TV's grant (`read:market read:charts`); phone-side changes are `markTvChange()`; the storage, before-sync, settings-marker, rail and drawing-budget cases left with that code; a status that holds an applied setup (no_scope, update_app, off) answers null. New: a cold open answers its projection; the late answer after a cold start, applied and held (Review Focus 4); Sync now; started again without talking yet; `readModule('indicator', …)` always null. |
 | `src/core/chartsync/project.ts` (`instrumentKey`, `widgetInstrumentKey`) | `77b8a83` | `src/core/chartsync/projectGrid.ts` | The two key functions, unchanged; the rest of `projectGrid.ts` is new (the single-widget projection is not copied). |
@@ -400,3 +400,27 @@ runtime file (`.github/actions/android-build/action.yml`).
 
 Not copied, on purpose: `scripts/chart-runtime/worker-loop.js` and the indicator worker's runtime file (no custom
 JavaScript), and the phone's iOS build steps.
+
+## The grid of four (milestone 2, task 7)
+
+Nothing was copied from the phone: the phone shows one chart, so the grid of four and its focus overlays are the TV's own
+(TV design 6.2, 6.3). `TV_MAX_PANES` in `src/core/chartsync/contract.ts` is 4, provisionally until the owner's TV
+measures it (ruling M2-R4). The phone needs none of these changes.
+
+Written for the TV (not a copy):
+
+- The page: `src/dom/chart/commands.ts` runs `focus` (the active pane, `active` sent) and `maximize` (or restore), and
+  refuses a command naming a pane the grid does not have, changing nothing; `src/dom/chart/grid.ts` sends `active` on
+  the grid's own active events and `layout` (the visible cells' rectangles and the page's size) after the grid's layout
+  events, a resize and ready, switches a pane hidden behind a maximized one off (live subscription and polls) and back
+  on with one refresh, and puts the panes right after the widgets follow the document's visibility in a task of its own
+  (`setTimeout`, not a microtask, which a browser runs before the document's listeners).
+- Native: `src/features/chart/overlay.ts` (`overlayRects`, the page's cells scaled to the host), `PaneOverlay.tsx`
+  (one focusable per cell, the active one preferred; a focus on another pane posts `focus` once), `controls.ts`
+  (`GridControlsContext`: the page's `post` and `reload`), the top bar's capped line (`TopBar.tsx`, `copy.ts`), the
+  chart area's size (`ChartScreen.tsx`), and `Focusable`'s `onFocus`.
+- Tests: `overlay.test.ts`, and the new cases in `grid.test.ts`, `screen.test.tsx`, `projectGrid.test.ts`,
+  `controller.test.ts`, `contract.test.tsx` and `Focusable.test.tsx`.
+
+Not done here, on purpose: the memory measurement on the TV and its captured meminfo fixture (the TV was not available;
+design 6.3 "Measured" says pending).

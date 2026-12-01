@@ -18,6 +18,7 @@ import {
   type DomReply,
   type DomToNative,
   GRID_TOPICS,
+  type GridInit,
   type GridReady,
   type JSONValue,
   NATIVE_KEY,
@@ -673,24 +674,30 @@ test('history the chart asks for goes over the bridge with the placeholder key',
   expect(text).not.toMatch(/https?:\/\/(?!native\.invalid)/)
 })
 
-/** Counts the live feed's subscriptions as the panes hold them. */
-function countLive(): () => number {
-  let live = 0
+/** The live feed's subscriptions as the panes hold them: by symbol, sorted. */
+function liveSymbols(): () => string[] {
+  const live: string[] = []
   const real = OpenAlgoLiveDataFeed.prototype.subscribeBars
   jest.spyOn(OpenAlgoLiveDataFeed.prototype, 'subscribeBars').mockImplementation(function (
     this: OpenAlgoLiveDataFeed,
     ...args: Parameters<OpenAlgoLiveDataFeed['subscribeBars']>
   ) {
     const off = real.apply(this, args)
-    live++
+    const symbol = args[0].symbol
+    live.push(symbol)
     let done = false
     return () => {
-      if (!done) live--
+      if (!done) live.splice(live.indexOf(symbol), 1)
       done = true
       off()
     }
   })
-  return () => live
+  return () => [...live].sort()
+}
+/** Counts the live feed's subscriptions as the panes hold them. */
+function countLive(): () => number {
+  const live = liveSymbols()
+  return () => live().length
 }
 
 /** The WebView's document going to the background or back, as Android pauses and resumes it. */
@@ -780,6 +787,57 @@ test("with the chart screen showing, the WebView's own background and return ref
   expect(live()).toBe(2)
 })
 
+/**
+ * A browser runs what a listener queued before the next listener runs (a microtask checkpoint
+ * after each callback of a dispatch it starts); jsdom runs it after the whole dispatch. Here each
+ * document listener for visibilitychange (the widgets') runs from a microtask queued when the
+ * event reaches it, so a microtask the page queues from its window listener runs first, as in
+ * the WebView.
+ */
+function browserCheckpoints() {
+  const wrapped = new WeakMap<object, EventListener>()
+  const add = document.addEventListener.bind(document)
+  const remove = document.removeEventListener.bind(document)
+  jest.spyOn(document, 'addEventListener').mockImplementation(((
+    type: string,
+    fn: EventListenerOrEventListenerObject,
+    opts?: boolean | AddEventListenerOptions,
+  ) => {
+    if (type !== 'visibilitychange' || typeof fn !== 'function') return add(type, fn, opts)
+    const later: EventListener = (e) => queueMicrotask(() => fn.call(document, e))
+    wrapped.set(fn, later)
+    return add(type, later, opts)
+  }) as never)
+  jest
+    .spyOn(document, 'removeEventListener')
+    .mockImplementation(((
+      type: string,
+      fn: EventListenerOrEventListenerObject,
+      opts?: boolean | EventListenerOptions,
+    ) => remove(type, wrapped.get(fn) ?? fn, opts)) as never)
+}
+
+test('with p1 maximized, the WebView going to the background and back leaves p0, p2 and p3 off once the widgets have shown theirs', async () => {
+  browserCheckpoints()
+  const live = liveSymbols()
+  const visible = jest.spyOn(DataLoadingController.prototype, 'setVisible')
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fourPaneInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  await waitFor(() => live().length === 4)
+  page.push(GRID_TOPICS.command, { op: 'maximize', pane: 'p1' })
+  expect(live()).toEqual(['INFY'])
+  visible.mockClear()
+
+  setDocumentHidden(true)
+  await settle()
+  setDocumentHidden(false)
+  await settle()
+  // every widget showed its controller again; the page then put the hidden panes' back off
+  expect(lastVisible(page, visible)).toEqual({ p0: false, p1: true, p2: false, p3: false })
+  expect(live()).toEqual(['INFY'])
+})
+
 test('grid.visible true refreshes a pane even when its controller was shown meanwhile', async () => {
   const refresh = jest.spyOn(DataLoadingController.prototype, 'refresh')
   const page = await mountGrid()
@@ -848,14 +906,200 @@ test('a calendars push that comes while the grid is being built is the one it op
   expect(applied.mock.calls.at(-1)?.[0]?.sessionFrom(FRIDAY_1030)?.date).toBe('2026-11-30')
 })
 
-test('a command before Task 7 changes nothing and says why, with its pane', async () => {
+// ── the grid of four (task 7): focus, maximize, the layout native's overlays follow ─────────
+
+/** The shared example on a 2x2 grid: its p0 and p1, then p2 BANKNIFTY and p3 RELIANCE at 5m. */
+function fourPaneInit(): GridInit {
+  const init = fixtureGridInit()
+  const ws = clone(init.workspace) as Obj & { panes: Array<Obj & { chart: Obj }> }
+  const [p0, p1] = ws.panes as [Obj & { chart: Obj }, Obj & { chart: Obj }]
+  const plain = (id: string, symbol: string, exchange: string) => ({
+    ...clone(p1),
+    id,
+    symbol,
+    exchange,
+    interval: '5m',
+    chartType: 'candlestick',
+    chart: { version: p1.chart.version, indicators: [] },
+  })
+  ws.panes = [p0, p1, plain('p2', 'BANKNIFTY', 'NSE_INDEX'), plain('p3', 'RELIANCE', 'NSE')]
+  ws.layout = {
+    rows: 2,
+    columns: 2,
+    slots: ['p0', 'p1', 'p2', 'p3'].map((paneId, i) => ({
+      paneId,
+      row: Math.floor(i / 2),
+      column: i % 2,
+      rowSpan: 1,
+      columnSpan: 1,
+    })),
+    preset: '2x2',
+    rowWeights: [1, 1],
+    columnWeights: [1, 1],
+  }
+  return { ...init, workspace: ws as unknown as GridInit['workspace'] }
+}
+
+/** The page's `layout` events, in order. */
+const layouts = (page: Awaited<ReturnType<typeof mountGrid>>) =>
+  page
+    .events()
+    .flatMap((e) =>
+      e.name === 'layout' ? [{ cells: e.cells, maximized: e.maximized, viewport: e.viewport }] : [],
+    )
+
+/** Each pane's controller, by pane id, as the grid built it. */
+const controllers = (page: Awaited<ReturnType<typeof mountGrid>>) =>
+  new Map(
+    page
+      .grid()
+      .cells()
+      .map((c) => [c.widget.dataController, c.id] as const),
+  )
+
+/** The last setVisible each pane's controller was given since the spy was cleared. */
+function lastVisible(page: Awaited<ReturnType<typeof mountGrid>>, spy: jest.SpyInstance) {
+  const ids = controllers(page)
+  const last: Record<string, boolean> = {}
+  spy.mock.calls.forEach(([on], i) => {
+    const id = ids.get(spy.mock.contexts[i] as DataLoadingController)
+    if (id !== undefined) last[id] = on as boolean
+  })
+  return last
+}
+
+test('focus p2 sends active p2', async () => {
   const page = await mountGrid()
-  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  page.push(GRID_TOPICS.init, fourPaneInit() as unknown as JSONValue)
   await waitFor(page.ready)
-  page.push(GRID_TOPICS.command, { op: 'zoom', pane: 'p9', dir: 1 })
-  expect(page.events().filter((e) => e.name === 'error')).toEqual([
-    { v: 1, kind: 'event', name: 'error', message: 'There is no chart p9.', pane: 'p9' },
+  expect(page.grid().active().id).toBe('p1')
+  const before = page.events().length
+  page.push(GRID_TOPICS.command, { op: 'focus', pane: 'p2' })
+  expect(page.grid().active().id).toBe('p2')
+  expect(page.events().slice(before)).toEqual([{ v: 1, kind: 'event', name: 'active', id: 'p2' }])
+  // the pane already active: said again, nothing else
+  page.push(GRID_TOPICS.command, { op: 'focus', pane: 'p2' })
+  expect(page.events().slice(before)).toEqual([
+    { v: 1, kind: 'event', name: 'active', id: 'p2' },
+    { v: 1, kind: 'event', name: 'active', id: 'p2' },
   ])
+  expect(page.errors()).toEqual([])
+})
+
+test("maximize p1 releases p0, p2, p3's live subscriptions and stops their polls; restore brings each back with one refresh", async () => {
+  const live = liveSymbols()
+  const visible = jest.spyOn(DataLoadingController.prototype, 'setVisible')
+  const refresh = jest.spyOn(DataLoadingController.prototype, 'refresh')
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fourPaneInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  await waitFor(() => live().length === 4)
+  visible.mockClear()
+  refresh.mockClear()
+
+  page.push(GRID_TOPICS.command, { op: 'maximize', pane: 'p1' })
+  expect(page.grid().maximized()).toBe('p1')
+  expect(page.grid().active().id).toBe('p1')
+  expect(live()).toEqual(['INFY'])
+  expect(lastVisible(page, visible)).toEqual({ p0: false, p2: false, p3: false })
+  expect(refresh).not.toHaveBeenCalled()
+  visible.mockClear()
+
+  // another pane maximized in its place: the grid says only that the active pane changed
+  page.push(GRID_TOPICS.command, { op: 'maximize', pane: 'p2' })
+  expect(page.grid().maximized()).toBe('p2')
+  expect(live()).toEqual(['BANKNIFTY'])
+  expect(lastVisible(page, visible)).toEqual({ p0: false, p1: false, p2: true, p3: false })
+  expect(layouts(page).at(-1)).toMatchObject({ cells: [{ id: 'p2' }], maximized: 'p2' })
+  page.push(GRID_TOPICS.command, { op: 'maximize', pane: 'p1' })
+  expect(live()).toEqual(['INFY'])
+  // each pane shown again refreshed once: p2, then p1
+  await settle()
+  const loads = page.sent.filter(isHistory).length
+  refresh.mockClear()
+  visible.mockClear()
+
+  page.push(GRID_TOPICS.command, { op: 'maximize', pane: null })
+  expect(page.grid().maximized()).toBeNull()
+  expect(live()).toEqual(['BANKNIFTY', 'INFY', 'NIFTY', 'RELIANCE'])
+  // each pane that was off ends shown, and refreshes once; the one on screen throughout does not
+  expect(lastVisible(page, visible)).toEqual({ p0: true, p2: true, p3: true })
+  const refreshed = refresh.mock.contexts.map((c) =>
+    controllers(page).get(c as DataLoadingController),
+  )
+  expect(refreshed.sort()).toEqual(['p0', 'p2', 'p3'])
+  await waitFor(() => page.sent.filter(isHistory).length === loads + 3)
+  expect(page.errors()).toEqual([])
+})
+
+test('layout lists one rect while maximized and four otherwise', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fourPaneInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  // sent at ready: every cell, in reading order, and the page's size
+  const atReady = layouts(page).at(-1)
+  expect(atReady?.cells.map((c) => c.id)).toEqual(['p0', 'p1', 'p2', 'p3'])
+  expect(atReady?.maximized).toBeNull()
+  expect(atReady?.viewport).toEqual({ w: window.innerWidth, h: window.innerHeight })
+  for (const c of atReady?.cells ?? []) {
+    expect(c).toEqual({
+      id: c.id,
+      x: expect.any(Number),
+      y: expect.any(Number),
+      w: expect.any(Number),
+      h: expect.any(Number),
+    })
+  }
+
+  page.push(GRID_TOPICS.command, { op: 'maximize', pane: 'p2' })
+  expect(layouts(page).at(-1)).toMatchObject({ cells: [{ id: 'p2' }], maximized: 'p2' })
+  page.push(GRID_TOPICS.command, { op: 'maximize', pane: null })
+  expect(
+    layouts(page)
+      .at(-1)
+      ?.cells.map((c) => c.id),
+  ).toEqual(['p0', 'p1', 'p2', 'p3'])
+  expect(layouts(page).at(-1)?.maximized).toBeNull()
+
+  // a resize of the WebView: the cells again, at their new places
+  const count = layouts(page).length
+  const p3 = page.cell('p3').element
+  jest
+    .spyOn(p3, 'getBoundingClientRect')
+    .mockReturnValue({ left: 480.4, top: 240.6, width: 479.5, height: 239, x: 0, y: 0 } as DOMRect)
+  window.dispatchEvent(new Event('resize'))
+  expect(layouts(page)).toHaveLength(count + 1)
+  expect(layouts(page).at(-1)?.cells.at(-1)).toEqual({ id: 'p3', x: 480, y: 241, w: 480, h: 239 })
+})
+
+test('a command for p9 changes nothing and reports once', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fourPaneInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  const before = page.events().length
+  const error = { v: 1, kind: 'event', name: 'error', message: 'There is no chart p9.', pane: 'p9' }
+  for (const command of [
+    { op: 'focus', pane: 'p9' },
+    { op: 'maximize', pane: 'p9' },
+    { op: 'zoom', pane: 'p9', dir: 1 },
+  ] as JSONValue[]) {
+    const n = page.events().length
+    page.push(GRID_TOPICS.command, command)
+    expect(page.events().slice(n)).toEqual([error])
+  }
+  expect(page.events()).toHaveLength(before + 3)
+  expect(page.grid().active().id).toBe('p1')
+  expect(page.grid().maximized()).toBeNull()
+  expect(page.cell('p1').widget.symbol()).toBe('INFY')
+  // a command the page does not run yet says so, with its pane
+  page.push(GRID_TOPICS.command, { op: 'pan', pane: 'p0', dir: 1 })
+  expect(page.events().at(-1)).toEqual({
+    v: 1,
+    kind: 'event',
+    name: 'error',
+    message: 'The pan command is not supported yet.',
+    pane: 'p0',
+  })
 })
 
 test('links go to native; errors and rejections in the page are reported', async () => {

@@ -80,3 +80,17 @@ test('grow={false} keeps scale 1 when focused; the 3 dp ring still shows (a pane
   expect(on.borderColor).toBe(tokens.dark.primary)
   expect(on.transform).toEqual([{ scale: 1 }])
 })
+
+test('onFocus hears each focus that arrives, and the ring still shows', async () => {
+  const onFocus = jest.fn()
+  await render(
+    <Focusable testID="f" onPress={() => {}} onFocus={onFocus}>
+      <Text>Go</Text>
+    </Focusable>,
+  )
+  await fireEvent(screen.getByTestId('f'), 'focus')
+  await fireEvent(screen.getByTestId('f'), 'blur')
+  await fireEvent(screen.getByTestId('f'), 'focus')
+  expect(onFocus).toHaveBeenCalledTimes(2)
+  expect(flat(screen.getByTestId('f')).borderColor).toBe(tokens.dark.primary)
+})

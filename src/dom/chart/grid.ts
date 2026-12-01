@@ -11,10 +11,16 @@
 //    instruments;
 // 3. ready, once every pane's first load has settled, its candles are painted, and the policy is
 //    seen to be in force: every pane's state, what was left out with its pane, and the catalog.
+//
+// Then native drives it (task 7): `active` when the active pane changes, and `layout` (each
+// visible cell's rectangle, for native's focus overlays) after the grid's own layout events, a
+// resize and ready. A pane not shown (another one maximized, or the chart screen off) gives up its
+// live subscription and its polls.
 import { type DataFeed, type OpenAlgoLiveDataFeed, registeredIndicators } from 'openalgo-charts'
 import { type ChartGrid, type ChartGridCell, createChartGrid } from 'openalgo-charts/widget'
 import {
   type CalendarSpecJson,
+  type CellRect,
   type ChartSetupInit,
   type DomEvent,
   GRID_TOPICS,
@@ -26,7 +32,7 @@ import type { DomClient } from '~/dom/web/client'
 import { probeCsp } from '~/dom/web/csp'
 import type { SessionCalendars } from './calendars'
 import { catalog, type PaneStatus, paneInfo } from './catalog'
-import { isGridCommand, runCommand } from './commands'
+import { type CommandPage, isGridCommand, runCommand } from './commands'
 import { createChartFeeds } from './feeds'
 import { gridOptions } from './gridOptions'
 import { createFacts, registerScripts } from './openscript'
@@ -81,6 +87,15 @@ function isGridInit(x: unknown): x is GridInit {
   )
 }
 
+/** A place or size in whole CSS pixels, never below 0 (the bridge's schema). */
+const px = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0)
+
+/** A cell's rectangle on the page, in its CSS pixels. */
+function rectOf(cell: ChartGridCell): CellRect {
+  const r = cell.element.getBoundingClientRect()
+  return { id: cell.id, x: px(r.left), y: px(r.top), w: px(r.width), h: px(r.height) }
+}
+
 /** Two frames: the first paints the candles, the second runs after that paint. */
 const twoFrames = () =>
   new Promise<void>((resolve) =>
@@ -126,9 +141,13 @@ export function openGridPage(
   // Whether the page last had each pane on (its controller shown, its live feed on).
   const paneOn = new Map<string, boolean>()
   let ready = false
-  // Each pane's load, by pane id, and the listeners on each pane's chart.
+  // Each pane's load, by pane id, and the listener on each pane's chart.
   const statuses = new Map<string, PaneStatus>()
-  const cellOffs: Array<() => void> = []
+  const cellOffs = new Map<string, () => void>()
+  // The grid's own listeners.
+  const gridOffs: Array<() => void> = []
+  // The page's live panes put right once the widgets have followed the document's visibility.
+  let liveTimer: ReturnType<typeof setTimeout> | null = null
   // The first load could not be built: the one error that ends the page (a window error does not).
   const fail = (e: unknown) =>
     send({ v: 1, kind: 'event', name: 'error', message: messageOf(e), load: true })
@@ -165,41 +184,73 @@ export function openGridPage(
    * native has the chart screen off, the page, not the document, decides: the event is kept from
    * the widgets, so the app coming back from the background with Settings on top sends no request
    * native would hold until it timed out. While the screen shows, the widgets handle it, and the
-   * page puts back what it has off (a pane hidden behind a maximized one) once they have.
+   * page puts back what it has off (a pane hidden behind a maximized one) once they have: in a
+   * task of its own, since a browser runs a microtask queued here before the document's
+   * listeners, the widgets', run at all.
    */
   const onVisibility = (e: Event) => {
     if (!visible && grid !== null) e.stopImmediatePropagation()
-    queueMicrotask(applyLive)
+    if (liveTimer !== null) return
+    liveTimer = setTimeout(() => {
+      liveTimer = null
+      applyLive()
+    }, 0)
   }
   // On the window in the capture phase: before any listener on the document, the widgets' included.
   window.addEventListener('visibilitychange', onVisibility, true)
 
-  /** Every pane's first load, settled: each pane ready, empty or in error with its message. */
+  /**
+   * A pane's loads, from its chart's data events: settled once its first load has (ready, empty
+   * or in error with its message). After ready, a pane whose load changed says so.
+   */
+  function watch(cell: ChartGridCell): Promise<void> {
+    cellOffs.get(cell.id)?.()
+    return new Promise<void>((resolve) => {
+      const off = cell.widget.on('data', (e) => {
+        const next: PaneStatus =
+          e.error !== undefined || 'error' in e
+            ? { status: 'error', message: e.error ?? 'The chart could not load this instrument.' }
+            : { status: e.bars > 0 ? 'ready' : 'empty' }
+        const was = statuses.get(cell.id)
+        statuses.set(cell.id, next)
+        resolve()
+        if (ready && (was?.status !== next.status || was.message !== next.message)) {
+          send({ v: 1, kind: 'event', name: 'pane', pane: paneInfo(cell, next) })
+        }
+      })
+      cellOffs.set(cell.id, off)
+    })
+  }
+
+  /** Every pane's first load, settled. */
   function firstLoads(g: ChartGrid): Promise<void> {
-    return Promise.all(
-      g.cells().map(
-        (cell) =>
-          new Promise<void>((resolve) => {
-            const off = cell.widget.on('data', (e) => {
-              const next: PaneStatus =
-                e.error !== undefined || 'error' in e
-                  ? {
-                      status: 'error',
-                      message: e.error ?? 'The chart could not load this instrument.',
-                    }
-                  : { status: e.bars > 0 ? 'ready' : 'empty' }
-              const was = statuses.get(cell.id)
-              statuses.set(cell.id, next)
-              resolve()
-              // after ready, a pane whose load changed says so
-              if (ready && (was?.status !== next.status || was.message !== next.message)) {
-                send({ v: 1, kind: 'event', name: 'pane', pane: paneInfo(cell, next) })
-              }
-            })
-            cellOffs.push(off)
-          }),
-      ),
-    ).then(ignore)
+    return Promise.all(g.cells().map(watch)).then(ignore)
+  }
+
+  /** The cells native's overlays sit on: every one, or the maximized one alone. */
+  function sendLayout() {
+    const g = grid
+    if (g === null || g.isDestroyed || disposed) return
+    const maxed = g.maximized()
+    send({
+      v: 1,
+      kind: 'event',
+      name: 'layout',
+      cells: g
+        .cells()
+        .filter((cell) => maxed === null || cell.id === maxed)
+        .map(rectOf),
+      maximized: maxed,
+      viewport: { w: px(window.innerWidth), h: px(window.innerHeight) },
+    })
+  }
+  const onResize = () => sendLayout()
+  window.addEventListener('resize', onResize)
+
+  /** Native's side of a command. */
+  const commandPage: CommandPage = {
+    grid: () => grid,
+    stillActive: (id) => send({ v: 1, kind: 'event', name: 'active', id }),
   }
 
   /** The trader's OpenScript studies; custom JavaScript indicators never run on the TV. */
@@ -234,6 +285,22 @@ export function openGridPage(
       filtered.workspace === null ? options : { ...options, symbol: undefined },
     )
     grid = g
+    gridOffs.push(
+      g.on('active', ({ id }) => {
+        send({ v: 1, kind: 'event', name: 'active', id })
+        // Another pane maximized in place of the one that was: the grid shows the active pane
+        // alone and says only that the active pane changed.
+        if (g.maximized() !== null) {
+          applyLive()
+          sendLayout()
+        }
+      }),
+      // A maximize, a restore or the web's workspace: which panes run, and where the cells are now.
+      g.on('layout', () => {
+        applyLive()
+        sendLayout()
+      }),
+    )
     if (filtered.workspace !== null) {
       const custom = (id: string) =>
         (setup !== null && Object.hasOwn(setup.customIds, id)) || id.startsWith('openscript:')
@@ -271,6 +338,8 @@ export function openGridPage(
     }
     ready = true
     send({ v: 1, kind: 'event', name: 'ready', info })
+    // the cells as the painted page has them
+    sendLayout()
   }
 
   function setCalendars(next: Record<string, CalendarSpecJson>) {
@@ -321,14 +390,14 @@ export function openGridPage(
     client.onPush(GRID_TOPICS.redraw, redraw),
     client.onPush(GRID_TOPICS.command, (p) => {
       if (!isGridCommand(p)) throw new Error('openalgo-tv: grid.command is not a GridCommand')
-      const r = runCommand({ grid: () => grid }, p)
+      const r = runCommand(commandPage, p)
       if (!r.ok) {
         send({
           v: 1,
           kind: 'event',
           name: 'error',
           message: messageOf(r.reason ?? 'The chart could not do that.'),
-          ...(p.pane === null ? {} : { pane: p.pane }),
+          ...(r.pane === undefined ? {} : { pane: r.pane }),
         })
       }
     }),
@@ -341,8 +410,12 @@ export function openGridPage(
     dispose() {
       disposed = true
       window.removeEventListener('visibilitychange', onVisibility, true)
+      window.removeEventListener('resize', onResize)
+      if (liveTimer !== null) clearTimeout(liveTimer)
       for (const off of offs) off()
-      for (const off of cellOffs.splice(0)) off()
+      for (const off of gridOffs.splice(0)) off()
+      for (const off of cellOffs.values()) off()
+      cellOffs.clear()
       grid?.destroy()
       feeds?.close()
       live?.close()

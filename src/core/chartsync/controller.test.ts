@@ -12,6 +12,7 @@ import type { XhrLike } from '~/core/http/conditional'
 import { ApiError } from '~/core/http/errors'
 import { clearLogs, getLogLines } from '~/core/log/logger'
 import fixture from '../../../test/fixtures/chartSync/state-reply.json'
+import grid8 from '../../../test/fixtures/chartSync/state-reply-grid8.json'
 import { memoryKV } from '../../../test/helpers/memoryKV'
 import { FETCH_IDLE_MS, LONG_BACKGROUND_MS, OPEN_WAIT_MS, TV_MAX_PANES } from './contract'
 import { createChartSyncController, NO_SCOPE_MESSAGE } from './controller'
@@ -338,7 +339,8 @@ describe('when it syncs (design 5)', () => {
           { file: 'oi_feed.js', reason: 'contains_credential', credential: 'api_key' },
         ],
         panesOnWeb: 2,
-        panesShown: Math.min(2, TV_MAX_PANES),
+        // the shared example's two panes fit the grid of four
+        panesShown: 2,
       },
       epoch: 1,
     })
@@ -354,6 +356,20 @@ describe('when it syncs (design 5)', () => {
     )
     expect(s.files.data.get(`cache/chart-sync/${PID}/modules/${RSI_SHA}`)).toBe(RSI)
     expect(s.files.data.has(`cache/chart-sync/${PID}/modules/${VWAP_SHA}`)).toBe(false)
+  })
+
+  test('grid8 at the cap of four: the report says 4 of 8, and prepareGrid answers p0..p3 on a 2x2 grid', async () => {
+    expect(TV_MAX_PANES).toBe(4)
+    const server = new FakeServer()
+    server.doc = clone(grid8.data)
+    const s = setup({ server })
+    await cold(s)
+    expect(s.c.getState().report).toMatchObject({ panesOnWeb: 8, panesShown: 4 })
+    const prepared = await s.c.prepareGrid()
+    const ws = prepared?.grid.workspace as { panes: { id: string }[]; layout: { preset?: string } }
+    expect(ws.panes.map((p) => p.id)).toEqual(['p0', 'p1', 'p2', 'p3'])
+    expect(ws.layout.preset).toBe('2x2')
+    expect(prepared?.grid).toEqual(gridOf(grid8.data))
   })
 
   test('the manifest OpenAlgo 2.0.3.7 sends a device: no indicator, vwap_bands skipped, chart sync on', async () => {

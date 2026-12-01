@@ -69,8 +69,8 @@ test('the numbers the TV shares agree with each other', () => {
   expect(new Set(DROPPED_REASONS).size).toBe(DROPPED_REASONS.length)
 })
 
-test('the grid shows one pane until the memory measurement raises the cap (Global Constraints)', () => {
-  expect(TV_MAX_PANES).toBe(1)
+test('the grid shows up to four panes, provisionally until the TV measures them (Global Constraints, ruling M2-R4)', () => {
+  expect(TV_MAX_PANES).toBe(4)
 })
 
 test('without a provider the seams answer null, so the grid opens on its fallback', async () => {

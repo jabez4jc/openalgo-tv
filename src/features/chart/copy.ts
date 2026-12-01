@@ -12,6 +12,9 @@ export const GONE_COPY = 'The chart was closed to free memory.'
 export const CHART_COPY = {
   reload: 'Reload',
   settings: 'Settings',
+  /** A web layout larger than the grid's cap (TV design 7). */
+  capped: (shown: number, total: number) =>
+    `Showing ${shown} of the ${total} charts in your OpenAlgo web layout`,
   loading: 'Loading the chart…',
   synced: 'Chart setup comes from OpenAlgo web',
   syncedAsOf: (ms: number) =>

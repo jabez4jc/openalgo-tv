@@ -15,6 +15,7 @@ import {
 } from '~/core/services/services'
 import type { DomHostProps } from '~/dom/bridge/DomHost'
 import {
+  type CellRect,
   DOM_WS_URL,
   type DomEvent,
   type DomReply,
@@ -30,6 +31,7 @@ import { DEFAULT_CALENDARS, DEFAULT_TIMINGS, IST_OFFSET_MS } from '~/market/char
 import { FALLBACK_INTERVALS } from '~/market/chart/intervals'
 import { tokens } from '~/ui/tokens'
 import fixture from '../../../test/fixtures/chartSync/state-reply.json'
+import grid8 from '../../../test/fixtures/chartSync/state-reply-grid8.json'
 import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
 import {
   type FakeChartSync,
@@ -687,6 +689,141 @@ describe('the screen in front', () => {
     expect(pushes(GRID_TOPICS.visible)).toEqual([false, true])
     expect(pushes(GRID_TOPICS.redraw)).toEqual([null])
     expect(history.reply?.status).toBe(200)
+  })
+})
+
+describe('the grid of four (task 7)', () => {
+  const FOUR = (['NIFTY', 'INFY', 'BANKNIFTY', 'RELIANCE'] as const).map((symbol, i) => ({
+    ...PANE,
+    id: `p${i}`,
+    symbol,
+    exchange: i === 0 || i === 2 ? 'NSE_INDEX' : 'NSE',
+  }))
+  /** The page's cells in its own CSS pixels: a 2x2 grid on a page twice the host's size. */
+  const VIEWPORT = { w: 1728, h: 884 }
+  const CELLS: CellRect[] = [
+    { id: 'p0', x: 0, y: 0, w: 862, h: 440 },
+    { id: 'p1', x: 866, y: 0, w: 862, h: 440 },
+    { id: 'p2', x: 0, y: 444, w: 862, h: 440 },
+    { id: 'p3', x: 866, y: 444, w: 862, h: 440 },
+  ]
+  const styleOf = (id: string) =>
+    Object.assign({}, ...[screen.getByTestId(id).props.style].flat(9)) as Record<string, unknown>
+  /** The host lays the chart area out at 864 x 442 dp. */
+  const hostLaidOut = () =>
+    fireEvent(screen.getByTestId('chart-area'), 'layout', {
+      nativeEvent: { layout: { x: 0, y: 0, width: 864, height: 442 } },
+    })
+  const commands = () => pushes(GRID_TOPICS.command)
+
+  test("a layout event places four overlays at the scaled rects; the active pane's is preferred", async () => {
+    await setup()
+    await open()
+    await load()
+    await ready({ ...READY, panes: FOUR, active: 'p1' })
+    await hostLaidOut()
+    // no cell reported yet: one overlay over the whole chart holds the focus
+    expect(screen.getByTestId('pane-overlay').props.hasTVPreferredFocus).toBe(true)
+    await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
+    expect(screen.queryByTestId('pane-overlay')).toBeNull()
+    expect(
+      ['p0', 'p1', 'p2', 'p3'].map((id) => {
+        const s = styleOf(`pane-overlay-${id}`)
+        return [id, s.position, s.left, s.top, s.width, s.height]
+      }),
+    ).toEqual([
+      ['p0', 'absolute', 0, 0, 431, 220],
+      ['p1', 'absolute', 433, 0, 431, 220],
+      ['p2', 'absolute', 0, 222, 431, 220],
+      ['p3', 'absolute', 433, 222, 431, 220],
+    ])
+    expect(
+      ['p0', 'p1', 'p2', 'p3'].map(
+        (id) => screen.getByTestId(`pane-overlay-${id}`).props.hasTVPreferredFocus,
+      ),
+    ).toEqual([false, true, false, false])
+    // focused, an overlay keeps its size: the ring stays on the cell's edge
+    await fireEvent(screen.getByTestId('pane-overlay-p2'), 'focus')
+    expect(styleOf('pane-overlay-p2').transform).toEqual([{ scale: 1 }])
+    expect(styleOf('pane-overlay-p2').borderWidth).toBe(3)
+
+    // p1 maximized: one overlay, over the whole host
+    await event({
+      name: 'layout',
+      cells: [{ id: 'p1', x: 0, y: 0, w: 1728, h: 884 }],
+      maximized: 'p1',
+      viewport: VIEWPORT,
+    })
+    expect(screen.queryAllByTestId(/^pane-overlay-/).map((n) => n.props.testID)).toEqual([
+      'pane-overlay-p1',
+    ])
+    expect(styleOf('pane-overlay-p1')).toMatchObject({ left: 0, top: 0, width: 864, height: 442 })
+    expect(useGridStore.getState().maximized).toBe('p1')
+  })
+
+  test("focusing p3's overlay posts focus p3 once", async () => {
+    await setup()
+    await open()
+    await load()
+    await ready({ ...READY, panes: FOUR, active: 'p1' })
+    await hostLaidOut()
+    await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
+    expect(commands()).toEqual([])
+    await fireEvent(screen.getByTestId('pane-overlay-p3'), 'focus')
+    await fireEvent(screen.getByTestId('pane-overlay-p3'), 'blur')
+    await fireEvent(screen.getByTestId('pane-overlay-p3'), 'focus')
+    await settle()
+    expect(commands()).toEqual([{ op: 'focus', pane: 'p3' }])
+    // the page says p3 is active; focus on the pane already active posts nothing
+    await event({ name: 'active', id: 'p3' })
+    expect(screen.getByTestId('pane-overlay-p3').props.hasTVPreferredFocus).toBe(true)
+    await fireEvent(screen.getByTestId('pane-overlay-p3'), 'focus')
+    await fireEvent(screen.getByTestId('pane-overlay-p0'), 'focus')
+    await settle()
+    expect(commands()).toEqual([
+      { op: 'focus', pane: 'p3' },
+      { op: 'focus', pane: 'p0' },
+    ])
+    // the top bar names the active pane
+    await event({ name: 'active', id: 'p0' })
+    expect(text('chart-pane-line')).toBe('NIFTY · 5m · Candles')
+  })
+
+  test("with grid8 the top bar says 'Showing 4 of the 8 charts in your OpenAlgo web layout'", async () => {
+    const projected = projectGrid(ChartSetupSchema.parse(grid8.data), TV_MAX_PANES)
+    expect(TV_MAX_PANES).toBe(4)
+    expect(projected.report).toMatchObject({ panesOnWeb: 8, panesShown: 4 })
+    chartSync = fakeChartSync({
+      epoch: 1,
+      report: { drawingsLeftOnWeb: 2, skippedModules: [], panesOnWeb: 8, panesShown: 4 },
+    })
+    chartSync.answer = fakePrepared(projected, 1)
+    await setup()
+    await open()
+    expect(text('chart-capped-line')).toBe('Showing 4 of the 8 charts in your OpenAlgo web layout')
+    expect(textOf(screen.getByTestId('chart-top-bar'))).toContain(
+      'Showing 4 of the 8 charts in your OpenAlgo web layout',
+    )
+    await load()
+    // the page gets the four panes the projection kept
+    const [init] = pushes(GRID_TOPICS.init) as GridInit[]
+    expect(((init?.workspace?.panes ?? []) as { id: string }[]).map((p) => p.id)).toEqual([
+      'p0',
+      'p1',
+      'p2',
+      'p3',
+    ])
+  })
+
+  test('a web layout that fits says nothing of the cap', async () => {
+    chartSync = fakeChartSync({
+      epoch: 1,
+      report: { drawingsLeftOnWeb: 0, skippedModules: [], panesOnWeb: 2, panesShown: 2 },
+    })
+    chartSync.answer = fakePrepared(GRID, 1)
+    await setup()
+    await open()
+    expect(screen.queryByTestId('chart-capped-line')).toBeNull()
   })
 })
 

@@ -4,6 +4,7 @@
 // stay on the web.
 import fixture from '../../../test/fixtures/chartSync/state-reply.json'
 import grid8 from '../../../test/fixtures/chartSync/state-reply-grid8.json'
+import { TV_MAX_PANES } from './contract'
 import { capLayout, instrumentKey, projectGrid, widgetInstrumentKey } from './projectGrid'
 import { type ChartSetup, ChartSetupSchema } from './schemas'
 
@@ -169,6 +170,15 @@ describe('a web layout larger than the cap (Review Focus 1)', () => {
     expect(paneOf(p, 'p2').chart.drawings).toEqual(GRID8.drawings[WS].p2['NSE_INDEX:BANKNIFTY'])
     // a pane with no drawings has none
     expect(paneOf(p, 'p3').chart).not.toHaveProperty('drawings')
+  })
+
+  test("at the TV's cap (four) the shared example fits and grid8 shows four of eight", () => {
+    expect(TV_MAX_PANES).toBe(4)
+    expect(projectGrid(parse(SHARED), TV_MAX_PANES)).toEqual(projectGrid(parse(SHARED), 4))
+    expect(projectGrid(parse(SHARED), TV_MAX_PANES).report.panesShown).toBe(2)
+    const p = projectGrid(parse(GRID8), TV_MAX_PANES)
+    expect(panesOf(p).map((x) => x.id)).toEqual(['p0', 'p1', 'p2', 'p3'])
+    expect(p.report).toMatchObject({ panesOnWeb: 8, panesShown: 4 })
   })
 
   test('cap 1 keeps p0 alone on 1x1', () => {

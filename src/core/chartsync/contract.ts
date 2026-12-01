@@ -38,9 +38,10 @@ export const MODULES_MAX_PER_KIND = 64
 export const MODULE_FETCHES_AT_ONCE = 4
 /**
  * The most panes the TV's grid shows (design 6.3): the web layout's first ones in reading order,
- * the rest left on the web. 1 until the memory measurement of milestone 2's task 7.
+ * the rest left on the web. 4 provisionally (ruling M2-R4) until the owner's TV measures four
+ * panes against design 6.3's rule; a measurement over the limit lowers it here.
  */
-export const TV_MAX_PANES = 1
+export const TV_MAX_PANES = 4
 
 export type ModuleKind = 'indicator' | 'openscript'
 

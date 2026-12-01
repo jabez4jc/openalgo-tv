@@ -131,8 +131,10 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   interval, chart type, studies and drawings from the web. Larger web grids (six, eight) show their first four panes and
   say so (section 6.3).
 - **The top bar** (44 dp) reads, for the focused pane:
-  `NIFTY · 5m · Candles | Chart setup comes from OpenAlgo web | Watchlist | Option chain | Search | Settings`.
-  Watchlist and Option chain are not shown until Milestone 3 builds them, so there are no disabled items.
+  `NIFTY · 5m · Candles | Chart setup comes from OpenAlgo web | Layout | Watchlist | Option chain | Search | Settings`.
+  Watchlist and Option chain are not shown until Milestone 3 builds them, and Search until Milestone 2's task 9, so
+  there are no disabled items. Under the sync line, a web layout larger than the grid cap says how much of it shows:
+  "Showing 4 of the 8 charts in your OpenAlgo web layout" (while the web layout, not one the TV picked, is on screen).
 - **The Layout picker** (owner, 2026-11-30): a Layout item in the top bar offers `web` (the web layout, the default),
   `1x1`, `2 side by side` (1 row, 2 columns), `2 stacked` (2 rows, 1 column), `1 + 2` (one large pane left, two stacked
   right) and `2x2`, never more than the grid cap (section 6.3). A picked layout is a TV change: it lasts until the app
@@ -244,8 +246,9 @@ The WebView never takes D-pad focus on its own: it is patched non-focusable. Nat
 
 ### 6.3 Performance
 
-The grid is capped at `TV_MAX_PANES` live panes on TV (Claude's call). The cap is one constant: 1 until the measurement
-below, then 4 if it passes. Panes past the cap are never built. Panes share one bar cache and one bridge.
+The grid is capped at `TV_MAX_PANES` live panes on TV (Claude's call). The cap is one constant: 4 since Milestone 2's
+task 7, provisionally until the measurement below (ruling M2-R4), which keeps it, lowers it or, with the owner, raises
+it. Panes past the cap are never built. Panes share one bar cache and one bridge.
 
 **What each pane does when it is not shown** (Claude's call):
 
@@ -264,7 +267,10 @@ panes, with one pane maximized, and after a 30-minute soak.
 - It drops to **2** if memory is over **550 MB** or anything is killed.
 - It may rise to **6** only after 4 panes measure at or under **300 MB** and the owner agrees.
 
-**Measured:**
+**Measured:** pending. Task 7 (2026-12-01) built the grid of four with `TV_MAX_PANES = 4` provisionally: the owner's TV
+was not available, so no figure is recorded yet. The measurement (1 pane through a single-pane web layout; 4 panes
+after 2 minutes; one pane maximized; every 10 minutes for 30 minutes in market hours, with `scripts/tv-check.mjs mem`)
+runs at the owner's next TV session, and its figures and the rule's outcome are written here.
 
 ## 7. Chart sync (one way)
 
