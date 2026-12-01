@@ -2,10 +2,18 @@
 // Review Focus 3): with `everyMs`, a row re-renders at most once per window, with a trailing render
 // that shows the last value, and a parent re-render neither resets the window nor drops it.
 import { act, render } from '@testing-library/react-native'
-import { useEffect } from 'react'
+import { Profiler, useEffect } from 'react'
 import { Text } from 'react-native'
+import { createQuoteTicker } from './ticker'
 import { createTickStore } from './tickStore'
-import { TickStoreContext, useDepth, useFeedStale, useQuote, useQuoteFrom } from './useQuote'
+import {
+  QuoteTickerContext,
+  TickStoreContext,
+  useDepth,
+  useFeedStale,
+  useQuote,
+  useQuoteFrom,
+} from './useQuote'
 
 // Unmounting starts the store's eviction timer; fake timers keep it from holding jest open.
 beforeEach(() => jest.useFakeTimers())
@@ -242,5 +250,110 @@ describe('with everyMs (the TV, at most four renders a second)', () => {
       await advance(10)
     }
     expect(commits.map((c) => c.ltp)).toEqual(['none', 1, 2, 3, 4])
+  })
+})
+
+// --- Carried from tasks 3a to 3c's review into task 4 ----------------------------------------------
+
+/** A tile of its own key under the screen's ticker; `seen` gets each commit's key and value. */
+function Keyed250(props: { store: ReturnType<typeof createTickStore>; k: string; seen: string[] }) {
+  const q = useQuoteFrom(props.store, props.k, true, 250)
+  useEffect(() => {
+    props.seen.push(`${props.k}=${q?.ltp ?? 'none'}`)
+  })
+  return null
+}
+
+describe('the throttle on a monotonic clock, and one ticker per screen (Milestone 3, task 4)', () => {
+  beforeEach(() => jest.useFakeTimers({ now: NOW }))
+
+  test("a wall clock set back a minute between two ticks does not freeze a throttled tile: the second shows at the window's end", async () => {
+    const store = syncStore()
+    const commits: Commit[] = []
+    await render(<Tile store={store} everyMs={250} label="a" commits={commits} />)
+    await advance(1_000)
+    await tick(store, 1)
+    expect(commits.at(-1)?.ltp).toBe(1)
+    await advance(50)
+    // the TV's clock is corrected backwards (NTP) while the window is open
+    jest.setSystemTime(Date.now() - 60_000)
+    const corrected = Date.now()
+    await tick(store, 2)
+    await advance(199)
+    expect(commits.at(-1)?.ltp).toBe(1)
+    await advance(1)
+    expect(commits.at(-1)).toEqual({ at: corrected + 200, ltp: 2, label: 'a' })
+  })
+
+  test('under one screen ticker, three tiles ticking at their own moments commit together, once per 250 ms window, and each shows its last tick within 250 ms', async () => {
+    const store = syncStore()
+    const ticker = createQuoteTicker(250)
+    const commits: number[] = []
+    const seen: string[] = []
+    await render(
+      <QuoteTickerContext.Provider value={ticker}>
+        <Profiler id="screen" onRender={() => commits.push(Date.now())}>
+          <Keyed250 store={store} k="NSE:A" seen={seen} />
+          <Keyed250 store={store} k="NSE:B" seen={seen} />
+          <Keyed250 store={store} k="NSE:C" seen={seen} />
+        </Profiler>
+      </QuoteTickerContext.Provider>,
+    )
+    await advance(1_000)
+    commits.length = 0
+    seen.length = 0
+    const start = Date.now()
+    const put = (k: string, ltp: number) =>
+      act(async () => {
+        store.put(k, { ltp }, 'ws')
+      })
+    // A, B and C each tick every 50 ms, 10 ms apart, for a second
+    for (let step = 0; step < 20; step++) {
+      await put('NSE:A', 100 + step)
+      await advance(10)
+      await put('NSE:B', 200 + step)
+      await advance(10)
+      await put('NSE:C', 300 + step)
+      await advance(30)
+    }
+    await advance(300)
+    // per tile, a 250 ms window would be one commit per tile per window: here it is one per window
+    expect(commits.length).toBeGreaterThan(1)
+    expect(commits.length).toBeLessThanOrEqual(6)
+    for (let i = 1; i < commits.length; i++) {
+      expect((commits[i] ?? 0) - (commits[i - 1] ?? 0)).toBeGreaterThanOrEqual(250)
+    }
+    // the first tick after a quiet moment shows at once
+    expect(commits[0]).toBe(start)
+    // and every tile ends on its last tick, within 250 ms of it (C's was at start + 970)
+    expect(seen.filter((x) => x.startsWith('NSE:A')).at(-1)).toBe('NSE:A=119')
+    expect(seen.filter((x) => x.startsWith('NSE:B')).at(-1)).toBe('NSE:B=219')
+    expect(seen.filter((x) => x.startsWith('NSE:C')).at(-1)).toBe('NSE:C=319')
+    expect((commits.at(-1) ?? 0) - (start + 970)).toBeLessThanOrEqual(250)
+  })
+
+  test("a tile that leaves while the screen's window is open is not told after it went", async () => {
+    const store = syncStore()
+    const ticker = createQuoteTicker(250)
+    const seen: string[] = []
+    const ui = (both: boolean) => (
+      <QuoteTickerContext.Provider value={ticker}>
+        <Keyed250 store={store} k="NSE:A" seen={seen} />
+        {both ? <Keyed250 store={store} k="NSE:B" seen={seen} /> : null}
+      </QuoteTickerContext.Provider>
+    )
+    const r = await render(ui(true))
+    await advance(1_000)
+    await act(async () => {
+      store.put('NSE:A', { ltp: 1 }, 'ws')
+    })
+    await advance(50)
+    await act(async () => {
+      store.put('NSE:B', { ltp: 2 }, 'ws')
+    })
+    await r.rerender(ui(false))
+    const at = seen.length
+    await advance(500)
+    expect(seen.slice(at)).toEqual([])
   })
 })

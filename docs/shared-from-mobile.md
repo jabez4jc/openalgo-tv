@@ -710,3 +710,40 @@ Written for the TV (not a copy):
 
 Not copied, on purpose: the rest of the phone's `src/features/optionchain/model.ts` (Task 7 takes what the TV's chain
 needs; the order ticket's `legTicket`, `ticketPrice` and `ticketCaption` are never copied).
+
+## The watchlist: the web's lists as live tiles (milestone 3, task 4)
+
+The watchlist screen, `/watchlist`: the web's lists as tabs and the shown list as live tiles, windowed a row at a time,
+each newly mounted row seeded by one `multiquotes` read, and OK opening a symbol in the chart's active pane. The seed
+is the phone's snapshot, cut to what the TV needs; the screen, its tiles and its tabs are written for the TV. The live
+hooks shared in task 3a gained a monotonic clock and a per-screen ticker (carried from tasks 3a to 3c's review); the
+phone needs neither, since its rows re-render at the tick store's frame rate with no throttle. For each path below,
+the tree at `77b8a83` is the same as at the v0.2.0 merge `c1963f7` and at mobile HEAD `f085058`.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/features/watchlist/api.ts` | `77b8a83` | `src/features/watchlist/seed.ts` | Partial copy (`useSeedQuotes`: the seed time taken before the request and `store.seed(k, multiquoteToPatch(r.data), at)` only), as `useSeedMounted(items, active)`: one read for the mounted keys not seeded since the screen came to the front; a read that fails leaves its keys unseeded, so their next mount reads again. Left out: the unknown-symbol set, the broker block and the instrument cache. |
+| `src/core/realtime/useQuote.ts` | `77b8a83` | `src/core/realtime/useQuote.ts` | (Copied in task 3a.) The throttle's window runs on a monotonic clock (`performance.now`), and `QuoteTickerContext`: under a screen's ticker the hook asks the ticker to tell it, so the screen's tiles commit together, once per window. |
+| `src/core/realtime/useQuote.test.tsx` | `77b8a83` | `src/core/realtime/useQuote.test.tsx` | Test changed: new cases for a wall clock set back during a window, three tiles under one ticker (one commit per 250 ms window), and a tile that leaves while the window is open. |
+
+Written for the TV (not a copy):
+
+- `src/features/watchlist/Tile.tsx` (the phone's `src/features/watchlist/components/WatchRow.tsx`): a tile of four
+  lines and the day's range bar, its edge in the day's colour, `memo`'d and holding its own mode-2 quote.
+- `src/features/watchlist/ListTabs.tsx` (the phone's `src/features/watchlist/components/ListTabs.tsx`): the web's lists
+  as dense pills in a focus guide whose destination is the shown list's tab, with Try again at the row's end.
+- `src/features/watchlist/WatchlistScreen.tsx` (the phone's `src/features/watchlist/screens/WatchlistScreen.tsx`): the
+  windowed tiles, the focus kept by `EXCHANGE:SYMBOL` through refreshes, the shown list following the rested tab.
+- `src/features/watchlist/model.ts`, `copy.ts`, `layout.ts` and their tests `model.test.ts`, `layout.test.ts` and
+  `watchlist.test.tsx`; `src/features/chart/pick.ts`, `index.ts` and `pick.test.ts` (`pickForChart`, the chart's one
+  export to other features); `src/ui/tv/box.ts`; `src/core/realtime/ticker.ts` and `ticker.test.ts`; the route
+  `src/app/(app)/watchlist.tsx`.
+- TV files changed: `src/ui/tv/WindowedRows.tsx` (a first row a shrunk list no longer reaches is clamped),
+  `src/ui/tv/TvButton.tsx` and `src/ui/tokens.ts` (the dense pill, `densePill`, and `selected`),
+  `src/market/chart/sources.ts` and `marketOpen.ts` (a calendar read that fell back to the defaults is asked for
+  again at the sources' retry), `test/helpers/textWidth.ts` (Roboto's `,`, `(`, `)`, `%`, `+` and `:`, from the same
+  Roboto 2.001047 file), and `scripts/no-orders.test.mjs` (`src/features/watchlist` scanned).
+
+Not copied, on purpose: the phone's edit controls, sheets, search-to-add bar and index strip
+(`src/features/watchlist/components/EditControls.tsx`, `ListSheets.tsx`, `SearchAddBar.tsx`, `IndexStrip.tsx` and
+`indexStrip.ts`), its group headers and row model (`GroupHeader.tsx`, `rows.ts`): the TV only shows the web's lists.

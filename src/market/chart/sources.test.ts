@@ -66,6 +66,7 @@ test('two get calls on one IST day send intervals once', async () => {
   expect(a.intervals).toEqual(['1s', '5s', '1m', '5m', '15m', '1h', 'D'])
   expect(b).toEqual(a)
   expect(a.calendars.MCX?.sessions).toEqual(['0900-2330:23456'])
+  expect(a.calendarsFallback).toBe(false)
 })
 
 test('calls that overlap share one read', async () => {
@@ -94,14 +95,18 @@ test('a failed market/timings gives the defaults and is read again after 300,000
   const sources = createChartSources(f.api)
   const a = await sources.get(T0, false)
   expect(a.calendars).toEqual(DEFAULT_CALENDARS)
+  // the answer says they are the defaults, so a screen that keeps them knows to ask again (task 4)
+  expect(a.calendarsFallback).toBe(true)
   expect(f.count('market/timings')).toBe(1)
   f.control.timings = 'ok'
   const b = await sources.get(T0 + 299_999, false)
   expect(f.count('market/timings')).toBe(1)
   expect(b.calendars).toEqual(DEFAULT_CALENDARS)
+  expect(b.calendarsFallback).toBe(true)
   const c = await sources.get(T0 + 300_000, false)
   expect(f.count('market/timings')).toBe(2)
   expect(c.calendars.MCX?.sessions).toEqual(['0900-2330:23456'])
+  expect(c.calendarsFallback).toBe(false)
   // the server's calendar holds for the rest of the day
   await sources.get(T0 + 3_600_000, false)
   expect(f.count('market/timings')).toBe(2)

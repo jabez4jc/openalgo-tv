@@ -4,12 +4,22 @@
 // useSyncExternalStore, which React re-subscribes on every render, so a parent re-render would end
 // a window early or drop its trailing render. Here the subscribe is memoised over
 // [store, key, active, everyMs], and the window's last notify time and its trailing timer are refs.
+// Milestone 3, task 4: the window runs on a monotonic clock (a wall clock set back never freezes a
+// tile), and under a screen's ticker (QuoteTickerContext) the screen's tiles are told together, one
+// commit per window, rather than each on its own trailing timer.
 import { createContext, useCallback, useContext, useRef, useSyncExternalStore } from 'react'
 import type { DepthBook, Quote } from './protocol'
+import { monotonicNow, type QuoteTicker } from './ticker'
 import type { TickStore } from './tickStore'
 
 /** Provided by the app shell with `services.store`. */
 export const TickStoreContext = createContext<TickStore | null>(null)
+
+/**
+ * A screen's ticker (the watchlist provides one): its throttled quotes are told of their ticks
+ * together, at most once per the ticker's window, which then stands for each hook's `everyMs`.
+ */
+export const QuoteTickerContext = createContext<QuoteTicker | null>(null)
 
 const useStore = (): TickStore => {
   const store = useContext(TickStoreContext)
@@ -23,7 +33,7 @@ const noopUnsubscribe = () => {}
  * One row re-renders only when its own key ticks, and only while `active`. An inactive hook
  * is not subscribed; when it turns active it resubscribes and re-reads, so it catches up.
  * With `everyMs` > 0 (the TV), no two of its re-renders are closer than `everyMs`, and a trailing
- * one shows the last value.
+ * one shows the last value; under a screen's ticker, the ticker's window does this for the screen.
  */
 export const useQuote = (key: string, active: boolean, everyMs = 0): Quote | undefined =>
   useQuoteFrom(useStore(), key, active, everyMs)
@@ -35,7 +45,8 @@ export const useQuoteFrom = (
   active: boolean,
   everyMs = 0,
 ): Quote | undefined => {
-  /** When React was last told of a change, for this hook. */
+  const ticker = useContext(QuoteTickerContext)
+  /** When React was last told of a change, for this hook (the monotonic clock). */
   const lastAt = useRef(Number.NEGATIVE_INFINITY)
   /** The trailing notify, while one waits. */
   const trailing = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -43,17 +54,24 @@ export const useQuoteFrom = (
     (notify: () => void) => {
       if (!active) return noopUnsubscribe
       if (everyMs <= 0) return store.subscribe(key, notify)
+      if (ticker !== null) {
+        const off = store.subscribe(key, () => ticker.schedule(notify))
+        return () => {
+          off()
+          ticker.cancel(notify)
+        }
+      }
       const unsubscribe = store.subscribe(key, () => {
         if (trailing.current !== null) return
-        const wait = lastAt.current + everyMs - Date.now()
+        const wait = lastAt.current + everyMs - monotonicNow()
         if (wait <= 0) {
-          lastAt.current = Date.now()
+          lastAt.current = monotonicNow()
           notify()
           return
         }
         trailing.current = setTimeout(() => {
           trailing.current = null
-          lastAt.current = Date.now()
+          lastAt.current = monotonicNow()
           notify()
         }, wait)
       })
@@ -63,7 +81,7 @@ export const useQuoteFrom = (
         trailing.current = null
       }
     },
-    [store, key, active, everyMs],
+    [store, key, active, everyMs, ticker],
   )
   const read = useCallback(() => store.get(key), [store, key])
   return useSyncExternalStore(subscribe, read)
