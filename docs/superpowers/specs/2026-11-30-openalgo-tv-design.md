@@ -345,7 +345,9 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
       name: 17 in openalgo-charts 2.7.5 with the indicator and transform tiers); Indicators (Add indicator: a group,
       then a study, the built-ins and the trader's OpenScript studies, never a custom JavaScript indicator; at its top
       a "Type to find" field, its first focus (task 11b, ruling M2-R23: Trend lists about 41 studies, Momentum about
-      30): typed with the TV keyboard, it finds studies by name in every group, whatever the case, in the groups'
+      30; task 11c: the field's box takes that focus, with no keyboard, and OK in it opens the TV keyboard, since
+      Android TV gives a panel's first focus only to a View, never to a text field; its edge at rest reads at 3 m):
+      typed with the TV keyboard, it finds studies by name in every group, whatever the case, in the groups'
       place, Down goes into them and OK adds one, words that find nothing say "No indicators match <words>", and Back
       closes the keyboard, then the panel; its hint "Type to find · Down: results" (with nothing typed "Down: groups",
       with nothing found "Back: go back"); in any of the menu's lists Page Up and Page Down, the channel keys where
@@ -396,10 +398,12 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   inside has a thicker ring in an accent blue, so entering it shows.
 - Changes made on the TV stay on the TV across app opens until Sync now (rulings M2-R12, M2-R13, task 11b; section
   5.3.1). The phone differs: its changes last until the app is opened again.
-- **Where a picked symbol opens** (Claude's call): there is one chart surface, the layout. Select on a watchlist row
-  or an option leg puts that symbol into the **active pane** (the pane last focused; the first pane before any focus),
-  switches to Chart and maximizes that pane. Back restores the grid with the new symbol in place. One WebView, so a
-  2 GB device never holds two chart pages.
+- **Where a picked symbol opens** (Claude's call; ruling M2-R22, task 11c): there is one chart surface, the layout.
+  Select on a watchlist row or an option leg puts that symbol into the **active pane** (the pane last focused; the
+  first pane before any focus) and switches to Chart. In a layout of more than one pane the grid stays as it was and
+  the focus goes to that pane, in the grid, as a symbol search pick does since task 11b (the owner sets up a 2 x 2
+  with the remote and stays in the grid; this line said the pick maximized the pane until task 11c); in a 1 x 1
+  layout that one pane shows it, as before. One WebView, so a 2 GB device never holds two chart pages.
 
 ### 5.3.1 A TV left on all day, and the TV's own changes (Claude's call; owner 2026-12-01)
 

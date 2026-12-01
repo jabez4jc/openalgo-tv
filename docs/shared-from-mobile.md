@@ -628,6 +628,22 @@ the phone needs none of these changes: it shows one chart with the widget's own 
   (the entered pane is its own overlay, trapped with `nextFocus*` on itself, so the focus never leaves it),
   `Focusable.tsx` (`nextFocusDown`, `nextFocusLeft`, `nextFocusRight`), `ChartScreen.tsx` (a pick keeps the grid),
   `PaneMenu.tsx` and `copy.ts` (Type to find, Page Up and Page Down), `remote.ts` (the channel keys).
+- Fix round 1 (TV-only; no shared file changed, the phone needs none of it): `src/dom/chart/grid.ts` keeps each pane
+  off screen under an id no pane on screen or other kept pane has (the grid names a layout's new cells past the ids on
+  screen only), `layouts.ts` (`webArrangement`) keeps a pane whose id another has under an id of its own instead of
+  dropping it, and `PaneMenu.tsx` makes no row the preferred one while Type to find has the focus.
+
+## Task 11c: Add indicator opens with the focus in Type to find
+
+From the owner's TV on 2026-12-02 (build 215d7b6): Add indicator opened with the focus on the top bar's symbol.
+TV-only; no shared file changed, and the phone needs none of it (it has no pane menu and no remote focus).
+
+- `src/ui/tv/TvTextField.tsx` (TV-only): `framed`, a field whose box (a View) takes the D-pad focus and the
+  preferred focus, and whose TextInput OK gives the focus to (the TV keyboard). react-native-tvos 0.88.1 applies
+  `hasTVPreferredFocus` only to a View, so a TextInput marked preferred took nothing as the panel changed. The box's
+  edge at rest is the muted foreground, which reads at 3 m on the pane menu's card.
+- `src/features/chart/PaneMenu.tsx` (TV-only): the Type to find field is framed; header comments say what the focus
+  does as a panel changes.
 
 ## The web's watchlists reach the TV (milestone 3, task 2)
 

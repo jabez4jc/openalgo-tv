@@ -271,6 +271,53 @@ describe("webArrangement: Web layout keeps the TV's chart choices (task 11b; des
     expect((linked.workspace.panes as P[]).every((x) => x.linkGroup === undefined)).toBe(true)
   })
 
+  test("a pane kept off screen whose id a pane on screen has is kept, with an id of its own (fix round 1, finding 1: the owner's MCX 2 x 2, SILVER focused, 1 x 1, 2 side by side)", () => {
+    // The grid named the new cell p2 and brought CRUDEOIL (p0's) back into it: GOLD, still off
+    // screen, kept its own p2.
+    const gold = {
+      ...p('p2', 'GOLD05FEB27FUT', 'MCX'),
+      chartType: 'line',
+      chart: { indicators: [{ indicatorId: 'supertrend' }, { indicatorId: 'rsi' }] },
+    }
+    const tv = ws(
+      1,
+      2,
+      [p('p1', 'SILVER05MAR27FUT', 'MCX'), p('p2', 'CRUDEOIL18DEC26FUT', 'MCX')],
+      {
+        activePaneId: 'p1',
+      },
+    )
+    const hidden = [gold, p('p3', 'NATURALGAS26DEC26FUT', 'MCX')]
+    const web = ws(2, 2, [
+      p('p0', 'NIFTY29DEC26FUT', 'NFO'),
+      p('p1', 'BANKNIFTY', 'NSE_INDEX'),
+      p('p2', 'GOLD05FEB27FUT', 'MCX'),
+      p('p3', 'SENSEX', 'BSE_INDEX'),
+    ])
+    const out = webArrangement({ workspace: tv, hidden }, web)
+    const panes = out.workspace.panes as Array<P & Record<string, unknown>>
+    // all four of the TV's panes, in its order, GOLD as the TV has it (not the web's)
+    expect(panes.map((x) => x.symbol)).toEqual([
+      'SILVER05MAR27FUT',
+      'CRUDEOIL18DEC26FUT',
+      'GOLD05FEB27FUT',
+      'NATURALGAS26DEC26FUT',
+    ])
+    expect(panes[2]).toMatchObject({ chartType: 'line', chart: gold.chart })
+    // the panes on screen keep their ids; every id is its own, and the slots name them
+    expect(panes.slice(0, 2).map((x) => x.id)).toEqual(['p1', 'p2'])
+    expect(new Set(panes.map((x) => x.id)).size).toBe(4)
+    expect(slotsOf(out.workspace).map((s) => s[0])).toEqual(panes.map((x) => x.id))
+    expect(out.workspace.activePaneId).toBe('p1')
+    expect(out.hidden).toEqual([])
+    // a web layout with fewer slots keeps GOLD off screen, under an id no other pane has
+    const two = webArrangement({ workspace: tv, hidden }, ws(1, 2, web.panes.slice(0, 2)))
+    const all = [...(two.workspace.panes as P[]), ...(two.hidden as P[])]
+    expect(all.map((x) => x.symbol)).toEqual(panes.map((x) => x.symbol))
+    expect(new Set(all.map((x) => x.id)).size).toBe(4)
+    expect(two.hidden[0]).toMatchObject({ symbol: 'GOLD05FEB27FUT', chartType: 'line' })
+  })
+
   test("no web layout (nothing saved on the web): one pane, the TV's first", () => {
     const tv = ws(1, 2, [p('p0', 'CRUDEOIL18DEC26FUT', 'MCX'), p('p1', 'INFY')])
     const out = webArrangement({ workspace: tv, hidden: [] }, null)
