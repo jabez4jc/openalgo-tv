@@ -2,9 +2,9 @@
 // grid page, inside the TV safe area. The page runs in one WebView (DomHost) fed over the bridge
 // (useGridPage, useGridGateway); transparent overlays over it, one on each cell the page reports,
 // hold the focus, since the WebView never takes it. While the page loads, a cover hides it; a page
-// that cannot be shown gives its message and Reload, which has the focus. The screen holds chart
-// sync's chartMounted while it is mounted, so a newer revision a late fetch finds is held while the
-// TV's changes are on screen.
+// that cannot be shown gives its message and Reload, which has the focus. The top bar's Layout
+// opens the Layout menu over the chart. The screen holds chart sync's chartMounted while it is
+// mounted, so a newer revision a late fetch finds is held while the TV's changes are on screen.
 import { useRouter } from 'expo-router'
 import { type JSX, useCallback, useEffect, useMemo, useState } from 'react'
 import { type LayoutChangeEvent, StyleSheet, View } from 'react-native'
@@ -19,6 +19,7 @@ import { Screen } from '~/ui/tv/Screen'
 import { type GridControls, GridControlsContext } from './controls'
 import { CHART_COPY, TIMEOUT_COPY } from './copy'
 import { GridDom } from './entry'
+import { LayoutMenu } from './LayoutMenu'
 import { PaneOverlay } from './PaneOverlay'
 import { TopBar } from './TopBar'
 import { useGridPage } from './useGridPage'
@@ -34,6 +35,9 @@ export function ChartScreen(): JSX.Element {
   const page = useGridPage()
   /** The chart area's size in dp, which the page's cells are scaled to. */
   const [host, setHost] = useState<{ width: number; height: number } | null>(null)
+  const [menu, setMenu] = useState(false)
+  /** The Layout menu closed: Layout takes the focus back. */
+  const [layoutFocus, setLayoutFocus] = useState(false)
 
   useEffect(() => (sync ? sync.chartMounted() : undefined), [sync])
 
@@ -42,6 +46,14 @@ export function ChartScreen(): JSX.Element {
     () => ({ post: page.post, reload: page.reload }),
     [page.post, page.reload],
   )
+  const openMenu = useCallback(() => {
+    setLayoutFocus(false)
+    setMenu(true)
+  }, [])
+  const closeMenu = useCallback(() => {
+    setMenu(false)
+    setLayoutFocus(true)
+  }, [])
   const onArea = useCallback((e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout
     setHost((h) => (h?.width === width && h.height === height ? h : { width, height }))
@@ -52,7 +64,11 @@ export function ChartScreen(): JSX.Element {
     <View testID="chart-screen" style={styles.fill}>
       <GridControlsContext.Provider value={controls}>
         <Screen>
-          <TopBar onSettings={() => router.push('/settings')} />
+          <TopBar
+            onLayout={openMenu}
+            layoutFocus={layoutFocus}
+            onSettings={() => router.push('/settings')}
+          />
           <View testID="chart-area" style={styles.chart} onLayout={onArea}>
             {shown ? (
               <>
@@ -85,6 +101,7 @@ export function ChartScreen(): JSX.Element {
                 </Focusable>
               </View>
             )}
+            {menu ? <LayoutMenu onClose={closeMenu} /> : null}
           </View>
         </Screen>
       </GridControlsContext.Provider>

@@ -1,9 +1,10 @@
 // What native knows of the grid page (TV design 6.2), from its events: each pane as the top bar
 // and the pane menu name it, which pane is active or maximized, where the cells are, the catalog
 // the menu offers, what was left out of the web's setup and the panes whose web chart settings
-// were refused in part. And `pick`, an instrument chosen elsewhere (search; watchlists in
-// milestone 3) for the active pane. One page at a time: a page that loads starts it over (`pick`
-// aside, which outlives a page).
+// were refused in part. Besides the events: the web layout the page was built from and the
+// layout the TV picked over it (TV design 5.3), which lasts as long as the page. And `pick`, an
+// instrument chosen elsewhere (search; watchlists in milestone 3) for the active pane. One page at
+// a time: a page that loads starts it over (`pick` aside, which outlives a page).
 import { create } from 'zustand'
 import type {
   Catalog,
@@ -13,10 +14,15 @@ import type {
   PaneDropped,
   PaneInfo,
 } from '~/dom/bridge/protocol'
+import type { TvLayout, WebLayout } from './layouts'
 
 export type GridState = {
   panes: Record<string, PaneInfo>
-  /** The panes in the order the page listed them at ready, then any it named after. */
+  /**
+   * The grid's panes: in the order the page listed them at ready, then any it named after; once
+   * the page lays out every cell (no pane maximized), the cells in reading order, and a pane a
+   * layout change dropped is gone.
+   */
   order: string[]
   active: string | null
   maximized: string | null
@@ -26,12 +32,18 @@ export type GridState = {
   dropped: PaneDropped[]
   /** The panes whose web chart settings the page could not apply in full (ready). */
   settingsRefused: string[]
+  /** The web layout this page was built from (its init); null before the init. */
+  web: WebLayout | null
+  /** The layout on screen: the web's, or the one the TV picked over it on this page. */
+  tvLayout: TvLayout
   pick: Inst | null
 }
 
 export type GridStore = GridState & {
   /** One event of the page on screen. */
   fromEvent(e: DomEvent): void
+  setWeb(web: WebLayout): void
+  setTvLayout(layout: TvLayout): void
   setPick(i: Inst | null): void
 }
 
@@ -46,6 +58,8 @@ export const EMPTY_GRID: Omit<GridState, 'pick'> = {
   catalog: null,
   dropped: [],
   settingsRefused: [],
+  web: null,
+  tvLayout: 'web',
 }
 
 export const useGridStore = create<GridStore>()((set) => ({
@@ -72,13 +86,24 @@ export const useGridStore = create<GridStore>()((set) => ({
         }))
       case 'active':
         return set({ active: e.id })
-      case 'layout':
-        return set({ cells: e.cells, maximized: e.maximized, viewport: e.viewport })
+      case 'layout': {
+        const shown = { cells: e.cells, maximized: e.maximized, viewport: e.viewport }
+        // While a pane is maximized the page lists that cell alone: the grid's panes are as they were.
+        if (e.maximized !== null) return set(shown)
+        const ids = e.cells.map((c) => c.id)
+        return set((s) => ({
+          ...shown,
+          order: ids,
+          panes: Object.fromEntries(Object.entries(s.panes).filter(([id]) => ids.includes(id))),
+        }))
+      }
       default:
         // snapshot, error and link change nothing shown here
         return
     }
   },
+  setWeb: (web) => set({ web }),
+  setTvLayout: (tvLayout) => set({ tvLayout }),
   setPick: (pick) => set({ pick }),
 }))
 

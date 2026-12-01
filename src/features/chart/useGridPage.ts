@@ -39,6 +39,7 @@ import { chartIntervals } from '~/market/chart/intervals'
 import type { ChartSources } from '~/market/chart/sources'
 import { GONE_COPY, TIMEOUT_COPY } from './copy'
 import { EMPTY_GRID, useGridStore } from './gridStore'
+import { webLayoutOf } from './layouts'
 import { chartSourcesFor, useGridGateway } from './useGridGateway'
 
 /** How long a loaded page waits for a source before it opens with that source's fallback. */
@@ -282,6 +283,10 @@ export function useGridPage(): GridPage {
         setup: prepared?.setup ?? null,
       }
       push(GRID_TOPICS.init, init)
+      // the web layout the Layout menu fills from, and goes back to
+      useGridStore
+        .getState()
+        .setWeb(webLayoutOf(init.workspace, init.fallback, grid?.report.panesOnWeb ?? 0))
       sent.current = { init: true, calendars: JSON.stringify(init.calendars), visible: true }
       setInits((n) => n + 1)
     }

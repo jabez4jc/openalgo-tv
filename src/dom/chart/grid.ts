@@ -12,10 +12,10 @@
 // 3. ready, once every pane's first load has settled, its candles are painted, and the policy is
 //    seen to be in force: every pane's state, what was left out with its pane, and the catalog.
 //
-// Then native drives it (task 7): `active` when the active pane changes, and `layout` (each
-// visible cell's rectangle, for native's focus overlays) after the grid's own layout events, a
-// resize and ready. A pane not shown (another one maximized, or the chart screen off) gives up its
-// live subscription and its polls.
+// Then native drives it (task 7): `active` when the active pane changes; `layout` (each visible
+// cell's rectangle, for native's focus overlays) after the grid's own layout events, a resize
+// and ready; and `pane` for each pane a layout change made or a fill changed. A pane not shown
+// (another one maximized, or the chart screen off) gives up its live subscription and its polls.
 import { type DataFeed, type OpenAlgoLiveDataFeed, registeredIndicators } from 'openalgo-charts'
 import { type ChartGrid, type ChartGridCell, createChartGrid } from 'openalgo-charts/widget'
 import {
@@ -227,6 +227,18 @@ export function openGridPage(
     return Promise.all(g.cells().map(watch)).then(ignore)
   }
 
+  /** What a layout change dropped: its listener, its load and whether the page had it on. */
+  function forgetDropped(g: ChartGrid) {
+    const ids = new Set(g.cells().map((cell) => cell.id))
+    for (const [id, off] of cellOffs) {
+      if (ids.has(id)) continue
+      off()
+      cellOffs.delete(id)
+      statuses.delete(id)
+      paneOn.delete(id)
+    }
+  }
+
   /** The cells native's overlays sit on: every one, or the maximized one alone. */
   function sendLayout() {
     const g = grid
@@ -247,10 +259,23 @@ export function openGridPage(
   const onResize = () => sendLayout()
   window.addEventListener('resize', onResize)
 
-  /** Native's side of a command. */
+  /** Native's side of a command: the panes a layout made or a fill changed, as they load now. */
   const commandPage: CommandPage = {
     grid: () => grid,
     stillActive: (id) => send({ v: 1, kind: 'event', name: 'active', id }),
+    made(cells) {
+      for (const cell of cells) {
+        statuses.set(cell.id, { status: 'loading' })
+        void watch(cell)
+        send({ v: 1, kind: 'event', name: 'pane', pane: paneInfo(cell, statusOf(cell)) })
+      }
+    },
+    filled(cells) {
+      for (const cell of cells) {
+        statuses.set(cell.id, { status: 'loading' })
+        send({ v: 1, kind: 'event', name: 'pane', pane: paneInfo(cell, statusOf(cell)) })
+      }
+    },
   }
 
   /** The trader's OpenScript studies; custom JavaScript indicators never run on the TV. */
@@ -295,8 +320,10 @@ export function openGridPage(
           sendLayout()
         }
       }),
-      // A maximize, a restore or the web's workspace: which panes run, and where the cells are now.
+      // A maximize, a restore, a layout or the web's workspace: which panes run, and where the
+      // cells are now. The panes a layout dropped go with it.
       g.on('layout', () => {
+        forgetDropped(g)
         applyLive()
         sendLayout()
       }),

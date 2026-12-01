@@ -165,6 +165,17 @@ export type GridInit = {
   setup: ChartSetupInit | null
 }
 
+/**
+ * The grid's own layouts the TV's Layout menu offers (TV design 5.3), by openalgo-charts' ids
+ * (`CHART_GRID_LAYOUTS`): one chart, two side by side, two stacked, one large on the left with two
+ * stacked on its right, two by two.
+ */
+export const GRID_PRESETS = ['1x1', '1x2', '2x1', 'left-2', '2x2'] as const
+export type GridPreset = (typeof GRID_PRESETS)[number]
+
+/** A pane a TV layout made, and what it shows: no studies, the web's first pane's interval. */
+export type PaneFill = { pane: string; inst: Inst; interval: string }
+
 /** What native asks of the grid (`grid.command`); `dir` is -1 (left, out) or 1 (right, in). */
 export type GridCommand =
   | { op: 'focus'; pane: string }
@@ -178,6 +189,10 @@ export type GridCommand =
   | { op: 'chartType'; pane: string; chartType: string }
   | { op: 'addStudy'; pane: string; indicatorId: string }
   | { op: 'removeStudy'; pane: string; instanceId: string }
+  /** The TV's Layout menu: the grid reflows; its kept panes stay, new ones copy the active one. */
+  | { op: 'setLayout'; preset: GridPreset }
+  /** The panes a layout made, set to what they show (TV design 5.3). */
+  | { op: 'fill'; cells: PaneFill[] }
 
 /** A study on a pane, as its menu lists it. */
 export type PaneStudy = { instanceId: string; indicatorId: string; name: string }

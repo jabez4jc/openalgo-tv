@@ -401,26 +401,33 @@ runtime file (`.github/actions/android-build/action.yml`).
 Not copied, on purpose: `scripts/chart-runtime/worker-loop.js` and the indicator worker's runtime file (no custom
 JavaScript), and the phone's iOS build steps.
 
-## The grid of four (milestone 2, task 7)
+## The grid of four and the TV's layouts (milestone 2, task 7)
 
-Nothing was copied from the phone: the phone shows one chart, so the grid of four and its focus overlays are the TV's own
-(TV design 6.2, 6.3). `TV_MAX_PANES` in `src/core/chartsync/contract.ts` is 4, provisionally until the owner's TV
-measures it (ruling M2-R4). The phone needs none of these changes.
+Nothing was copied from the phone: the phone shows one chart, so the grid of four, its focus overlays and the Layout
+menu are the TV's own (TV design 5.3, 6.2, 6.3). `TV_MAX_PANES` in `src/core/chartsync/contract.ts` is 4, provisionally
+until the owner's TV measures it (ruling M2-R4). The phone needs none of these changes.
 
 Written for the TV (not a copy):
 
-- The page: `src/dom/chart/commands.ts` runs `focus` (the active pane, `active` sent) and `maximize` (or restore), and
-  refuses a command naming a pane the grid does not have, changing nothing; `src/dom/chart/grid.ts` sends `active` on
-  the grid's own active events and `layout` (the visible cells' rectangles and the page's size) after the grid's layout
-  events, a resize and ready, switches a pane hidden behind a maximized one off (live subscription and polls) and back
-  on with one refresh, and puts the panes right after the widgets follow the document's visibility in a task of its own
-  (`setTimeout`, not a microtask, which a browser runs before the document's listeners).
+- The page: `src/dom/chart/commands.ts` runs `focus` (the active pane, `active` sent), `maximize` (or restore),
+  `setLayout` (the grid's own `setPreset`, then `pane` for each pane it made) and `fill` (each named pane taken out of
+  its link group and set to its instrument and interval, then `pane`), and refuses a command naming a pane the grid
+  does not have, changing nothing; `src/dom/chart/grid.ts` sends `active` on the grid's own active events and `layout`
+  (the visible cells' rectangles and the page's size) after the grid's layout events, a resize and ready, switches a
+  pane hidden behind a maximized one off (live subscription and polls) and back on with one refresh, and puts the panes
+  right after the widgets follow the document's visibility in a task of its own (`setTimeout`, not a microtask, which
+  a browser runs before the document's listeners). `GRID_PRESETS`, `GridPreset`, `PaneFill` and the `setLayout` and
+  `fill` commands are new in `src/dom/bridge/protocol.ts`.
 - Native: `src/features/chart/overlay.ts` (`overlayRects`, the page's cells scaled to the host), `PaneOverlay.tsx`
-  (one focusable per cell, the active one preferred; a focus on another pane posts `focus` once), `controls.ts`
-  (`GridControlsContext`: the page's `post` and `reload`), the top bar's capped line (`TopBar.tsx`, `copy.ts`), the
-  chart area's size (`ChartScreen.tsx`), and `Focusable`'s `onFocus`.
-- Tests: `overlay.test.ts`, and the new cases in `grid.test.ts`, `screen.test.tsx`, `projectGrid.test.ts`,
-  `controller.test.ts`, `contract.test.tsx` and `Focusable.test.tsx`.
+  (one focusable per cell, the active one preferred; a focus on another pane posts `focus` once), `layouts.ts`
+  (`TV_LAYOUTS`, `PRESET_OF`, `cellsFor`, `fillDefaults`, `fillOrder`, `frontMonth`, `webLayoutOf`), `LayoutMenu.tsx`
+  (the six choices, `setLayout` then `fill` once the page has laid out the panes it made, `markTvChange`; Web layout
+  builds the page again under the same epoch), `controls.ts` (`GridControlsContext`: the page's `post` and `reload`),
+  the store's `web`, `tvLayout` and the panes a layout dropped (`gridStore.ts`), the top bar's Layout item and capped
+  line (`TopBar.tsx`, `copy.ts`), the chart area's size and the menu (`ChartScreen.tsx`), the web layout recorded with
+  each init (`useGridPage.ts`), and `Focusable`'s `onFocus`.
+- Tests: `overlay.test.ts`, `layouts.test.ts`, `layoutMenu.test.tsx`, and the new cases in `grid.test.ts`,
+  `screen.test.tsx`, `projectGrid.test.ts`, `controller.test.ts`, `contract.test.tsx` and `Focusable.test.tsx`.
 
 Not done here, on purpose: the memory measurement on the TV and its captured meminfo fixture (the TV was not available;
 design 6.3 "Measured" says pending).

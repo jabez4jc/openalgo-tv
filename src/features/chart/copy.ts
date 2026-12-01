@@ -3,6 +3,7 @@
 import type { ChartSyncStatus } from '~/core/chartsync/contract'
 import { istClock, istDate } from '~/core/realtime/marketHours'
 import type { Catalog, PaneInfo } from '~/dom/bridge/protocol'
+import type { TvLayout } from './layouts'
 
 /** A page not ready in time, or one whose first load failed without a message. */
 export const TIMEOUT_COPY = "The chart didn't load."
@@ -12,6 +13,9 @@ export const GONE_COPY = 'The chart was closed to free memory.'
 export const CHART_COPY = {
   reload: 'Reload',
   settings: 'Settings',
+  layout: 'Layout',
+  /** The Layout menu's mark on the layout on screen. */
+  current: 'Current',
   /** A web layout larger than the grid's cap (TV design 7). */
   capped: (shown: number, total: number) =>
     `Showing ${shown} of the ${total} charts in your OpenAlgo web layout`,
@@ -26,6 +30,16 @@ export const CHART_COPY = {
     'This device was not allowed to read charts. Sign it out and sign it in again with Charts ticked.',
   updateApp: 'Update the app to use your chart setup from OpenAlgo web',
 } as const
+
+/** The Layout menu's names (owner, 2026-11-30). */
+export const LAYOUT_COPY: Readonly<Record<TvLayout, string>> = {
+  web: 'Web layout',
+  '1x1': '1 x 1',
+  '2h': '2 side by side',
+  '2v': '2 stacked',
+  '1+2': '1 + 2',
+  '2x2': '2 x 2',
+}
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 

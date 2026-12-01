@@ -1082,12 +1082,20 @@ test('a command for p9 changes nothing and reports once', async () => {
     { op: 'focus', pane: 'p9' },
     { op: 'maximize', pane: 'p9' },
     { op: 'zoom', pane: 'p9', dir: 1 },
+    // one fill naming p9 changes none of its cells, p1 included
+    {
+      op: 'fill',
+      cells: [
+        { pane: 'p1', inst: { exchange: 'NSE_INDEX', symbol: 'BANKNIFTY' }, interval: '5m' },
+        { pane: 'p9', inst: { exchange: 'NSE', symbol: 'TCS' }, interval: '5m' },
+      ],
+    },
   ] as JSONValue[]) {
     const n = page.events().length
     page.push(GRID_TOPICS.command, command)
     expect(page.events().slice(n)).toEqual([error])
   }
-  expect(page.events()).toHaveLength(before + 3)
+  expect(page.events()).toHaveLength(before + 4)
   expect(page.grid().active().id).toBe('p1')
   expect(page.grid().maximized()).toBeNull()
   expect(page.cell('p1').widget.symbol()).toBe('INFY')
@@ -1100,6 +1108,121 @@ test('a command for p9 changes nothing and reports once', async () => {
     message: 'The pan command is not supported yet.',
     pane: 'p0',
   })
+})
+
+// ── the TV's own layouts (owner, 2026-11-30) ─────────────────────────────────────────────────
+
+test('setLayout 2h shows two cells and sends layout with two rects', async () => {
+  const page = await mountGrid()
+  page.push(
+    GRID_TOPICS.init,
+    fixtureGridInit({
+      source: 'none',
+      workspace: null,
+      settings: {},
+      drawings: {},
+      setup: null,
+    }) as unknown as JSONValue,
+  )
+  await waitFor(page.ready)
+  expect(
+    page
+      .grid()
+      .cells()
+      .map((c) => c.id),
+  ).toEqual(['p0'])
+  const before = page.events().length
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '1x2' })
+  const grid = page.grid()
+  expect(grid.cells().map((c) => [c.id, c.row, c.column])).toEqual([
+    ['p0', 0, 0],
+    ['p1', 0, 1],
+  ])
+  expect(grid.layout()).toMatchObject({ rows: 1, columns: 2, preset: '1x2' })
+  const after = page.events().slice(before)
+  // the layout first, then the pane it made, loading the instrument it copied
+  expect(after.map((e) => e.name)).toEqual(['layout', 'pane'])
+  expect(
+    layouts(page)
+      .at(-1)
+      ?.cells.map((c) => c.id),
+  ).toEqual(['p0', 'p1'])
+  expect(page.paneEvents().at(-1)).toMatchObject({ id: 'p1', symbol: 'NIFTY', status: 'loading' })
+  // once loaded it says so
+  await waitFor(() => page.paneEvents().some((p) => p.id === 'p1' && p.status === 'ready'))
+  // back to one: the made pane goes, and its live subscription with it
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '1x1' })
+  expect(
+    page
+      .grid()
+      .cells()
+      .map((c) => c.id),
+  ).toEqual(['p0'])
+  expect(
+    layouts(page)
+      .at(-1)
+      ?.cells.map((c) => c.id),
+  ).toEqual(['p0'])
+  // a layout the TV does not offer is refused, and nothing changes (jsdom would print the
+  // uncaught error; the page's own listener runs first)
+  const quiet = (e: Event) => e.preventDefault()
+  window.addEventListener('error', quiet)
+  try {
+    page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '4x4' } as JSONValue)
+  } finally {
+    window.removeEventListener('error', quiet)
+  }
+  expect(page.errors().at(-1)).toBe('openalgo-tv: grid.command is not a GridCommand')
+  expect(page.grid().cells()).toHaveLength(1)
+})
+
+test("fill sets p1 to BANKNIFTY at the first pane's interval", async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  // p0 NIFTY at 5m, p1 INFY at 15m, linked with p0 as the web links them
+  expect(page.cell('p1').linkGroup).not.toBeNull()
+  const before = page.events().length
+  page.push(GRID_TOPICS.command, {
+    op: 'fill',
+    cells: [{ pane: 'p1', inst: { exchange: 'NSE_INDEX', symbol: 'BANKNIFTY' }, interval: '5m' }],
+  })
+  const p1 = page.cell('p1')
+  expect([p1.widget.symbol(), p1.widget.exchange(), p1.widget.interval()]).toEqual([
+    'BANKNIFTY',
+    'NSE_INDEX',
+    '5m',
+  ])
+  // a pane the TV filled links with no other, so what it shows never moves another pane
+  expect(p1.linkGroup).toBeNull()
+  // p0 is as it was
+  const p0 = page.cell('p0').widget
+  expect([p0.symbol(), p0.interval()]).toEqual(['NIFTY', '5m'])
+  expect(page.events().slice(before)).toEqual([
+    {
+      v: 1,
+      kind: 'event',
+      name: 'pane',
+      pane: expect.objectContaining({
+        id: 'p1',
+        symbol: 'BANKNIFTY',
+        interval: '5m',
+        status: 'loading',
+      }),
+    },
+  ])
+  await waitFor(() =>
+    page.sent.some(
+      (m) =>
+        isHistory(m) && historyOf(m)?.symbol === 'BANKNIFTY' && historyOf(m)?.interval === '5m',
+    ),
+  )
+  await waitFor(() =>
+    page
+      .paneEvents()
+      .some((p) => p.id === 'p1' && p.symbol === 'BANKNIFTY' && p.status === 'ready'),
+  )
+  expect(page.errors()).toEqual([])
 })
 
 test('links go to native; errors and rejections in the page are reported', async () => {

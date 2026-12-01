@@ -1,11 +1,11 @@
 // What the remote asks of a pane (`grid.command`, TV design 6.2). Native owns focus and the keys;
 // the page applies each command to the grid. A command for a pane the page does not have changes
 // nothing and says so, with that pane (Review Focus 3). The commands land as the milestone builds
-// them: focus and maximize with the grid of four (task 7), pan, zoom and fit inside a pane
-// (task 8), and the pane menu's symbol, interval, chart type and studies (task 9). Until then each
-// says it is not yet.
-import type { ChartGrid } from 'openalgo-charts/widget'
-import type { GridCommand } from '~/dom/bridge/protocol'
+// them: focus, maximize and the Layout menu's setLayout and fill with the grid of four (task 7),
+// pan, zoom and fit inside a pane (task 8), and the pane menu's symbol, interval, chart type and
+// studies (task 9). Until then each says it is not yet.
+import type { ChartGrid, ChartGridCell } from 'openalgo-charts/widget'
+import { GRID_PRESETS, type GridCommand, type PaneFill } from '~/dom/bridge/protocol'
 
 /**
  * The page as a command reaches it: its grid, once built, and what the page tells native after a
@@ -15,10 +15,17 @@ export type CommandPage = {
   grid(): ChartGrid | null
   /** A focus on the pane already active: native hears it is, all the same. */
   stillActive(id: string): void
+  /** The cells a layout change made. */
+  made(cells: readonly ChartGridCell[]): void
+  /** The cells a fill changed. */
+  filled(cells: readonly ChartGridCell[]): void
 }
 
 /** `pane`: the pane the command failed for, when it names one. */
 export type CommandResult = { ok: boolean; reason?: string; pane?: string }
+
+/** The most cells one fill sets: the TV's grid never has more (the bridge's MAX_GRID_PANES). */
+const FILL_MAX = 8
 
 const PANE_OPS: ReadonlySet<string> = new Set([
   'focus',
@@ -32,16 +39,40 @@ const PANE_OPS: ReadonlySet<string> = new Set([
   'addStudy',
   'removeStudy',
 ])
+const PRESETS: ReadonlySet<string> = new Set(GRID_PRESETS)
 
 const isObj = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x)
+const isText = (x: unknown): x is string => typeof x === 'string' && x !== ''
+
+function isFill(x: unknown): x is PaneFill {
+  return (
+    isObj(x) &&
+    isText(x.pane) &&
+    isObj(x.inst) &&
+    isText(x.inst.symbol) &&
+    typeof x.inst.exchange === 'string' &&
+    isText(x.interval)
+  )
+}
 
 /** The fields of a `grid.command` the page reads before it acts on one. */
 export function isGridCommand(x: unknown): x is GridCommand {
-  if (!isObj(x) || typeof x.op !== 'string' || !PANE_OPS.has(x.op)) return false
+  if (!isObj(x) || typeof x.op !== 'string') return false
+  if (x.op === 'setLayout') return typeof x.preset === 'string' && PRESETS.has(x.preset)
+  if (x.op === 'fill') {
+    return (
+      Array.isArray(x.cells) &&
+      x.cells.length > 0 &&
+      x.cells.length <= FILL_MAX &&
+      x.cells.every(isFill)
+    )
+  }
+  if (!PANE_OPS.has(x.op)) return false
   return typeof x.pane === 'string' || (x.op === 'maximize' && x.pane === null)
 }
 
+const failed = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const noChart = (pane: string): CommandResult => ({
   ok: false,
   reason: `There is no chart ${pane}.`,
@@ -52,6 +83,40 @@ export function runCommand(page: CommandPage, c: GridCommand): CommandResult {
   const grid = page.grid()
   if (grid === null || grid.isDestroyed) return { ok: false, reason: 'The chart is not built yet.' }
   const cellOf = (id: string) => grid.cells().find((cell) => cell.id === id)
+
+  if (c.op === 'setLayout') {
+    const before = new Set(grid.cells().map((cell) => cell.id))
+    try {
+      grid.setPreset(c.preset)
+    } catch (e) {
+      return { ok: false, reason: failed(e) }
+    }
+    page.made(grid.cells().filter((cell) => !before.has(cell.id)))
+    return { ok: true }
+  }
+
+  if (c.op === 'fill') {
+    // every pane first: one the page does not have changes none of them
+    const unknown = c.cells.find((f) => cellOf(f.pane) === undefined)
+    if (unknown !== undefined) return noChart(unknown.pane)
+    const changed: ChartGridCell[] = []
+    for (const f of c.cells) {
+      const cell = cellOf(f.pane) as ChartGridCell
+      try {
+        // A pane the TV filled links with no other: the web's groups are the web's panes', and a
+        // group that links the symbol or interval would carry this one's to them.
+        if (cell.linkGroup !== null) grid.setLinkGroup(cell.id, null)
+        cell.widget.setSymbol(f.inst.symbol, f.inst.exchange)
+        cell.widget.setInterval(f.interval)
+      } catch (e) {
+        page.filled(changed)
+        return { ok: false, reason: failed(e), pane: f.pane }
+      }
+      changed.push(cell)
+    }
+    page.filled(changed)
+    return { ok: true }
+  }
 
   if (c.pane !== null && cellOf(c.pane) === undefined) return noChart(c.pane)
 

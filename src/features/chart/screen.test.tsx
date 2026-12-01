@@ -3,6 +3,7 @@
 // by the test. The page itself is played by the test too (the DOM host is mocked, as on the phone):
 // it loads, gets its grid.init, says ready, asks for history and search, and opens its socket.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native'
+import { BackHandler } from 'react-native'
 import { ChartSyncContext, TV_MAX_PANES } from '~/core/chartsync/contract'
 import { projectGrid } from '~/core/chartsync/projectGrid'
 import { ChartSetupSchema } from '~/core/chartsync/schemas'
@@ -813,6 +814,9 @@ describe('the grid of four (task 7)', () => {
       'p2',
       'p3',
     ])
+    // a layout the TV picked is not the web's: the line goes with it
+    await act(async () => useGridStore.getState().setTvLayout('1x1'))
+    expect(screen.queryByTestId('chart-capped-line')).toBeNull()
   })
 
   test('a web layout that fits says nothing of the cap', async () => {
@@ -824,6 +828,94 @@ describe('the grid of four (task 7)', () => {
     await setup()
     await open()
     expect(screen.queryByTestId('chart-capped-line')).toBeNull()
+  })
+
+  test('Layout sits in the top bar before Settings and opens the layout menu; Back closes it', async () => {
+    const backs: Array<() => boolean | null | undefined> = []
+    jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_e, h) => {
+      const back = h as () => boolean
+      backs.push(back)
+      return {
+        remove: () => {
+          backs.splice(backs.indexOf(back), 1)
+        },
+      }
+    })
+    await setup()
+    await open()
+    const bar = screen.getByTestId('chart-top-bar')
+    const order = JSON.stringify(bar.children.map((n) => textOf(n)))
+    expect(order.indexOf('Layout')).toBeGreaterThan(-1)
+    expect(order.indexOf('Layout')).toBeLessThan(order.indexOf('Settings'))
+    expect(screen.queryByTestId('layout-menu')).toBeNull()
+    await press('top-layout')
+    expect(screen.getByTestId('layout-menu')).toBeTruthy()
+    expect(screen.getByTestId('layout-web').props.hasTVPreferredFocus).toBe(true)
+    let handled: boolean | null | undefined
+    await act(async () => {
+      handled = backs.at(-1)?.()
+    })
+    await settle()
+    expect(handled).toBe(true)
+    expect(screen.queryByTestId('layout-menu')).toBeNull()
+    expect(backs).toHaveLength(0)
+  })
+
+  test('after an app open the web layout is back', async () => {
+    chartSync = fakeChartSync({ epoch: 1 })
+    chartSync.answer = fakePrepared(GRID, 1)
+    await setup()
+    await open()
+    await load()
+    const NIFTY_P0 = { ...PANE, id: 'p0' }
+    const INFY_P1 = { ...PANE, id: 'p1', symbol: 'INFY', exchange: 'NSE', interval: '15m' }
+    await ready({ ...READY, panes: [NIFTY_P0, INFY_P1], active: 'p1' })
+    await hostLaidOut()
+    await event({
+      name: 'layout',
+      cells: [
+        { id: 'p0', x: 0, y: 0, w: 862, h: 884 },
+        { id: 'p1', x: 866, y: 0, w: 862, h: 884 },
+      ],
+      maximized: null,
+      viewport: VIEWPORT,
+    })
+
+    // the trader picks 2 x 2: a TV change
+    await press('top-layout')
+    await press('layout-2x2')
+    expect(screen.queryByTestId('layout-menu')).toBeNull()
+    expect(commands()).toEqual([{ op: 'setLayout', preset: '2x2' }])
+    expect(chartSync.tvChanges).toBe(1)
+    // the page makes p2 and p3; they are filled after the web's NIFTY and INFY: BANKNIFTY, then
+    // SENSEX (the server's search has no CRUDEOIL future), at the web's first pane's 5m
+    await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
+    await answered()
+    expect(commands()).toEqual([
+      { op: 'setLayout', preset: '2x2' },
+      {
+        op: 'fill',
+        cells: [
+          { pane: 'p2', inst: { exchange: 'NSE_INDEX', symbol: 'BANKNIFTY' }, interval: '5m' },
+          { pane: 'p3', inst: { exchange: 'BSE_INDEX', symbol: 'SENSEX' }, interval: '5m' },
+        ],
+      },
+    ])
+    const searched = seed?.fake.fetch.calls.filter((c) => c.url.endsWith('/api/v1/search'))
+    expect(searched?.map((c) => c.body)).toEqual([{ query: 'CRUDEOIL', exchange: 'MCX' }])
+    expect(useGridStore.getState().tvLayout).toBe('2x2')
+
+    // an app open applies the web's setup again: a new page, on the web layout
+    chartSync.answer = fakePrepared(GRID, 2)
+    await act(async () => chartSync?.set({ epoch: 2 }))
+    await settle()
+    expect(mockDom.mounts).toBe(2)
+    expect(useGridStore.getState().tvLayout).toBe('web')
+    await load()
+    const [init] = pushes(GRID_TOPICS.init) as GridInit[]
+    expect(init).toMatchObject({ source: 'web', workspace: GRID.workspace })
+    await press('top-layout')
+    expect(screen.getByTestId('layout-current-web')).toBeTruthy()
   })
 })
 
