@@ -219,7 +219,7 @@ describe('the chart (the landing screen)', () => {
     expect(mockPush).toHaveBeenCalledWith('/settings')
   })
 
-  test('Back on the chart has no handler and signs nothing out', async () => {
+  test('Back on the chart, in the grid with nothing maximized, is not handled (Android leaves the app) and signs nothing out', async () => {
     const backs: Array<() => boolean> = []
     jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_e, h) => {
       backs.push(h as () => boolean)
@@ -228,7 +228,13 @@ describe('the chart (the landing screen)', () => {
     const s = await seedSignedIn()
     await inAppGroup(s, () => <ChartRoute />)
     expect(screen.getByTestId('chart-screen')).toBeTruthy()
-    expect(backs).toEqual([])
+    // the chart's remote (task 8) listens, and passes Back on from the grid
+    expect(backs).toHaveLength(1)
+    let handled: boolean | undefined
+    await act(async () => {
+      handled = backs[0]?.()
+    })
+    expect(handled).toBe(false)
     expect(await createTokenStore(s.secure, s.kv, s.profile.id).hasDevice()).toBe(true)
     expect(s.fake.stats.revokes).toBe(0)
     expect(mockReplace).not.toHaveBeenCalled()

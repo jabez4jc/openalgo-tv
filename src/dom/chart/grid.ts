@@ -29,6 +29,12 @@
 // empty while the market is closed, or before a bar of the session has closed in its window, is
 // nothing new. The widget's own toasts and status rows are hidden (GridDom.tsx): their buttons sit
 // in the WebView, where the remote never goes.
+//
+// The remote inside a pane and the chart tools (task 8): pan, zoom and fit move one pane's window
+// (navigate.ts), and an older page asked for that way that fails is that pane's `error`. Grid lines
+// are the TV's for every pane when native has a choice: the grid is built with them, they are put
+// over the web's workspace and settings before the first frame, and each pane a layout makes gets
+// them too. Without a choice each pane keeps the web's, and ready says whether any shows.
 import { type DataFeed, type OpenAlgoLiveDataFeed, registeredIndicators } from 'openalgo-charts'
 import { type ChartGrid, type ChartGridCell, createChartGrid } from 'openalgo-charts/widget'
 import {
@@ -48,6 +54,7 @@ import { catalog, type PaneStatus, paneInfo } from './catalog'
 import { type CommandPage, isGridCommand, runCommand } from './commands'
 import { createChartFeeds } from './feeds'
 import { gridOptions } from './gridOptions'
+import { createNavigator } from './navigate'
 import { createFacts, registerScripts } from './openscript'
 import { createPaneFeeds, type PaneFeeds } from './paneFeeds'
 import { barInSession, completedBarIn, nextLookMs, type SessionNow, sessionNow } from './sessions'
@@ -120,6 +127,25 @@ const twoFrames = () =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
   )
 
+/** The TV's grid lines on these panes: both axes, shown or hidden. */
+function applyGridLines(cells: readonly ChartGridCell[], on: boolean) {
+  for (const cell of cells) {
+    try {
+      cell.widget.chart.setGridOptions({ vertLines: on, horzLines: on })
+    } catch {
+      // a chart the grid is taking down keeps what it had
+    }
+  }
+}
+
+/** Some pane shows grid lines, on either axis. */
+function gridLinesShow(grid: ChartGrid): boolean {
+  return grid.cells().some((cell) => {
+    const o = cell.widget.chart.gridOptions()
+    return o.vertLines || o.horzLines
+  })
+}
+
 /** Each pane's drawings for its other instruments, shown when the pane moves there. */
 function setOtherDrawings(grid: ChartGrid, drawings: GridInit['drawings']) {
   for (const cell of grid.cells()) {
@@ -174,6 +200,24 @@ export function openGridPage(
   // The first load could not be built: the one error that ends the page (a window error does not).
   const fail = (e: unknown) =>
     send({ v: 1, kind: 'event', name: 'error', message: messageOf(e), load: true })
+  // The TV's grid lines for every pane, from grid.init or the chart tools; null keeps the web's.
+  let gridLines: boolean | null = null
+  // The remote inside a pane. An older page that failed is said once, as that pane's error: the
+  // widget's own line for it is hidden with its other status rows.
+  const nav = createNavigator({
+    olderFailed(pane, reason) {
+      const cell = grid?.cells().find((c) => c.id === pane)
+      const name = cell ? `${cell.widget.symbol()} ${cell.widget.interval()}` : pane
+      const why = reason.replace(/^openalgo-charts:\s*/, '')
+      send({
+        v: 1,
+        kind: 'event',
+        name: 'error',
+        message: messageOf(`Could not load older history for ${name}: ${why}`),
+        pane,
+      })
+    },
+  })
 
   const statusOf = (cell: ChartGridCell): PaneStatus =>
     statuses.get(cell.id) ?? { status: 'loading' }
@@ -366,6 +410,7 @@ export function openGridPage(
     grid: () => grid,
     stillActive: (id) => send({ v: 1, kind: 'event', name: 'active', id }),
     made(cells) {
+      if (gridLines !== null) applyGridLines(cells, gridLines)
       for (const cell of cells) {
         statuses.set(cell.id, { status: 'loading' })
         void watch(cell)
@@ -379,6 +424,11 @@ export function openGridPage(
         send({ v: 1, kind: 'event', name: 'pane', pane: paneInfo(cell, statusOf(cell)) })
       }
       applyLiveSoon()
+    },
+    nav,
+    setGridLines(on) {
+      gridLines = on
+      if (grid !== null && !grid.isDestroyed) applyGridLines(grid.cells(), on)
     },
   }
 
@@ -408,7 +458,9 @@ export function openGridPage(
     feeds = paneFeeds
     paneFeeds.setAllLive(visible)
     const feed = (c: { id: string }): DataFeed => paneFeeds.forPane(c.id)
-    const options = gridOptions(init, { scheme: scheme(), feed })
+    // a grid lines choice the page cannot read is none: each pane keeps the web's
+    gridLines = typeof init.gridLines === 'boolean' ? init.gridLines : null
+    const options = gridOptions({ ...init, gridLines }, { scheme: scheme(), feed })
     calendars = options.sessionCalendar
     if (pendingCalendars) calendars.replace(pendingCalendars)
     const filtered = filterWorkspace(init.workspace, setup, reg, options.intervals ?? [])
@@ -460,6 +512,8 @@ export function openGridPage(
         })
       }
     }
+    // The TV's grid lines over the web's workspace and settings, before any frame paints them.
+    if (gridLines !== null) applyGridLines(g.cells(), gridLines)
     applyLive()
     await firstLoads(g)
     await twoFrames()
@@ -474,6 +528,7 @@ export function openGridPage(
       ...(settingsRefused.length > 0 ? { settingsRefused } : {}),
       ...(setup === null ? {} : { customJs: reg.customJs }),
       catalog: catalog(),
+      gridLines: gridLinesShow(g),
     }
     ready = true
     send({ v: 1, kind: 'event', name: 'ready', info })

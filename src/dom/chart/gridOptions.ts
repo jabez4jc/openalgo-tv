@@ -67,5 +67,9 @@ export function gridOptions(
     sessionShading: true,
     sessionCalendar: sessionCalendarOf(init.calendars),
     theme: chartTheme(o.scheme),
+    // The TV's grid lines (task 8): every chart is made with them, so none paints the web's first.
+    ...(typeof init.gridLines === 'boolean'
+      ? { grid: { vertLines: init.gridLines, horzLines: init.gridLines } }
+      : {}),
   }
 }

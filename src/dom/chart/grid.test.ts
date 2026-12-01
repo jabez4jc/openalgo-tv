@@ -25,6 +25,7 @@ import {
   type PaneInfo,
 } from '~/dom/bridge/protocol'
 import { tokens } from '~/ui/tokens'
+import { isGridCommand } from './commands'
 import GridDom from './GridDom'
 import * as gridOptionsModule from './gridOptions'
 import { gridOptions, LOADING } from './gridOptions'
@@ -1130,12 +1131,12 @@ test('a command for p9 changes nothing and reports once', async () => {
   expect(page.grid().maximized()).toBeNull()
   expect(page.cell('p1').widget.symbol()).toBe('INFY')
   // a command the page does not run yet says so, with its pane
-  page.push(GRID_TOPICS.command, { op: 'pan', pane: 'p0', dir: 1 })
+  page.push(GRID_TOPICS.command, { op: 'interval', pane: 'p0', interval: '15m' })
   expect(page.events().at(-1)).toEqual({
     v: 1,
     kind: 'event',
     name: 'error',
-    message: 'The pan command is not supported yet.',
+    message: 'The interval command is not supported yet.',
     pane: 'p0',
   })
 })
@@ -1948,4 +1949,297 @@ test('a refresh, a scroll-back and a zoom keep the view; a symbol or interval ch
   await waitFor(() => histories(page).length > again && n() > 120)
   await settle(50)
   near(chart.getVisibleLogicalRange(), webView(n()))
+})
+
+// ── the remote inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17) ──────────
+// Native sends pan, zoom and fit for the pane the remote is in, or the active one (the toolbar's
+// Zoom in, Zoom out and Reset view); the page moves that pane's window and no other. Grid lines
+// are the TV's for every pane at once, kept on the TV, and on screen before the first frame.
+
+const rangeOf = (page: Page, id: string) => page.cell(id).widget.chart.getVisibleLogicalRange()
+/**
+ * The shared example with its panes' windows not linked. Its own `sync` links every pane's
+ * viewport, as the web's grid does: there a pan of one pane moves the other too.
+ */
+function unlinkedInit(): JSONValue {
+  const init = fixtureGridInit()
+  const ws = clone(init.workspace) as Obj
+  ws.sync = { ...(ws.sync as Obj), viewport: false }
+  return { ...init, workspace: ws } as unknown as JSONValue
+}
+const spanOf = (r: { from: number; to: number }) => r.to - r.from
+const linesOf = (page: Page) =>
+  page
+    .grid()
+    .cells()
+    .map((c) => {
+      const { vertLines, horzLines } = c.widget.chart.gridOptions()
+      return { id: c.id, vertLines, horzLines }
+    })
+
+test("pan left moves p0's window 20% and leaves p1's", async () => {
+  setClock(OWNER_0950)
+  sizeCells()
+  const page = await mountGrid({ answer: futuresHistory })
+  page.push(GRID_TOPICS.init, unlinkedInit())
+  await waitFor(page.ready)
+  const p0 = rangeOf(page, 'p0')
+  const p1 = rangeOf(page, 'p1')
+  const step = 0.2 * spanOf(p0)
+  expect(step).toBeGreaterThan(1)
+
+  page.push(GRID_TOPICS.command, { op: 'pan', pane: 'p0', dir: -1 })
+  near(rangeOf(page, 'p0'), { from: p0.from - step, to: p0.to - step })
+  near(rangeOf(page, 'p1'), p1)
+  page.push(GRID_TOPICS.command, { op: 'pan', pane: 'p0', dir: 1 })
+  near(rangeOf(page, 'p0'), p0)
+  // p1's own pan moves p1 alone
+  page.push(GRID_TOPICS.command, { op: 'pan', pane: 'p1', dir: 1 })
+  near(rangeOf(page, 'p1'), { from: p1.from + 0.2 * spanOf(p1), to: p1.to + 0.2 * spanOf(p1) })
+  near(rangeOf(page, 'p0'), p0)
+  expect(page.errors()).toEqual([])
+})
+
+test("with the web's viewport link the other pane follows a pan, as it does on the web", async () => {
+  setClock(OWNER_0950)
+  sizeCells()
+  const page = await mountGrid({ answer: futuresHistory })
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  const p1 = rangeOf(page, 'p1')
+  page.push(GRID_TOPICS.command, { op: 'pan', pane: 'p0', dir: -1 })
+  expect(rangeOf(page, 'p1').to).toBeLessThan(p1.to - 1)
+  expect(page.errors()).toEqual([])
+})
+
+test('three quick pans past the oldest bar ask one older page; once it lands the next pan may ask again', async () => {
+  setClock(OWNER_0950)
+  sizeCells()
+  const more = jest.spyOn(DataLoadingController.prototype, 'loadMore')
+  const page = await mountGrid({ answer: futuresHistory })
+  page.push(GRID_TOPICS.init, FUT_ONLY)
+  await waitFor(page.ready)
+  const id = page.grid().cells()[0]?.id as string
+  const chart = chartOf(page)
+  const oldest = chart.primaryBars()[0]?.time ?? 0
+  const older = () => histories(page).filter((m) => bodyOf(m).start_date < '2026-10-02')
+  // 30 bars from the first: the first pan of 20% of 124 bars passes the 10-bar edge
+  chart.setVisibleLogicalRange({ from: 30, to: 154 })
+  more.mockClear()
+
+  for (let i = 0; i < 3; i++) page.push(GRID_TOPICS.command, { op: 'pan', pane: id, dir: -1 })
+  expect(more).toHaveBeenCalledTimes(1)
+  await waitFor(() => (chart.primaryBars()[0]?.time ?? oldest) < oldest)
+  await settle()
+  expect(older()).toHaveLength(1)
+  // the window stays on the bars it showed, now a pan and more from the new first bar: a pan
+  // asks nothing
+  const shown = chart.getVisibleLogicalRange()
+  expect(shown.from - 0.2 * spanOf(shown)).toBeGreaterThanOrEqual(10)
+  more.mockClear()
+  page.push(GRID_TOPICS.command, { op: 'pan', pane: id, dir: -1 })
+  expect(more).not.toHaveBeenCalled()
+
+  // the page landed: back at the edge, the next pan asks for the next page
+  chart.setVisibleLogicalRange({ from: 30, to: 154 })
+  page.push(GRID_TOPICS.command, { op: 'pan', pane: id, dir: -1 })
+  expect(more).toHaveBeenCalledTimes(1)
+  await waitFor(() => older().length === 2)
+  expect(page.errors()).toEqual([])
+})
+
+test('an older page that fails is said once as an error of that pane; the pane keeps its candles and its status', async () => {
+  setClock(OWNER_0950)
+  sizeCells()
+  const failingOlder = (m: DomToNative) =>
+    isHistory(m) && bodyOf(m).start_date < '2026-10-02' ? BAD_GATEWAY : futuresHistory(m)
+  const page = await mountGrid({ answer: failingOlder })
+  page.push(GRID_TOPICS.init, FUT_ONLY)
+  await waitFor(page.ready)
+  const id = page.grid().cells()[0]?.id as string
+  const bars = chartOf(page).primaryBars().length
+  chartOf(page).setVisibleLogicalRange({ from: 5, to: 129 })
+  page.push(GRID_TOPICS.command, { op: 'pan', pane: id, dir: -1 })
+  await waitFor(() => page.errors().length > 0)
+  expect(page.events().filter((e) => e.name === 'error')).toEqual([
+    {
+      v: 1,
+      kind: 'event',
+      name: 'error',
+      message: expect.stringMatching(/^Could not load older history for NIFTY29DEC26FUT 15m/),
+      pane: id,
+    },
+  ])
+  expect(chartOf(page).primaryBars()).toHaveLength(bars)
+  expect(page.paneEvents()).toEqual([])
+})
+
+test('zoom in narrows p0 around its right edge; zoom out widens it back', async () => {
+  setClock(OWNER_0950)
+  sizeCells()
+  const page = await mountGrid({ answer: futuresHistory })
+  page.push(GRID_TOPICS.init, unlinkedInit())
+  await waitFor(page.ready)
+  const r = rangeOf(page, 'p0')
+  const p1 = rangeOf(page, 'p1')
+  page.push(GRID_TOPICS.command, { op: 'zoom', pane: 'p0', dir: 1 })
+  near(rangeOf(page, 'p0'), { from: r.to - spanOf(r) / 1.25, to: r.to })
+  page.push(GRID_TOPICS.command, { op: 'zoom', pane: 'p0', dir: -1 })
+  near(rangeOf(page, 'p0'), r)
+  page.push(GRID_TOPICS.command, { op: 'zoom', pane: 'p0', dir: -1 })
+  near(rangeOf(page, 'p0'), { from: r.to - spanOf(r) * 1.25, to: r.to })
+  near(rangeOf(page, 'p1'), p1)
+  expect(page.errors()).toEqual([])
+})
+
+test("fit returns p0 to its default view: the web's 120 bars and 4-bar pad, the price scale on auto", async () => {
+  setClock(OWNER_0950)
+  sizeCells()
+  // the synced setting with which the library's own reset fits every bar
+  fitsAllBars()
+  const page = await mountGrid({ answer: futuresHistory })
+  page.push(GRID_TOPICS.init, FUT_ONLY)
+  await waitFor(page.ready)
+  const id = page.grid().cells()[0]?.id as string
+  const chart = chartOf(page)
+  const n = chart.primaryBars().length
+  expect(n).toBeGreaterThan(120)
+  page.push(GRID_TOPICS.command, { op: 'zoom', pane: id, dir: 1 })
+  page.push(GRID_TOPICS.command, { op: 'zoom', pane: id, dir: 1 })
+  page.push(GRID_TOPICS.command, { op: 'pan', pane: id, dir: -1 })
+  chart.setAutoScale(false)
+  expect(chart.priceAxisState(0)?.autoFit).toBe(false)
+  expect(spanOf(chart.getVisibleLogicalRange())).toBeLessThan(100)
+
+  page.push(GRID_TOPICS.command, { op: 'fit', pane: id })
+  near(chart.getVisibleLogicalRange(), webView(n))
+  expect(chart.priceAxisState(0)?.autoFit).toBe(true)
+  expect(page.errors()).toEqual([])
+})
+
+test('a pan or zoom with no direction the page knows, or grid lines that are not on or off, is refused', async () => {
+  for (const bad of [
+    { op: 'pan', pane: 'p0', dir: 5 },
+    { op: 'pan', pane: 'p0', dir: 0 },
+    { op: 'zoom', pane: 'p0' },
+    { op: 'gridLines', on: 'off' },
+    { op: 'gridLines' },
+  ]) {
+    expect([bad, isGridCommand(bad)]).toEqual([bad, false])
+  }
+  for (const good of [
+    { op: 'pan', pane: 'p0', dir: -1 },
+    { op: 'zoom', pane: 'p0', dir: 1 },
+    { op: 'fit', pane: 'p0' },
+    { op: 'gridLines', on: false },
+  ]) {
+    expect([good, isGridCommand(good)]).toEqual([good, true])
+  }
+  // on the page: reported as its error, and nothing moves
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, NIFTY_ONLY)
+  await waitFor(page.ready)
+  const id = page.grid().cells()[0]?.id as string
+  const before = page.grid().cells()[0]?.widget.chart.getVisibleLogicalRange()
+  page.push(GRID_TOPICS.command, { op: 'pan', pane: id, dir: 5 })
+  await settle()
+  expect(page.errors()).toEqual(['openalgo-tv: grid.command is not a GridCommand'])
+  expect(page.grid().cells()[0]?.widget.chart.getVisibleLogicalRange()).toEqual(before)
+})
+
+test("without a TV choice each pane keeps the web's grid lines, and ready says they show", async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  expect(linesOf(page)).toEqual([
+    { id: 'p0', vertLines: false, horzLines: true },
+    { id: 'p1', vertLines: true, horzLines: true },
+  ])
+  expect(page.info().gridLines).toBe(true)
+})
+
+test('Grid lines off hides the lines of every pane at once, and on shows them all', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fourPaneInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  const before = page.events().length
+  page.push(GRID_TOPICS.command, { op: 'gridLines', on: false })
+  expect(linesOf(page)).toEqual(
+    ['p0', 'p1', 'p2', 'p3'].map((id) => ({ id, vertLines: false, horzLines: false })),
+  )
+  page.push(GRID_TOPICS.command, { op: 'gridLines', on: true })
+  // p0's web setting had its vertical lines off: the TV's choice is for both, on every pane
+  expect(linesOf(page)).toEqual(
+    ['p0', 'p1', 'p2', 'p3'].map((id) => ({ id, vertLines: true, horzLines: true })),
+  )
+  // nothing to tell native: the choice is its own
+  expect(page.events().slice(before)).toEqual([])
+})
+
+test("the TV's choice in grid.init is on every pane before the first frame paints, and ready says so", async () => {
+  // every frame the page asks for, up to ready: each pane's grid lines as that frame paints
+  const frames: Array<ReturnType<typeof linesOf>> = []
+  let page: Page | null = null
+  const raf = window.requestAnimationFrame.bind(window)
+  jest.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) =>
+    raf((t) => {
+      if (page !== null && grids.mock.results.length > 0 && page.ready() === undefined) {
+        frames.push(linesOf(page))
+      }
+      cb(t)
+    }),
+  )
+  page = await mountGrid()
+  page.push(GRID_TOPICS.init, {
+    ...(fixtureGridInit() as object),
+    gridLines: false,
+  } as unknown as JSONValue)
+  await waitFor(page.ready)
+  expect(frames.length).toBeGreaterThan(0)
+  for (const frame of frames) {
+    expect(frame).toEqual([
+      { id: 'p0', vertLines: false, horzLines: false },
+      { id: 'p1', vertLines: false, horzLines: false },
+    ])
+  }
+  expect(page.info().gridLines).toBe(false)
+  // the grid was built with them off, before the web's workspace and settings landed
+  expect(grids.mock.calls.at(-1)?.[1]).toMatchObject({
+    grid: { vertLines: false, horzLines: false },
+  })
+
+  // on for every pane, over the web's p0 setting
+  const shown = await mountGrid()
+  shown.push(GRID_TOPICS.init, {
+    ...(fixtureGridInit() as object),
+    gridLines: true,
+  } as unknown as JSONValue)
+  await waitFor(shown.ready)
+  expect(linesOf(shown)).toEqual([
+    { id: 'p0', vertLines: true, horzLines: true },
+    { id: 'p1', vertLines: true, horzLines: true },
+  ])
+})
+
+test("a layout change keeps the TV's grid lines on the panes it makes", async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, { ...(NIFTY_ONLY as object), gridLines: false } as JSONValue)
+  await waitFor(page.ready)
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '2x2' })
+  expect(page.grid().cells()).toHaveLength(4)
+  expect(linesOf(page).map(({ vertLines, horzLines }) => vertLines || horzLines)).toEqual([
+    false,
+    false,
+    false,
+    false,
+  ])
+  // switched on later: the same for a layout made after it
+  page.push(GRID_TOPICS.command, { op: 'gridLines', on: true })
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '1x1' })
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '1x2' })
+  expect(linesOf(page).map(({ vertLines, horzLines }) => vertLines && horzLines)).toEqual([
+    true,
+    true,
+  ])
+  expect(page.errors()).toEqual([])
 })

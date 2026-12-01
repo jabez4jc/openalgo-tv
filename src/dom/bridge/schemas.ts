@@ -190,6 +190,7 @@ const gridReady = z.strictObject({
   settingsRefused: z.array(id).max(MAX_GRID_PANES).optional(),
   customJs: z.enum(CUSTOM_JS_PROBES).optional(),
   catalog,
+  gridLines: z.boolean().optional(),
 })
 
 const cellRect = z.strictObject({ id, x: px, y: px, w: px, h: px })

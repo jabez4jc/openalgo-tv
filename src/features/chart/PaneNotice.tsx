@@ -4,12 +4,15 @@
 // goes, and says each pane's status instead (`pane` events); this is where the trader sees it.
 // - One notice at a time, for the active pane only: a second problem on that pane replaces the
 //   first, and another pane's shows once that pane is active.
-// - Reload takes the focus when the notice comes, and asks the page to load that pane again
-//   (`grid.redraw` with its id). The notice goes when the pane is ready again; if Reload still had
-//   the focus then, `onLeave` hands it back (the screen remakes the active pane's overlay).
+// - Reload takes the focus when the notice comes, but only when `takeFocus` says it may as the
+//   notice comes (task 8: the chart in front, no menu open, the focus on a pane's overlay or
+//   nowhere): never from the top bar, a menu, the chart tools or the inside of a pane. It asks the
+//   page to load that pane again (`grid.redraw` with its id). The notice goes when the pane is ready
+//   again; if Reload still had the focus then, `onLeave` hands it back (the screen remakes the active
+//   pane's overlay). `onFocus` tells the screen's remote the focus is above the chart.
 // - It covers one line of the chart at most: PANE_NOTICE_HEIGHT. While it shows, the pane overlays
 //   start under it (ChartScreen), so Down from Reload reaches the pane (fix round 1).
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import type { PaneInfo } from '~/dom/bridge/protocol'
 import { Text } from '~/ui/Text'
@@ -30,15 +33,46 @@ export function usePaneProblem(): { pane: PaneInfo; line: string } | null {
   return pane === null || line === null ? null : { pane, line }
 }
 
-export function PaneNotice({ onLeave }: { onLeave?: () => void }) {
+export function PaneNotice({
+  onLeave,
+  onFocus,
+  takeFocus = true,
+}: {
+  onLeave?: () => void
+  onFocus?: () => void
+  /** Reload may take the focus as the notice comes. */
+  takeFocus?: boolean
+}) {
   const problem = usePaneProblem()
   if (problem === null) return null
-  return <Notice pane={problem.pane.id} line={problem.line} onLeave={onLeave} />
+  return (
+    <Notice
+      pane={problem.pane.id}
+      line={problem.line}
+      onLeave={onLeave}
+      onFocus={onFocus}
+      takeFocus={takeFocus}
+    />
+  )
 }
 
-function Notice({ pane, line, onLeave }: { pane: string; line: string; onLeave?: () => void }) {
+function Notice({
+  pane,
+  line,
+  onLeave,
+  onFocus,
+  takeFocus,
+}: {
+  pane: string
+  line: string
+  onLeave?: () => void
+  onFocus?: () => void
+  takeFocus: boolean
+}) {
   const controls = useGridControls()
   const { c } = useTheme()
+  // Decided as the notice comes: a later change never pulls the focus to it.
+  const [preferred] = useState(takeFocus)
   // Reload has the focus: when the notice goes, the focus must go somewhere the remote sees.
   const focused = useRef(false)
   const leave = useRef(onLeave)
@@ -60,10 +94,11 @@ function Notice({ pane, line, onLeave }: { pane: string; line: string; onLeave?:
       </Text>
       <Focusable
         testID="pane-notice-reload"
-        preferred
+        preferred={preferred}
         grow={false}
         onFocus={() => {
           focused.current = true
+          onFocus?.()
         }}
         onBlur={() => {
           focused.current = false

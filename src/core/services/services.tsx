@@ -27,7 +27,7 @@ import {
   profileProduct,
   type ServerProfile,
 } from '~/core/config/profile'
-import { type KV, profileStorage } from '~/core/config/storage'
+import { type KV, type ProfileStorage, profileStorage } from '~/core/config/storage'
 import { pollNetwork } from '~/core/config/urlRules'
 import type { SecureKV } from '~/core/credentials/secureKV'
 import { createBrokerStatus } from '~/core/credentials/status'
@@ -108,6 +108,11 @@ export type SignOutSeam = {
 
 export type Services = {
   profile: ProfileHandle
+  /**
+   * This profile's own records on the TV (`oa.<profile id>.<name>`): what the TV keeps for the
+   * signed-in profile, such as the chart's grid lines (ruling M2-R12). Never sent to the server.
+   */
+  storage: ProfileStorage
   /** The sign-in: this device's tokens, in memory from the cold start. Never shown or logged. */
   session: DeviceSession
   http: HttpClient
@@ -187,6 +192,7 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
   const conn = useConnection
   const profile = createProfileHandle(deps.kv, initial)
   const pid = initial.id
+  const storage = profileStorage(deps.kv, pid)
   const tokenStore = createTokenStore(deps.secureKV, deps.kv, pid)
   const wire = createDeviceWire({ fetch: deps.fetch, now: deps.now })
   let appActive = true
@@ -398,7 +404,7 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
   // unlocked, talking and not signing out, a ban through the guard.
   const chartSync = createChartSyncController({
     profile: () => profile.get(),
-    storage: profileStorage(deps.kv, pid),
+    storage,
     platform: deps.chartSync ?? null,
     bearer: {
       token: () => session.access('read'),
@@ -558,6 +564,7 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
 
   const s: Services = {
     profile,
+    storage,
     session,
     http,
     api,

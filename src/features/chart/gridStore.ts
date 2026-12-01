@@ -3,8 +3,10 @@
 // the menu offers, what was left out of the web's setup and the panes whose web chart settings
 // were refused in part. Besides the events: the web layout the page was built from and the
 // layout the TV picked over it (TV design 5.3), which lasts as long as the page. And `pick`, an
-// instrument chosen elsewhere (search; watchlists in milestone 3) for the active pane. One page at
-// a time: a page that loads starts it over (`pick` aside, which outlives a page).
+// instrument chosen elsewhere (search; watchlists in milestone 3) for the active pane. And the
+// chart tools' grid lines (task 8): the TV's choice, kept on the TV for the profile and read again
+// for each page, and whether the page's panes show any (its ready). One page at a time: a page
+// that loads starts it over (`pick` and the grid lines choice aside, which outlive a page).
 import { create } from 'zustand'
 import type {
   Catalog,
@@ -36,7 +38,11 @@ export type GridState = {
   web: WebLayout | null
   /** The layout on screen: the web's, or the one the TV picked over it on this page. */
   tvLayout: TvLayout
+  /** Some pane of this page showed grid lines at ready; null before ready. */
+  linesShown: boolean | null
   pick: Inst | null
+  /** The TV's grid lines for every pane; null: each pane keeps the web's. */
+  gridLines: boolean | null
 }
 
 export type GridStore = GridState & {
@@ -45,10 +51,11 @@ export type GridStore = GridState & {
   setWeb(web: WebLayout): void
   setTvLayout(layout: TvLayout): void
   setPick(i: Inst | null): void
+  setGridLines(on: boolean | null): void
 }
 
 /** A page that has said nothing yet: what a new page starts from. */
-export const EMPTY_GRID: Omit<GridState, 'pick'> = {
+export const EMPTY_GRID: Omit<GridState, 'pick' | 'gridLines'> = {
   panes: {},
   order: [],
   active: null,
@@ -60,11 +67,13 @@ export const EMPTY_GRID: Omit<GridState, 'pick'> = {
   settingsRefused: [],
   web: null,
   tvLayout: 'web',
+  linesShown: null,
 }
 
 export const useGridStore = create<GridStore>()((set) => ({
   ...EMPTY_GRID,
   pick: null,
+  gridLines: null,
   fromEvent(e) {
     switch (e.name) {
       case 'loaded':
@@ -78,6 +87,7 @@ export const useGridStore = create<GridStore>()((set) => ({
           catalog: e.info.catalog,
           dropped: e.info.dropped,
           settingsRefused: e.info.settingsRefused ?? [],
+          linesShown: e.info.gridLines ?? null,
         })
       case 'pane':
         return set((s) => ({
@@ -105,7 +115,12 @@ export const useGridStore = create<GridStore>()((set) => ({
   setWeb: (web) => set({ web }),
   setTvLayout: (tvLayout) => set({ tvLayout }),
   setPick: (pick) => set({ pick }),
+  setGridLines: (gridLines) => set({ gridLines }),
 }))
+
+/** What the chart tools' Grid lines says: the TV's choice, else what the page shows, else on. */
+export const gridLinesOn = (s: Pick<GridState, 'gridLines' | 'linesShown'>): boolean =>
+  s.gridLines ?? s.linesShown ?? true
 
 /** The pane the top bar names: the active one, else the first. */
 export function activePane(s: Pick<GridState, 'panes' | 'order' | 'active'>): PaneInfo | null {

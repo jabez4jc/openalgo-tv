@@ -168,6 +168,14 @@ test('ready names the panes whose web chart settings the TV refused in part, bou
   expect(ok(ready(info({ settingsRefused: ids(9) })))).toBe(false)
 })
 
+test('ready may say whether the grid lines show (task 8); only as true or false', () => {
+  expect(ok(ready(info({ gridLines: true })))).toBe(true)
+  expect(ok(ready(info({ gridLines: false })))).toBe(true)
+  expect(ok(ready(info({})))).toBe(true)
+  expect(ok(ready(info({ gridLines: 'on' as unknown as boolean })))).toBe(false)
+  expect(ok(ready(info({ gridLines: null as unknown as boolean })))).toBe(false)
+})
+
 test("a pane whose chart is behind is 'stale' with its reason, in ready and in a pane event; another status is refused", () => {
   const stale = pane({ status: 'stale', message: 'openalgo-charts: history request failed (502)' })
   expect(ok(event({ name: 'pane', pane: stale }))).toBe(true)

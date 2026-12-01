@@ -2,8 +2,8 @@
 // the page applies each command to the grid. A command for a pane the page does not have changes
 // nothing and says so, with that pane (Review Focus 3). The commands land as the milestone builds
 // them: focus, maximize and the Layout menu's setLayout and fill with the grid of four (task 7),
-// pan, zoom and fit inside a pane (task 8), and the pane menu's symbol, interval, chart type and
-// studies (task 9). Until then each says it is not yet.
+// pan, zoom and fit inside a pane and the chart tools' grid lines (task 8), and the pane menu's
+// symbol, interval, chart type and studies (task 9). Until then each says it is not yet.
 import { CHART_GRID_LAYOUTS, type ChartGrid, type ChartGridCell } from 'openalgo-charts/widget'
 import {
   GRID_PRESETS,
@@ -12,6 +12,7 @@ import {
   MAX_GRID_PANES,
   type PaneFill,
 } from '~/dom/bridge/protocol'
+import type { Navigator } from './navigate'
 
 /**
  * The page as a command reaches it: its grid, once built, and what the page tells native after a
@@ -25,6 +26,10 @@ export type CommandPage = {
   made(cells: readonly ChartGridCell[]): void
   /** The cells a fill changed. */
   filled(cells: readonly ChartGridCell[]): void
+  /** The remote inside a pane: pan, zoom and fit. */
+  nav: Navigator
+  /** The TV's grid lines, on every pane now and on each pane a layout makes later. */
+  setGridLines(on: boolean): void
 }
 
 /** `pane`: the pane the command failed for, when it names one. */
@@ -66,6 +71,8 @@ function isFill(x: unknown): x is PaneFill {
 export function isGridCommand(x: unknown): x is GridCommand {
   if (!isObj(x) || typeof x.op !== 'string') return false
   if (x.op === 'setLayout') return typeof x.preset === 'string' && PRESETS.has(x.preset)
+  if (x.op === 'gridLines') return typeof x.on === 'boolean'
+  if ((x.op === 'pan' || x.op === 'zoom') && x.dir !== -1 && x.dir !== 1) return false
   if (x.op === 'fill') {
     return (
       Array.isArray(x.cells) &&
@@ -116,6 +123,11 @@ export function runCommand(page: CommandPage, c: GridCommand): CommandResult {
     return { ok: true }
   }
 
+  if (c.op === 'gridLines') {
+    page.setGridLines(c.on)
+    return { ok: true }
+  }
+
   if (c.op === 'fill') {
     // every pane first: one the page does not have changes none of them
     const unknown = c.cells.find((f) => cellOf(f.pane) === undefined)
@@ -140,8 +152,22 @@ export function runCommand(page: CommandPage, c: GridCommand): CommandResult {
   }
 
   if (c.pane !== null && cellOf(c.pane) === undefined) return noChart(c.pane)
+  const nav = (cell: ChartGridCell) => ({
+    id: cell.id,
+    chart: cell.widget.chart,
+    controller: cell.widget.dataController,
+  })
 
   switch (c.op) {
+    case 'pan':
+      page.nav.pan(nav(cellOf(c.pane) as ChartGridCell), c.dir)
+      return { ok: true }
+    case 'zoom':
+      page.nav.zoom(nav(cellOf(c.pane) as ChartGridCell), c.dir)
+      return { ok: true }
+    case 'fit':
+      page.nav.fit(nav(cellOf(c.pane) as ChartGridCell))
+      return { ok: true }
     case 'focus': {
       const was = grid.active().id
       grid.setActive(c.pane)

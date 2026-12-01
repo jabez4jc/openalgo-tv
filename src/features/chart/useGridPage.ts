@@ -4,11 +4,12 @@
 //   apply moves the epoch, so the page is built again once over the web's setup; Reload makes a
 //   new page under the epoch then.
 // - Each page reads its sources as it is made: the server's intervals and calendars (once per
-//   IST day, shared with the gateway) and chart sync's prepared grid. Once the page has loaded it
-//   gets `grid.init`, when every source is in or SOURCE_WAIT_MS after the load, whichever is first:
+//   IST day, shared with the gateway), chart sync's prepared grid, and the TV's grid lines choice
+//   for this profile (task 8; the chart tools show it). Once the page has loaded it gets
+//   `grid.init`, when every source is in or SOURCE_WAIT_MS after the load, whichever is first:
 //   a source still out goes as its fallback (the default intervals and calendars; no web setup,
-//   one NSE_INDEX:NIFTY pane). Calendars that come later follow as `grid.calendars`; nothing else
-//   builds the page again.
+//   one NSE_INDEX:NIFTY pane; the web's grid lines). Calendars that come later follow as
+//   `grid.calendars`; nothing else builds the page again.
 // - Never a grid.init for a stale epoch, and never a page built twice for one epoch: prepareGrid
 //   may apply a stored copy itself (a slow start), so its answer can be newer than the page's key.
 //   Then this page gets nothing, and the page made for that epoch gets the init.
@@ -54,6 +55,7 @@ import { DEFAULT_CALENDARS } from '~/market/chart/calendar'
 import { chartIntervals } from '~/market/chart/intervals'
 import type { ChartSources } from '~/market/chart/sources'
 import { GONE_COPY, TIMEOUT_COPY } from './copy'
+import { readGridLines } from './gridLines'
 import { EMPTY_GRID, useGridStore } from './gridStore'
 import { webLayoutOf } from './layouts'
 import { chartSourcesFor, useGridGateway } from './useGridGateway'
@@ -98,6 +100,8 @@ type Page = {
   at: number
   sources?: ChartSources
   prepared?: GridPrepared | null
+  /** The TV's grid lines choice for this profile; null for none. */
+  gridLines?: boolean | null
 }
 const newPage = (n: number, epoch: number): Page => ({
   n,
@@ -256,6 +260,12 @@ export function useGridPage(): GridPage {
         arrived()
       })
     } else p.prepared = null
+    void readGridLines(s.storage).then((on) => {
+      p.gridLines = on
+      // the chart tools say what this page is built with
+      if (live && pageRef.current === p) useGridStore.getState().setGridLines(on)
+      arrived()
+    })
     return () => {
       live = false
     }
@@ -302,7 +312,8 @@ export function useGridPage(): GridPage {
     // a new page for the epoch now is on its way: this one gets nothing
     if (p.epoch !== epochRef.current) return
     if (!sent.current.init) {
-      const pending = p.sources === undefined || p.prepared === undefined
+      const pending =
+        p.sources === undefined || p.prepared === undefined || p.gridLines === undefined
       if (pending && waited !== loads) return
       const prepared = p.prepared ?? null
       // prepareGrid applied a newer copy itself: the page made for that epoch builds it
@@ -318,6 +329,7 @@ export function useGridPage(): GridPage {
         drawings: grid?.drawings ?? {},
         fallback: { ...FALLBACK_INST },
         setup: prepared?.setup ?? null,
+        gridLines: p.gridLines ?? null,
       }
       push(GRID_TOPICS.init, init)
       // the web layout the Layout menu fills from, and goes back to

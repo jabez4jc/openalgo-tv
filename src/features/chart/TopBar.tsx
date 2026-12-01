@@ -17,12 +17,18 @@ export const TOP_BAR_HEIGHT = 44
 export function TopBar({
   onLayout,
   onSettings,
-  layoutFocus = false,
+  focusKey = 0,
+  onFocus,
 }: {
   onLayout: () => void
   onSettings: () => void
-  /** The Layout menu just closed: Layout takes the focus back. */
-  layoutFocus?: boolean
+  /**
+   * A new key makes Layout again as the preferred view, so it takes the focus: the Layout menu
+   * closed, or the remote's Menu key asked for the top bar (task 8).
+   */
+  focusKey?: number
+  /** An item of the top bar took the focus. */
+  onFocus?: () => void
 }) {
   const pane = useGridStore(activePane)
   const catalog = useGridStore((s) => s.catalog)
@@ -50,10 +56,16 @@ export function TopBar({
           </Text>
         ) : null}
       </View>
-      <Focusable testID="top-layout" preferred={layoutFocus} onPress={onLayout}>
+      <Focusable
+        key={`layout:${focusKey}`}
+        testID="top-layout"
+        preferred={focusKey > 0}
+        onFocus={onFocus}
+        onPress={onLayout}
+      >
         <Text style={styles.item}>{CHART_COPY.layout}</Text>
       </Focusable>
-      <Focusable testID="top-settings" onPress={onSettings}>
+      <Focusable testID="top-settings" onFocus={onFocus} onPress={onSettings}>
         <Text style={styles.item}>{CHART_COPY.settings}</Text>
       </Focusable>
     </View>

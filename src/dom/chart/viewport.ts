@@ -12,7 +12,9 @@ export const RIGHT_PAD_BARS = 4
 export const MAX_DEFAULT_SPACING = 14
 
 /** The chart's view as the web opens it. */
-export function applyDefaultView(chart: Chart): void {
+export function applyDefaultView(
+  chart: Pick<Chart, 'primaryBars' | 'setVisibleLogicalRange' | 'timeScale'>,
+): void {
   const count = chart.primaryBars().length
   if (count > VISIBLE_BARS) {
     const to = count - 1 + RIGHT_PAD_BARS
@@ -20,6 +22,20 @@ export function applyDefaultView(chart: Chart): void {
   } else if (count > 0 && chart.timeScale.barSpacing > MAX_DEFAULT_SPACING) {
     chart.timeScale.setBarSpacing(MAX_DEFAULT_SPACING)
   }
+}
+
+/**
+ * The chart back on the view it opened on (task 8: the remote's fit, the chart tools' Reset view):
+ * the library's reset first, for what it puts back that is not the window (every price axis on
+ * autoscale, no ratio lock, no motion), then the web's window over it, as the pane opened. In one
+ * task, so the fit-all the reset makes under a synced `navigation.defaultVisibleBars` of 0 is
+ * never painted.
+ */
+export function resetView(
+  chart: Pick<Chart, 'resetScale'> & Parameters<typeof applyDefaultView>[0],
+): void {
+  chart.resetScale()
+  applyDefaultView(chart)
 }
 
 /**

@@ -169,6 +169,11 @@ export type GridInit = {
   drawings: { [pane: string]: PaneDrawings[] }
   fallback: Inst
   setup: ChartSetupInit | null
+  /**
+   * The TV's grid lines for every pane (task 8, ruling M2-R17), applied before the first paint:
+   * null (or absent) keeps each pane's own, the web's.
+   */
+  gridLines?: boolean | null
 }
 
 /** The most panes an event or a command names: the largest web grid (eight), whatever the TV's cap. */
@@ -185,12 +190,17 @@ export type GridPreset = (typeof GRID_PRESETS)[number]
 /** A pane a TV layout made, and what it shows: no studies, the web's first pane's interval. */
 export type PaneFill = { pane: string; inst: Inst; interval: string }
 
-/** What native asks of the grid (`grid.command`); `dir` is -1 (left, out) or 1 (right, in). */
+/**
+ * What native asks of the grid (`grid.command`); `dir` is -1 (left, out) or 1 (right, in). `fit`
+ * puts the pane back on its first view (the web's).
+ */
 export type GridCommand =
   | { op: 'focus'; pane: string }
   | { op: 'pan'; pane: string; dir: -1 | 1 }
   | { op: 'zoom'; pane: string; dir: -1 | 1 }
   | { op: 'fit'; pane: string }
+  /** The chart tools' Grid lines: shown or hidden on every pane at once (task 8). */
+  | { op: 'gridLines'; on: boolean }
   /** null restores the grid. */
   | { op: 'maximize'; pane: string | null }
   | { op: 'symbol'; pane: string; inst: Inst }
@@ -249,6 +259,8 @@ export type GridReady = {
   /** The custom JavaScript check (chart sync); absent without a setup. */
   customJs?: CustomJsProbe
   catalog: Catalog
+  /** Some pane shows grid lines: what the chart tools' Grid lines says before the TV has a choice. */
+  gridLines?: boolean
 }
 
 /** The longest workspace snapshot the page sends, as JSON text. */

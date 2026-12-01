@@ -31,6 +31,31 @@ export const CHART_COPY = {
   updateApp: 'Update the app to use your chart setup from OpenAlgo web',
 } as const
 
+/** Inside a pane (task 8): the plan's words. */
+export const PANE_HINT =
+  'Left and Right scroll, Up and Down zoom, Select for the menu, Back to leave'
+
+/**
+ * The chart's hint line (ruling M2-R16 item 2): what the keys do where the focus is, in words.
+ * The grid's, the pane's and the tools' are the owner's (ruling M2-R17).
+ */
+export const HINT_COPY = {
+  grid: 'OK: open chart · Down: chart tools · Up: top bar',
+  pane: PANE_HINT,
+  toolbar: 'OK: apply · Up: back to the chart',
+  topBar: 'OK: open · Left/Right: move · Down: chart',
+  menu: 'OK: pick · Back: close',
+  failed: 'OK: reload',
+} as const
+
+/** The chart tools under the chart (ruling M2-R17): plain words, and the grid lines as they are. */
+export const TOOL_COPY = {
+  zoomIn: 'Zoom in',
+  zoomOut: 'Zoom out',
+  reset: 'Reset view',
+  gridLines: (on: boolean) => `Grid lines: ${on ? 'On' : 'Off'}`,
+} as const
+
 /** The Layout menu's names (owner, 2026-11-30). */
 export const LAYOUT_COPY: Readonly<Record<TvLayout, string>> = {
   web: 'Web layout',
