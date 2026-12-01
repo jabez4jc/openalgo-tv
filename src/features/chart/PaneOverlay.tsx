@@ -28,15 +28,22 @@
 // Select on a pane's overlay enters it (task 8, `onEnter`): while `entered` names it, that pane
 // alone is focusable here, as one view inside a focus guide that traps all four directions, so the
 // remote's arrows scroll and zoom it instead of moving the focus. Select on it is `onEnteredPress`
-// (the pane menu, task 9); Back leaves it (the screen's remote).
+// (the pane menu, task 9a); Back leaves it (the screen's remote). The entered pane's ring is wider
+// and in the theme's accent blue (task 9a), so entering shows; a new `focusKey` makes its view
+// again, so it takes the focus back when the pane menu closes. The cover tells the screen when it
+// takes the focus (`onCoverFocus`, task 9a), so the remote and the hint line know where it is.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { type HostInstance, StyleSheet, TVFocusGuideView, type ViewStyle } from 'react-native'
+import { useTheme } from '~/ui/theme'
 import { Focusable } from '~/ui/tv/Focusable'
 import { useGridControls } from './controls'
 import { homePane, useGridStore } from './gridStore'
 import { type OverlayRect, overlayRects } from './overlay'
 
 const nothing = () => {}
+
+/** The ring of the pane the remote is inside, in dp: twice the focus ring's. */
+export const ENTERED_RING = 6
 
 /** A pane overlay's view came (`mounted`) or went. */
 export type PaneViewListener = (pane: string, view: HostInstance, mounted: boolean) => void
@@ -50,6 +57,7 @@ export function PaneOverlay({
   onEnteredPress = nothing,
   onPaneFocus = nothing,
   onPaneView = nothing,
+  onCoverFocus = nothing,
 }: {
   host: { width: number; height: number } | null
   focusKey?: number
@@ -65,7 +73,10 @@ export function PaneOverlay({
   onPaneFocus?: (pane: string) => void
   /** A pane overlay's view came or went (a stable function: a new one remakes the refs). */
   onPaneView?: PaneViewListener
+  /** The cover took the focus while the chart loads. */
+  onCoverFocus?: () => void
 }) {
+  const theme = useTheme()
   const cells = useGridStore((s) => s.cells)
   const viewport = useGridStore((s) => s.viewport)
   const home = useGridStore(homePane)
@@ -109,9 +120,12 @@ export function PaneOverlay({
         style={r === undefined ? [styles.cover, { top: insetTop }] : [styles.cell, placed(r)]}
       >
         <Focusable
+          key={focusKey}
           testID={`pane-entered-${entered}`}
           preferred
           grow={false}
+          ringWidth={ENTERED_RING}
+          ringColor={theme.entered}
           onPress={onEnteredPress}
           onFocus={() => onPaneFocus(entered)}
           style={styles.cover}
@@ -131,7 +145,10 @@ export function PaneOverlay({
         preferred
         grow={false}
         onPress={nothing}
-        onFocus={() => setCoverLeft(false)}
+        onFocus={() => {
+          setCoverLeft(false)
+          onCoverFocus()
+        }}
         onBlur={() => {
           if (coverOn.current) setCoverLeft(true)
         }}

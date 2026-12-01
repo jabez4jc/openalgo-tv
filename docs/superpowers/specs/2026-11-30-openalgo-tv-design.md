@@ -173,11 +173,23 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
 - The web layout's panes in their grid (single, two columns, two rows, one-and-two, four), each with its symbol,
   interval, chart type, studies and drawings from the web. Larger web grids (six, eight) show their first four panes and
   say so (section 6.3).
-- **The top bar** (44 dp) reads, for the focused pane:
-  `NIFTY · 5m · Candles | Chart setup comes from OpenAlgo web | Layout | Watchlist | Option chain | Search | Settings`.
-  Watchlist and Option chain are not shown until Milestone 3 builds them, and Search until Milestone 2's task 9, so
-  there are no disabled items. Under the sync line, a web layout larger than the grid cap says how much of it shows:
-  "Showing 4 of the 8 charts in your OpenAlgo web layout" (while the web layout, not one the TV picked, is on screen).
+- **The top bar** (44 dp; ruling M2-R18, owner 2026-12-01: "chart setup comes from openalgo web is not required use it
+  for showing other useful menus") is /trading's controls for the active pane, each a button showing what the pane
+  shows now: `[NIFTY29DEC26FUT] [15m] [Candles] [Indicators] ... [Layout] [Settings]`. The symbol opens the symbol
+  search for that pane (task 9b; until then a screen that says "Search arrives in the next build", with Back); the
+  interval, the chart type and Indicators open the pane menu's own panels for it, and Back gives the focus back to the
+  button. The buttons follow the active pane (the one the focus was last on) as it changes; the symbol ends in an
+  ellipsis at 16 characters; the interval is the short code the web shows (`15m`), the menu names it in words. While
+  the chart loads or cannot be shown, the value buttons are dimmed and the focus passes them by (so are the chart
+  tools); Layout and Settings work all the time. Milestone 3 puts Watchlist and Option chain before Layout. Its hint:
+  "OK: change · Left/Right: move · Down: chart".
+- **Chart sync's line** (task 9a): chart sync is no longer said in the top bar. Only when it applies, one line between
+  the top bar and the chart (the chart is not covered) says: an empty web setup, "Open the chart on OpenAlgo web once
+  to bring its setup here"; a setup the TV could not fetch (still waiting, or a copy from earlier) or one that changed
+  on the web, its sentence with a `Sync now` button; no Charts on this device or an app too old, its sentence alone.
+  A web layout larger than the grid cap says on the same line how much of it shows: "Showing 4 of the 8 charts in
+  your OpenAlgo web layout" (while the web layout, not one the TV picked, is on screen). It never stacks with a pane's
+  notice: the notice wins. (Task 10 adds Settings' chart setup row.)
 - **The Layout picker** (owner, 2026-11-30): a Layout item in the top bar offers `web` (the web layout, the default),
   `1x1`, `2 side by side` (1 row, 2 columns), `2 stacked` (2 rows, 1 column), `1 + 2` (one large pane left, two stacked
   right) and `2x2`, never more than the grid cap (section 6.3). A picked layout is a TV change: it lasts until the app
@@ -201,7 +213,19 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   - Select on a pane **enters the pane**:
     - Left and Right scroll the time axis.
     - Up and Down zoom.
-    - Select opens the pane menu: symbol (search; watchlists in Milestone 3), interval, chart type, studies (add from the list, remove), full screen, fit.
+    - Select (or Menu) opens **the pane menu** (rulings M2-R14, M2-R16, M2-R18), a side panel the focus stays in,
+      with seven items: Symbol (the symbol search; watchlists in Milestone 3); Interval (the web's favourites first,
+      then the server's list, in plain words: "15 minutes"); Chart type (every chart type the widget offers, by
+      name: 17 in openalgo-charts 2.7.5 with the indicator and transform tiers); Indicators (Add indicator: a group,
+      then a study, the built-ins and the trader's OpenScript studies, never a custom JavaScript indicator; Remove
+      indicator: the pane's studies; Indicator settings: a study, then its settings as native rows built from its
+      input descriptor, a number stepped with Left and Right by its step within its bounds, a switch turned with OK,
+      a choice cycled with Left and Right, a colour picked from Blue, Red, Green, Orange, Purple, Teal, Grey, Black and
+      White, then Apply or Back); Full screen or Exit full screen (not in a grid of one); Reset view; Sync now. Back
+      closes a panel, then the menu, and the focus is back inside the pane. A change of symbol, interval, chart type,
+      studies or a study's settings is the TV's change (`markTvChange`) once the page shows it; Reset view and Full
+      screen are not. The page applies a study's settings with the library's own `setSettings`, after checking each
+      key and value against the study's descriptor (`studySettings`).
     - Back leaves the pane.
   - Back in the grid restores a maximized pane; otherwise it leaves the app, as Milestone 1's Home did. It never signs out.
   - Media play/pause, where the remote has it, toggles full screen for the focused pane.
@@ -215,9 +239,13 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   overlay of the pane the focus came from as its native Up (`nextFocusUp`), and the row traps Down, Left and Right
   only. The tools and the top bar's items are pills with the theme's soft fill and edge, so they read as buttons
   before they have the focus (Task 8 fix round 1, from the owner's TV).
-- **The hint line** under the tools (ruling M2-R16): in the grid "OK: open chart · Down: chart tools · Up: top bar";
-  inside a pane "Left and Right scroll, Up and Down zoom, Select for the menu, Back to leave"; on the tools
-  "OK: apply · Up: back to the chart".
+- **The hint line** under the tools (ruling M2-R16), true for where the focus is (task 9a): in the grid of one row "OK:
+  open chart · Down: chart tools · Up: top bar" (a top-row pane of two rows says "Down: move", a bottom-row pane "Up:
+  move"); on the loading cover "The chart is loading · Up: top bar"; on a pane notice's Reload "OK: reload · Up: top
+  bar · Down: chart"; on a page that cannot be shown "OK: reload · Up: top bar" (from its top bar, Back returns to
+  Reload); inside a pane "Left and Right scroll, Up and Down zoom, Select for the menu, Back to leave"; on the tools
+  "OK: apply · Up: back to the chart"; in the pane menu what OK, Left/Right and Back do there. A pane the remote is
+  inside has a thicker ring in an accent blue, so entering it shows.
 - Changes made on the TV last until the app is opened again, as on the phone.
 - **Where a picked symbol opens** (Claude's call): there is one chart surface, the layout. Select on a watchlist row
   or an option leg puts that symbol into the **active pane** (the pane last focused; the first pane before any focus),
@@ -326,7 +354,9 @@ The WebView never takes D-pad focus on its own: it is patched non-focusable. Nat
   commands. The page applies pan and zoom as pure range functions, and fetches older history with the data controller's
   `loadMore()`, one page request per pane at a time; an older page that fails is that pane's `error`. Fit (and the
   chart tools' Reset view) is the pane's first view, the web's, never the library's reset alone, which fits every bar
-  under a synced `navigation.defaultVisibleBars` of 0. The panes' web viewport links still hold: a pan of a linked pane
+  under a synced `navigation.defaultVisibleBars` of 0. Zoom in, Zoom out and Reset view on the active pane move the
+  panes the web's viewport link joins it to as well (ruling M2-R19: one-way sync, the web's link setting wins). The
+  panes' web viewport links still hold: a pan of a linked pane
   moves the others, as on the web.
 - The widget's own toolbar and dialogs are hidden on TV; the TV's menus are native and focusable.
 

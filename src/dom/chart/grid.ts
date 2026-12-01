@@ -35,6 +35,12 @@
 // are the TV's for every pane when native has a choice: the grid is built with them, they are put
 // over the web's workspace and settings before the first frame, and each pane a layout makes gets
 // them too. Without a choice each pane keeps the web's, and ready says whether any shows.
+//
+// The pane menu (task 9a): a symbol, interval, chart type, study or study setting the remote
+// changed is said at once as that pane's `pane` event (loading again for a new symbol or
+// interval), with each study's settings the TV can change (catalog.ts). SNAPSHOT_MS after the
+// last such change the grid's workspace follows as a `snapshot`, when its JSON is at most
+// MAX_SNAPSHOT_CHARS (task 10 keeps it on the TV); a larger one is not sent.
 import { type DataFeed, type OpenAlgoLiveDataFeed, registeredIndicators } from 'openalgo-charts'
 import { type ChartGrid, type ChartGridCell, createChartGrid } from 'openalgo-charts/widget'
 import {
@@ -45,6 +51,8 @@ import {
   GRID_TOPICS,
   type GridInit,
   type GridReady,
+  type JSONValue,
+  MAX_SNAPSHOT_CHARS,
   type PaneDropped,
 } from '~/dom/bridge/protocol'
 import type { DomClient } from '~/dom/web/client'
@@ -74,6 +82,8 @@ type Scheme = 'dark' | 'light'
 export const MAX_MESSAGE = 500
 /** The most dropped studies `ready` carries (dom/bridge/schemas.ts). */
 const DROPPED_MAX = 256
+/** How long after the pane menu's last change the grid's snapshot goes (Global Constraints). */
+export const SNAPSHOT_MS = 2_000
 const ignore = () => {}
 
 export const messageOf = (x: unknown): string =>
@@ -202,6 +212,8 @@ export function openGridPage(
     send({ v: 1, kind: 'event', name: 'error', message: messageOf(e), load: true })
   // The TV's grid lines for every pane, from grid.init or the chart tools; null keeps the web's.
   let gridLines: boolean | null = null
+  // The snapshot due after the pane menu's last change.
+  let snapshotTimer: ReturnType<typeof setTimeout> | null = null
   // The remote inside a pane. An older page that failed is said once, as that pane's error: the
   // widget's own line for it is hidden with its other status rows.
   const nav = createNavigator({
@@ -405,6 +417,28 @@ export function openGridPage(
   const onResize = () => sendLayout()
   window.addEventListener('resize', onResize)
 
+  /**
+   * The grid's workspace, SNAPSHOT_MS after the pane menu's last change: sent when its JSON is at
+   * most MAX_SNAPSHOT_CHARS, else not at all.
+   */
+  function snapshotSoon() {
+    if (snapshotTimer !== null) clearTimeout(snapshotTimer)
+    snapshotTimer = setTimeout(() => {
+      snapshotTimer = null
+      const g = grid
+      if (g === null || g.isDestroyed || disposed) return
+      let json: string
+      try {
+        json = JSON.stringify(g.getWorkspace())
+      } catch {
+        return
+      }
+      if (json.length > MAX_SNAPSHOT_CHARS) return
+      const workspace = JSON.parse(json) as { [k: string]: JSONValue }
+      send({ v: 1, kind: 'event', name: 'snapshot', workspace })
+    }, SNAPSHOT_MS)
+  }
+
   /** Native's side of a command: the panes a layout made or a fill changed, as they load now. */
   const commandPage: CommandPage = {
     grid: () => grid,
@@ -429,6 +463,14 @@ export function openGridPage(
     setGridLines(on) {
       gridLines = on
       if (grid !== null && !grid.isDestroyed) applyGridLines(grid.cells(), on)
+    },
+    changed(cells, loads) {
+      for (const cell of cells) {
+        if (loads) statuses.set(cell.id, { status: 'loading' })
+        send({ v: 1, kind: 'event', name: 'pane', pane: paneInfo(cell, statusOf(cell)) })
+      }
+      if (loads) applyLiveSoon()
+      snapshotSoon()
     },
   }
 
@@ -614,6 +656,7 @@ export function openGridPage(
       window.removeEventListener('resize', onResize)
       if (liveTimer !== null) clearTimeout(liveTimer)
       if (lookTimer !== null) clearTimeout(lookTimer)
+      if (snapshotTimer !== null) clearTimeout(snapshotTimer)
       for (const off of offs) off()
       for (const off of gridOffs.splice(0)) off()
       for (const off of cellOffs.values()) off()

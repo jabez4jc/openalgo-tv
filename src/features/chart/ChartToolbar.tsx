@@ -8,7 +8,8 @@
 //   `active` answer arrives (fix round 1), else the page's, else the first.
 // - Grid lines says what the chart shows and switches every pane's lines at once; the choice is
 //   kept on the TV for the profile (ruling M2-R12) and every later page is built with it.
-// - Until the chart is ready the tools do nothing, as the Layout menu.
+// - Until the chart is ready the tools do nothing, as the Layout menu, and they look it: dimmed,
+//   and the focus engine passes them by (task 9a).
 // - The row is one focus guide across the chart's width. Down from any bottom-row pane enters it
 //   at Zoom in (its destination); Down, Left and Right keep the focus in the row (Left and Right
 //   move along it). Up is not trapped: every tool names the view of the pane the focus came from
@@ -26,7 +27,7 @@ import { TvButton } from '~/ui/tv/TvButton'
 import { useGridControls } from './controls'
 import { TOOL_COPY } from './copy'
 import { saveGridLines } from './gridLines'
-import { gridLinesOn, homePane, useGridStore } from './gridStore'
+import { gridLinesOn, targetPane, useGridStore } from './gridStore'
 
 /** The row's height in dp: one line of body text in a button with its focus ring. */
 export const TOOLBAR_HEIGHT = 44
@@ -41,7 +42,7 @@ export function ChartToolbar({
 }) {
   const controls = useGridControls()
   const { storage } = useServices()
-  const pane = useGridStore((s) => homePane(s) ?? s.order[0] ?? null)
+  const pane = useGridStore(targetPane)
   const lines = useGridStore(gridLinesOn)
   const [first, setFirst] = useState<HostInstance | null>(null)
 
@@ -58,6 +59,7 @@ export function ChartToolbar({
   }
 
   const upTag = nativeTag(up)
+  const off = controls === null || !controls.ready
 
   return (
     <TVFocusGuideView
@@ -71,6 +73,7 @@ export function ChartToolbar({
       <TvButton
         ref={setFirst}
         testID="chart-tool-zoom-in"
+        disabled={off}
         label={TOOL_COPY.zoomIn}
         nextFocusUp={upTag}
         onFocus={onFocus}
@@ -78,6 +81,7 @@ export function ChartToolbar({
       />
       <TvButton
         testID="chart-tool-zoom-out"
+        disabled={off}
         label={TOOL_COPY.zoomOut}
         nextFocusUp={upTag}
         onFocus={onFocus}
@@ -85,6 +89,7 @@ export function ChartToolbar({
       />
       <TvButton
         testID="chart-tool-reset"
+        disabled={off}
         label={TOOL_COPY.reset}
         nextFocusUp={upTag}
         onFocus={onFocus}
@@ -92,6 +97,7 @@ export function ChartToolbar({
       />
       <TvButton
         testID="chart-tool-grid"
+        disabled={off}
         label={TOOL_COPY.gridLines(lines)}
         nextFocusUp={upTag}
         onFocus={onFocus}

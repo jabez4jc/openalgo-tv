@@ -208,13 +208,62 @@ export type GridCommand =
   | { op: 'chartType'; pane: string; chartType: string }
   | { op: 'addStudy'; pane: string; indicatorId: string }
   | { op: 'removeStudy'; pane: string; instanceId: string }
+  /**
+   * The pane menu's Indicator settings (task 9a, ruling M2-R14): a patch of one study's settings,
+   * at most MAX_STUDY_INPUTS keys, each one of the study's StudyInputs with a value of its kind.
+   */
+  | { op: 'studySettings'; pane: string; instanceId: string; settings: StudySettings }
   /** The TV's Layout menu: the grid reflows; its kept panes stay, new ones copy the active one. */
   | { op: 'setLayout'; preset: GridPreset }
   /** The panes a layout made, set to what they show (TV design 5.3). */
   | { op: 'fill'; cells: PaneFill[] }
 
-/** A study on a pane, as its menu lists it. */
-export type PaneStudy = { instanceId: string; indicatorId: string; name: string }
+/** The most settings of one study the TV shows, and the most keys one `studySettings` patches. */
+export const MAX_STUDY_INPUTS = 64
+/** The most options one choice offers. */
+export const MAX_INPUT_OPTIONS = 32
+/** The longest text value of a setting (a choice's value, a colour). */
+export const MAX_SETTING_TEXT = 64
+
+/**
+ * A setting of a study the TV can change from the remote (task 9a, ruling M2-R14), at its value on
+ * the pane now: a number (a stepper by its `step`, within `min` and `max`), a switch, a choice
+ * among its options (the study's `select` and `source` inputs) or a colour. The study's other
+ * inputs (text, symbols, times, intervals) stay as the web set them.
+ */
+export type StudyInput =
+  | {
+      key: string
+      label: string
+      kind: 'number'
+      value: number
+      min?: number
+      max?: number
+      step?: number
+    }
+  | { key: string; label: string; kind: 'boolean'; value: boolean }
+  | {
+      key: string
+      label: string
+      kind: 'choice'
+      value: string
+      options: { label: string; value: string }[]
+    }
+  | { key: string; label: string; kind: 'color'; value: string }
+
+/** A study's settings as the pane menu changes them: each key's new value. */
+export type StudySettings = { [key: string]: number | boolean | string }
+
+/**
+ * A study on a pane, as its menu lists it, with the settings the TV can change (task 9a; absent
+ * from a page that does not say them).
+ */
+export type PaneStudy = {
+  instanceId: string
+  indicatorId: string
+  name: string
+  inputs?: StudyInput[]
+}
 
 /**
  * One pane, as native shows it (its top bar, its menu, its notice). `error`: the pane has no

@@ -17,10 +17,24 @@ export type Theme = {
   trade: Colors<TradePalette>
   /** The focus ring colour: the palette's strongest contrast with the background. */
   focus: string
+  /**
+   * The ring of a chart pane the remote is inside (task 9a): an accent blue, unlike the focus
+   * ring's black or white, so entering a pane shows.
+   */
+  entered: string
 }
 
+/** The entered pane's ring, by scheme: a blue that reads on the chart's own background. */
+const ENTERED = { dark: '#3b82f6', light: '#2563eb' } as const
+
 export function buildTheme(scheme: Scheme): Theme {
-  return { scheme, c: tokens[scheme], trade: tokens.trade[scheme], focus: tokens[scheme].primary }
+  return {
+    scheme,
+    c: tokens[scheme],
+    trade: tokens.trade[scheme],
+    focus: tokens[scheme].primary,
+    entered: ENTERED[scheme],
+  }
 }
 
 /** The stored preference is the scheme. */

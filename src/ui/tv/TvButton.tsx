@@ -10,7 +10,9 @@ import { Focusable } from './Focusable'
  * looks like something to press: a rounded pill with the theme's soft fill (`secondary`) and edge
  * (`border`), its words in `secondaryForeground`, readable in light and dark. Focused, Focusable's
  * large ring in the focus colour replaces the edge and the pill grows to 1.05 over 150 ms. The
- * chart tools and the chart's top bar use it.
+ * chart tools and the chart's top bar use it. `disabled` dims it and takes it out of the focus
+ * engine's moves (the chart not ready yet, task 9a); `shrink` lets it give up width in a full row,
+ * its words ending in an ellipsis.
  */
 export function TvButton({
   label,
@@ -18,6 +20,8 @@ export function TvButton({
   onPress,
   onFocus,
   preferred = false,
+  disabled = false,
+  shrink = false,
   nextFocusUp,
   ref,
 }: {
@@ -26,6 +30,8 @@ export function TvButton({
   onPress: () => void
   onFocus?: () => void
   preferred?: boolean
+  disabled?: boolean
+  shrink?: boolean
   /** The native tag of the view Up goes to (Focusable). */
   nextFocusUp?: number
   ref?: Ref<HostInstance>
@@ -35,12 +41,19 @@ export function TvButton({
     <Focusable
       ref={ref}
       testID={testID}
-      preferred={preferred}
+      preferred={preferred && !disabled}
+      disabled={disabled}
+      skip={disabled}
       onFocus={onFocus}
       onPress={onPress}
       nextFocusUp={nextFocusUp}
       restBorderColor={c.border}
-      style={[styles.pill, { backgroundColor: c.secondary }]}
+      style={[
+        styles.pill,
+        { backgroundColor: c.secondary },
+        shrink ? styles.shrink : null,
+        disabled ? styles.disabled : null,
+      ]}
     >
       <Text numberOfLines={1} style={{ color: c.secondaryForeground }}>
         {label}
@@ -57,4 +70,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  shrink: { flexShrink: 1, minWidth: 0 },
+  disabled: { opacity: 0.4 },
 })

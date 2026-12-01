@@ -192,6 +192,66 @@ test("a pane whose chart is behind is 'stale' with its reason, in ready and in a
   }
 })
 
+test("a pane's studies carry the settings the TV can change (task 9a): numbers, switches, choices and colours, each strict and bounded", () => {
+  const halftrend = {
+    instanceId: 'i9',
+    indicatorId: 'halftrend',
+    name: 'HalfTrend',
+    inputs: [
+      { key: 'amplitude', label: 'Amplitude', kind: 'number', value: 2, min: 1, max: 100, step: 1 },
+      { key: 'showLabels', label: 'Show Buy/Sell Labels', kind: 'boolean', value: true },
+      {
+        key: 'source',
+        label: 'Source',
+        kind: 'choice',
+        value: 'close',
+        options: [
+          { label: 'Close', value: 'close' },
+          { label: 'Open', value: 'open' },
+        ],
+      },
+      { key: 'upColor', label: 'Uptrend', kind: 'color', value: '#2962ff' },
+    ],
+  }
+  const withStudy = (s: object) => event({ name: 'pane', pane: pane({ studies: [s as never] }) })
+  expect(ok(withStudy(halftrend))).toBe(true)
+  expect(ok(ready(info({ panes: [pane({ studies: [halftrend as never] })] })))).toBe(true)
+  // a study without them still parses (an older page's)
+  expect(ok(withStudy({ instanceId: 'i1', indicatorId: 'ema', name: 'EMA' }))).toBe(true)
+  const input = (i: object) => withStudy({ ...halftrend, inputs: [i] })
+  for (const bad of [
+    { key: 'a', label: 'A', kind: 'number', value: Number.NaN },
+    { key: 'a', label: 'A', kind: 'number', value: '2' },
+    { key: 'a', label: 'A', kind: 'boolean', value: 1 },
+    { key: 'a', label: 'A', kind: 'choice', value: 'x' },
+    { key: 'a', label: 'A', kind: 'choice', value: 'x', options: [{ label: 'X' }] },
+    { key: 'a', label: 'A', kind: 'color', value: 7 },
+    { key: 'a', label: 'A', kind: 'text', value: 'x' },
+    { key: '', label: 'A', kind: 'boolean', value: true },
+    { key: 'a', label: 'A', kind: 'boolean', value: true, extra: 1 },
+    { key: 'a', label: 'A', kind: 'color', value: 'x'.repeat(65) },
+  ]) {
+    expect([bad, ok(input(bad))]).toEqual([bad, false])
+  }
+  const many = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      key: `k${i}`,
+      label: 'K',
+      kind: 'boolean',
+      value: true,
+    }))
+  expect(ok(withStudy({ ...halftrend, inputs: many(64) }))).toBe(true)
+  expect(ok(withStudy({ ...halftrend, inputs: many(65) }))).toBe(false)
+  const options = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ label: `O${i}`, value: `o${i}` }))
+  expect(
+    ok(input({ key: 'a', label: 'A', kind: 'choice', value: 'o0', options: options(32) })),
+  ).toBe(true)
+  expect(
+    ok(input({ key: 'a', label: 'A', kind: 'choice', value: 'o0', options: options(33) })),
+  ).toBe(false)
+})
+
 test('pane, active, layout and error events are strict', () => {
   expect(ok(event({ name: 'pane', pane: { ...pane(), extra: 1 } }))).toBe(false)
   expect(ok(event({ name: 'pane' }))).toBe(false)

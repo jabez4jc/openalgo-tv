@@ -21,6 +21,7 @@ import {
   type GridInit,
   type GridReady,
   type JSONValue,
+  MAX_SNAPSHOT_CHARS,
   NATIVE_KEY,
   type PaneInfo,
 } from '~/dom/bridge/protocol'
@@ -315,12 +316,19 @@ test("a grid.init with the shared example builds its cells in the web's slots, a
       exchange: 'NSE_INDEX',
       interval: '5m',
       chartType: 'candlestick',
+      // each study with the settings the TV can change (task 9a)
       studies: [
-        { instanceId: 'i2', indicatorId: 'rsi', name: getIndicator('rsi').name },
+        {
+          instanceId: 'i2',
+          indicatorId: 'rsi',
+          name: getIndicator('rsi').name,
+          inputs: expect.any(Array),
+        },
         {
           instanceId: 'i3',
           indicatorId: 'openscript:rsi_div',
           name: getIndicator('openscript:rsi_div').name,
+          inputs: expect.any(Array),
         },
       ],
       status: 'ready',
@@ -331,7 +339,16 @@ test("a grid.init with the shared example builds its cells in the web's slots, a
       exchange: 'NSE',
       interval: '15m',
       chartType: 'line',
-      studies: [{ instanceId: 'j1', indicatorId: 'sma', name: getIndicator('sma').name }],
+      studies: [
+        {
+          instanceId: 'j1',
+          indicatorId: 'sma',
+          name: getIndicator('sma').name,
+          inputs: expect.arrayContaining([
+            expect.objectContaining({ key: 'length', kind: 'number', value: 50 }),
+          ]),
+        },
+      ],
       status: 'ready',
     },
   ])
@@ -1130,15 +1147,19 @@ test('a command for p9 changes nothing and reports once', async () => {
   expect(page.grid().active().id).toBe('p1')
   expect(page.grid().maximized()).toBeNull()
   expect(page.cell('p1').widget.symbol()).toBe('INFY')
-  // a command the page does not run yet says so, with its pane
-  page.push(GRID_TOPICS.command, { op: 'interval', pane: 'p0', interval: '15m' })
-  expect(page.events().at(-1)).toEqual({
-    v: 1,
-    kind: 'event',
-    name: 'error',
-    message: 'The interval command is not supported yet.',
-    pane: 'p0',
-  })
+  // the pane menu's commands (task 9a) for p9: the same, and nothing changes
+  for (const command of [
+    { op: 'symbol', pane: 'p9', inst: { exchange: 'NSE', symbol: 'TCS' } },
+    { op: 'interval', pane: 'p9', interval: '15m' },
+    { op: 'chartType', pane: 'p9', chartType: 'line' },
+    { op: 'addStudy', pane: 'p9', indicatorId: 'rsi' },
+    { op: 'removeStudy', pane: 'p9', instanceId: 'i2' },
+    { op: 'studySettings', pane: 'p9', instanceId: 'i2', settings: { length: 3 } },
+  ] as JSONValue[]) {
+    const n = page.events().length
+    page.push(GRID_TOPICS.command, command)
+    expect(page.events().slice(n)).toEqual([error])
+  }
 })
 
 // ── the TV's own layouts (owner, 2026-11-30) ─────────────────────────────────────────────────
@@ -2243,3 +2264,277 @@ test("a layout change keeps the TV's grid lines on the panes it makes", async ()
   ])
   expect(page.errors()).toEqual([])
 })
+
+// ── the pane menu's changes (task 9a, rulings M2-R14 and M2-R18) ───────────────────────────────
+
+/** The page's `pane` events for one pane, in order. */
+const paneEventsOf = (page: Awaited<ReturnType<typeof mountGrid>>, id: string) =>
+  page.paneEvents().filter((p) => p.id === id)
+/** The page's snapshots, in order. */
+const snapshots = (page: Awaited<ReturnType<typeof mountGrid>>) =>
+  page.events().flatMap((e) => (e.name === 'snapshot' ? [e.workspace] : []))
+/** What p0 of the shared example shows, as its pane event and ready name it. */
+const p0Shows = (page: Awaited<ReturnType<typeof mountGrid>>) => {
+  const w = page.cell('p0').widget
+  return [w.symbol(), w.interval(), w.chartType(), w.chart.indicators().map((i) => i.indicatorId)]
+}
+
+test('symbol RELIANCE NSE on p1 loads it and sends pane', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  const p0 = p0Shows(page)
+  const loads = page.sent.filter(isHistory).length
+  page.push(GRID_TOPICS.command, {
+    op: 'symbol',
+    pane: 'p1',
+    inst: { exchange: 'NSE', symbol: 'RELIANCE' },
+  })
+  expect(page.cell('p1').widget.symbol()).toBe('RELIANCE')
+  expect(page.cell('p1').widget.exchange()).toBe('NSE')
+  // at once: p1 as it is now, loading its new instrument
+  expect(paneEventsOf(page, 'p1').at(-1)).toMatchObject({
+    id: 'p1',
+    symbol: 'RELIANCE',
+    exchange: 'NSE',
+    interval: '15m',
+    status: 'loading',
+  })
+  // then its candles, and p1 ready
+  await waitFor(() => paneEventsOf(page, 'p1').at(-1)?.status === 'ready')
+  expect(paneEventsOf(page, 'p1').at(-1)?.symbol).toBe('RELIANCE')
+  expect(
+    page.sent
+      .filter(isHistory)
+      .slice(loads)
+      .map((m) => historyOf(m)?.symbol),
+  ).toContain('RELIANCE')
+  // p0 is as it was, and nothing was said of it
+  expect(p0Shows(page)).toEqual(p0)
+  expect(paneEventsOf(page, 'p0')).toEqual([])
+  expect(page.errors()).toEqual([])
+})
+
+test('interval 1h, chartType heikin-ashi, addStudy rsi, removeStudy j1 each change p1 only and send pane', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  const p0 = p0Shows(page)
+  const p1 = () => page.cell('p1').widget
+
+  page.push(GRID_TOPICS.command, { op: 'interval', pane: 'p1', interval: '1h' })
+  expect(p1().interval()).toBe('1h')
+  expect(paneEventsOf(page, 'p1').at(-1)).toMatchObject({ interval: '1h', status: 'loading' })
+  await waitFor(() => paneEventsOf(page, 'p1').at(-1)?.status === 'ready')
+
+  page.push(GRID_TOPICS.command, { op: 'chartType', pane: 'p1', chartType: 'heikin-ashi' })
+  expect(p1().chartType()).toBe('heikin-ashi')
+  expect(paneEventsOf(page, 'p1').at(-1)).toMatchObject({
+    chartType: 'heikin-ashi',
+    status: 'ready',
+  })
+
+  page.push(GRID_TOPICS.command, { op: 'addStudy', pane: 'p1', indicatorId: 'rsi' })
+  expect(studiesOf(paneEventsOf(page, 'p1').at(-1))).toEqual(['sma', 'rsi'])
+  const rsi = paneEventsOf(page, 'p1')
+    .at(-1)
+    ?.studies.find((s) => s.indicatorId === 'rsi')
+  // the study's settings the TV can change, as the menu shows them
+  expect(rsi?.name).toBe(getIndicator('rsi').name)
+  expect(rsi?.inputs).toContainEqual({
+    key: 'length',
+    label: 'Length',
+    kind: 'number',
+    value: 14,
+    min: 1,
+    max: 500,
+    step: 1,
+  })
+
+  page.push(GRID_TOPICS.command, { op: 'removeStudy', pane: 'p1', instanceId: 'j1' })
+  expect(studiesOf(paneEventsOf(page, 'p1').at(-1))).toEqual(['rsi'])
+  expect(
+    p1()
+      .chart.indicators()
+      .map((i) => i.indicatorId),
+  ).toEqual(['rsi'])
+
+  // p0 never moved, and nothing was said of it
+  expect(p0Shows(page)).toEqual(p0)
+  expect(paneEventsOf(page, 'p0')).toEqual([])
+  expect(page.errors()).toEqual([])
+})
+
+test('a chart type the widget does not offer, a study it does not have or one not on the pane is refused, said once with its pane', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  for (const command of [
+    { op: 'chartType', pane: 'p1', chartType: 'footprint-3d' },
+    { op: 'addStudy', pane: 'p1', indicatorId: 'no_such_study' },
+    { op: 'removeStudy', pane: 'p1', instanceId: 'i2' },
+    { op: 'interval', pane: 'p1', interval: '7x' },
+  ] as JSONValue[]) {
+    const n = page.events().length
+    page.push(GRID_TOPICS.command, command)
+    const said = page.events().slice(n)
+    expect([command, said]).toEqual([
+      command,
+      [expect.objectContaining({ name: 'error', pane: 'p1', message: expect.any(String) })],
+    ])
+  }
+  expect(page.cell('p1').widget.chartType()).toBe('line')
+  expect(page.cell('p1').widget.interval()).toBe('15m')
+  expect(
+    page
+      .cell('p1')
+      .widget.chart.indicators()
+      .map((i) => i.indicatorId),
+  ).toEqual(['sma'])
+})
+
+test('studySettings on HalfTrend: amplitude 3 lands on the study and its pane event shows it; a key it does not have or a value out of range changes nothing', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  page.push(GRID_TOPICS.command, { op: 'addStudy', pane: 'p1', indicatorId: 'halftrend' })
+  const ht = page
+    .cell('p1')
+    .widget.chart.indicators()
+    .find((i) => i.indicatorId === 'halftrend')
+  if (ht === undefined) throw new Error('no HalfTrend on p1')
+  const inputsOf = () =>
+    paneEventsOf(page, 'p1')
+      .at(-1)
+      ?.studies.find((s) => s.instanceId === ht.id)?.inputs
+  // every setting the TV can change: numbers, switches and colours, at the study's values
+  expect(inputsOf()).toEqual([
+    { key: 'amplitude', label: 'Amplitude', kind: 'number', value: 2, min: 1, max: 100, step: 1 },
+    {
+      key: 'channelDeviation',
+      label: 'Channel Deviation',
+      kind: 'number',
+      value: 2,
+      min: 0,
+      max: 20,
+      step: 0.1,
+    },
+    {
+      key: 'atrPeriod',
+      label: 'ATR Period',
+      kind: 'number',
+      value: 100,
+      min: 1,
+      max: 500,
+      step: 1,
+    },
+    { key: 'showChannels', label: 'Show Channels', kind: 'boolean', value: true },
+    { key: 'showSignals', label: 'Show Signals', kind: 'boolean', value: true },
+    { key: 'showLabels', label: 'Show Buy/Sell Labels', kind: 'boolean', value: true },
+    { key: 'upColor', label: 'Uptrend', kind: 'color', value: '#2962ff' },
+    { key: 'downColor', label: 'Downtrend', kind: 'color', value: '#ef5350' },
+  ])
+
+  page.push(GRID_TOPICS.command, {
+    op: 'studySettings',
+    pane: 'p1',
+    instanceId: ht.id,
+    settings: { amplitude: 3, showLabels: false, upColor: '#26a69a' },
+  })
+  expect(ht.settings()).toMatchObject({ amplitude: 3, showLabels: false, upColor: '#26a69a' })
+  expect(inputsOf()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ key: 'amplitude', value: 3 }),
+      expect.objectContaining({ key: 'showLabels', value: false }),
+      expect.objectContaining({ key: 'upColor', value: '#26a69a' }),
+    ]),
+  )
+  expect(page.errors()).toEqual([])
+
+  for (const settings of [
+    { nope: 1 },
+    { amplitude: 1000 },
+    { showLabels: 'yes' },
+    { upColor: 'blue' },
+  ]) {
+    const n = page.events().length
+    page.push(GRID_TOPICS.command, { op: 'studySettings', pane: 'p1', instanceId: ht.id, settings })
+    expect([settings, page.events().slice(n)]).toEqual([
+      settings,
+      [expect.objectContaining({ name: 'error', pane: 'p1' })],
+    ])
+  }
+  expect(ht.settings()).toMatchObject({ amplitude: 3, showLabels: false, upColor: '#26a69a' })
+})
+
+test('the pane menu commands with a field the page does not read are refused', () => {
+  for (const bad of [
+    { op: 'symbol', pane: 'p0' },
+    { op: 'symbol', pane: 'p0', inst: { exchange: 'NSE' } },
+    { op: 'symbol', pane: 'p0', inst: { exchange: 'NSE', symbol: '' } },
+    { op: 'interval', pane: 'p0', interval: 15 },
+    { op: 'interval', pane: 'p0' },
+    { op: 'chartType', pane: 'p0', chartType: '' },
+    { op: 'addStudy', pane: 'p0' },
+    { op: 'removeStudy', pane: 'p0', instanceId: 7 },
+    { op: 'studySettings', pane: 'p0', instanceId: 'i1' },
+    { op: 'studySettings', pane: 'p0', instanceId: 'i1', settings: [] },
+    { op: 'studySettings', pane: 'p0', instanceId: 'i1', settings: { length: { deep: 1 } } },
+    { op: 'studySettings', pane: 'p0', instanceId: 'i1', settings: { length: Number.NaN } },
+    { op: 'studySettings', pane: 'p0', settings: { length: 3 } },
+    {
+      op: 'studySettings',
+      pane: 'p0',
+      instanceId: 'i1',
+      settings: Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`k${i}`, i])),
+    },
+  ]) {
+    expect([bad, isGridCommand(bad)]).toEqual([bad, false])
+  }
+  for (const good of [
+    { op: 'symbol', pane: 'p0', inst: { exchange: 'NSE', symbol: 'RELIANCE' } },
+    { op: 'interval', pane: 'p0', interval: '15m' },
+    { op: 'chartType', pane: 'p0', chartType: 'heikin-ashi' },
+    { op: 'addStudy', pane: 'p0', indicatorId: 'rsi' },
+    { op: 'removeStudy', pane: 'p0', instanceId: 'i1' },
+    {
+      op: 'studySettings',
+      pane: 'p0',
+      instanceId: 'i1',
+      settings: { length: 21, show: true, color: '#2962ff' },
+    },
+  ]) {
+    expect([good, isGridCommand(good)]).toEqual([good, true])
+  }
+})
+
+test('after a change a snapshot follows in 2 s; one over the cap is not sent', async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  expect(snapshots(page)).toEqual([])
+  // two changes in a row: one snapshot, 2 s after the last
+  page.push(GRID_TOPICS.command, { op: 'chartType', pane: 'p1', chartType: 'area' })
+  await settle(1_000)
+  page.push(GRID_TOPICS.command, { op: 'addStudy', pane: 'p1', indicatorId: 'rsi' })
+  await settle(1_500)
+  expect(snapshots(page)).toEqual([])
+  await waitFor(() => snapshots(page).length === 1, 2_000)
+  const workspace = snapshots(page)[0] as { panes: Array<{ id: string; chartType: string }> }
+  expect(workspace).toEqual(JSON.parse(JSON.stringify(page.grid().getWorkspace())))
+  expect(workspace.panes.find((p) => p.id === 'p1')?.chartType).toBe('area')
+  // a pan or a zoom is no change of the setup: no snapshot
+  page.push(GRID_TOPICS.command, { op: 'zoom', pane: 'p1', dir: 1 })
+  await settle(2_500)
+  expect(snapshots(page)).toHaveLength(1)
+
+  // a workspace too large to send is not sent
+  jest
+    .spyOn(page.grid(), 'getWorkspace')
+    .mockReturnValue({ huge: 'x'.repeat(MAX_SNAPSHOT_CHARS) } as never)
+  page.push(GRID_TOPICS.command, { op: 'chartType', pane: 'p1', chartType: 'line' })
+  await settle(2_500)
+  expect(snapshots(page)).toHaveLength(1)
+  expect(page.errors()).toEqual([])
+  // the debounce waits on the real clock: this test takes about 9 s
+}, 20_000)

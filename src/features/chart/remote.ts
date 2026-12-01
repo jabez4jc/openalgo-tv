@@ -120,6 +120,13 @@ export function onPaneFocus(s: RemoteState, pane: string): RemoteState {
   return { ...s, mode: { kind: 'grid' }, focused: pane }
 }
 
+/**
+ * The chart's cover took the focus while the page loads (task 9a): the grid, with no pane yet, so
+ * the remote is never left thinking the focus is in the top bar or the tools.
+ */
+export const onCoverFocus = (s: RemoteState): RemoteState =>
+  s.mode.kind === 'grid' ? s : { ...s, mode: { kind: 'grid' } }
+
 /** The top bar (or the pane notice's Reload) took the focus. */
 export const onTopBarFocus = (s: RemoteState): RemoteState => ({ ...s, mode: { kind: 'topBar' } })
 

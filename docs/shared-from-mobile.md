@@ -346,7 +346,7 @@ placeholder as the signed-in landing screen (ruling M2-R2).
 | `src/dom/gateway/wsEmulation.test.ts` | `77b8a83` | `src/dom/gateway/wsEmulation.test.ts` | Test changed: no order bus; the order cases left with that code; the order actions are built at run time; new: a page order subscribe is not forwarded; the tool socket case uses a local cap of 120. |
 | `src/features/chart/hooks/useChartGateway.ts` | `77b8a83` | `src/features/chart/useGridGateway.ts` | `useGridGateway({ outbox, active, polling, onEvent })`: no storage handler, intents, setup-write hint or order filter; the chart sync routes answer while chart sync's status gives a page a setup (`synced`, `changed`, `empty`); the emulation's calendars come from `createChartSources` (one reader per services container, `chartSourcesFor`), not TanStack Query. Task 6: once a new page has the outbox, an old page's late event or socket message is dropped (the phone needs the same). |
 | `src/features/chart/screens/ChartScreen.tsx` | `77b8a83` | `src/features/chart/useGridPage.ts`, `src/features/chart/ChartScreen.tsx` | The page lifecycle for the grid: keyed `epoch:n`; sources (intervals and calendars, chart sync's `prepareGrid`) read as each page is made; `grid.init` once all are in or `SOURCE_WAIT_MS` after the load, each still out as its fallback; never an init for a stale epoch (a `prepareGrid` answer newer than the page); `grid.visible` and `grid.redraw` as the screen and app come and go; `GRID_READY_TIMEOUT_MS` (45 s; the phone's 20 s); a load error shows the page's message. Removed: the instrument, meta, books, intents, one-tap, setup sheet, badges and banners. The screen is the TV's: top bar, host, one pane overlay, Reload. Task 6: `reload()` clears the hidden-failure flag, so one epoch is never built twice (the phone needs the same). |
-| `src/features/chart/hooks/useChartSetupNote.ts` (`SETUP_COPY`, `fetchedWhen`) | `77b8a83` | `src/features/chart/copy.ts` | The line's sentences in `CHART_COPY` and `syncLine(status)`; `changed` says "Open the app again to see it" (no Reopen on the TV). No sheet or dropped-study wording yet (task 10). `TIMEOUT_COPY` and `GONE_COPY` are the phone's ChartScreen sentences. |
+| `src/features/chart/hooks/useChartSetupNote.ts` (`SETUP_COPY`, `fetchedWhen`) | `77b8a83` | `src/features/chart/copy.ts` | The line's sentences in `CHART_COPY` and `syncLine(status)`; `changed` says "Select Sync now to see it" (task 9a: the line under the top bar has a Sync now button; no Reopen on the TV). No sheet or dropped-study wording yet (task 10). `TIMEOUT_COPY` and `GONE_COPY` are the phone's ChartScreen sentences. |
 | `src/features/chart/entry.tsx` | `77b8a83` | `src/features/chart/entry.tsx` | Exports `GridDom`; no web-preview entry. |
 | `src/features/chart/screen.test.tsx` | `77b8a83` | `src/features/chart/screen.test.tsx` | The harness only (the `DomHost` mock, `expo-router` focus mock, `load`, `event`, `sock`, `request`, `pushes`, `settle`, `gate`); the cases are the TV's: grid.init and its fallbacks, the top bar, the timeout and load error, the epoch, the screen in front, and Review Focus 5. The real services are the TV's, over `seedSignedIn`'s fake OpenAlgo. |
 | `test/helpers/fakeChartSync.ts` | `77b8a83` | `test/helpers/fakeChartSync.ts` | The grid's contract: `prepareGrid` (answers or a gate), `markTvChange` (counted), `syncNow`; `fakePrepared(grid, epoch)`. No storage handler or before-sync copy. |
@@ -471,3 +471,31 @@ Written for the TV (not a copy):
   (`completedBarIn`, `emptyReply` keeps the request); the pane overlays start under the notice (`insetTop`).
 - Tests: `sessions.test.ts`, and the new cases in `paneFeeds.test.ts`, `grid.test.ts` (on a clock moved to 10:30 IST
   for every case, so the suite holds at any hour), `schemas.test.ts`, `screen.test.tsx` and `Focusable.test.tsx`.
+
+## The top bar and the pane menu (milestone 2, task 9a)
+
+Nothing was copied from the phone, and the phone needs none of these changes: its chart keeps the widget's own top bar,
+pickers and settings dialogs, which a touch reaches; the TV's are native because the remote never reaches the WebView
+(rulings M2-R14, M2-R16, M2-R18).
+
+Written for the TV (not a copy):
+
+- The page: `src/dom/chart/commands.ts` runs the pane menu's `symbol`, `interval`, `chartType`, `addStudy`,
+  `removeStudy` and the new `studySettings` (each key and value checked against the study's descriptor, then the
+  library's `setSettings`), refusing what the widget does not offer, and `isGridCommand` checks each one's fields;
+  `src/dom/chart/catalog.ts` says each study's settings the remote can change (`studyInputs`: numbers, switches,
+  choices from `select` and `source` inputs, colours; a hidden input left out); `src/dom/chart/grid.ts` sends the
+  changed pane (and any its link group moved) at once and the grid's workspace as a `snapshot` 2 s after the last
+  change, when it is at most `MAX_SNAPSHOT_CHARS`. `StudyInput`, `StudySettings`, `PaneStudy.inputs`, the
+  `studySettings` command and `MAX_STUDY_INPUTS`, `MAX_INPUT_OPTIONS`, `MAX_SETTING_TEXT` are new in
+  `src/dom/bridge/protocol.ts`, with their schema in `schemas.ts`.
+- Native: `TopBar.tsx` (the active pane's symbol, interval, chart type, Indicators, then Layout and Settings),
+  `SyncNote.tsx` (chart sync's line under the top bar, only when it applies), `PaneMenu.tsx` (the seven items, the
+  interval, chart type and indicator panels, the settings rows and the named colours; `markTvChange` once the page
+  shows a change), `SearchSoon.tsx` and the route `src/app/(app)/search.tsx` (until task 9b), the store's intervals
+  and favourites and `targetPane` (`gridStore.ts`), the hint line by the focus's place and the failed page's Back
+  (`ChartScreen.tsx`), the entered pane's ring and the cover's focus (`PaneOverlay.tsx`, `remote.ts`), and the copy
+  (`copy.ts`: `gridHint`, `intervalName`, `NAMED_COLOURS`, `MENU_COPY`, `syncNote`). `Focusable` gained `ringWidth`,
+  `ringColor` and `skip`, `TvButton` `disabled` and `shrink`, and the theme `entered`.
+- Tests: `paneMenu.test.tsx`, `searchSoon.test.tsx`, and the new cases in `grid.test.ts`, `schemas.test.ts`,
+  `screen.test.tsx`, `remote.test.ts`, `Focusable.test.tsx` and `TvButton.test.tsx`.

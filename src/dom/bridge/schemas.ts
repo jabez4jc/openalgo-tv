@@ -4,7 +4,8 @@
 // OpenAlgo TV: the grid page's messages only (TV design 6.2): requests, aborts, socket frames and
 // the grid's events, each strict (no key the protocol does not name) and bounded. No storage, no
 // intent, no tool page. A `snapshot` is at most MAX_SNAPSHOT_CHARS of JSON; a `ready` catalog
-// lists at most MAX_CATALOG_STUDIES studies.
+// lists at most MAX_CATALOG_STUDIES studies; a pane's study says at most MAX_STUDY_INPUTS of its
+// settings (task 9a).
 import { z } from 'zod'
 import {
   BRIDGE_VERSION,
@@ -13,7 +14,10 @@ import {
   DROPPED_REASONS,
   type JSONValue,
   MAX_GRID_PANES,
+  MAX_INPUT_OPTIONS,
+  MAX_SETTING_TEXT,
   MAX_SNAPSHOT_CHARS,
+  MAX_STUDY_INPUTS,
   type NativeToDom,
 } from './protocol'
 
@@ -138,6 +142,31 @@ const socketMsg = z.discriminatedUnion('op', [
   z.strictObject({ v, kind: z.literal('socket'), sid, op: z.literal('close') }),
 ])
 
+/** A study's setting the TV can change (task 9a): strict, finite and bounded. */
+const studyInputBase = { key: z.string().min(1).max(MAX_ID), label: z.string().max(MAX_NAME) }
+const settingText = z.string().max(MAX_SETTING_TEXT)
+const studyInput = z.discriminatedUnion('kind', [
+  z.strictObject({
+    ...studyInputBase,
+    kind: z.literal('number'),
+    value: z.number().finite(),
+    min: z.number().finite().optional(),
+    max: z.number().finite().optional(),
+    step: z.number().finite().positive().optional(),
+  }),
+  z.strictObject({ ...studyInputBase, kind: z.literal('boolean'), value: z.boolean() }),
+  z.strictObject({
+    ...studyInputBase,
+    kind: z.literal('choice'),
+    value: settingText,
+    options: z
+      .array(z.strictObject({ label: z.string().max(MAX_NAME), value: settingText }))
+      .min(1)
+      .max(MAX_INPUT_OPTIONS),
+  }),
+  z.strictObject({ ...studyInputBase, kind: z.literal('color'), value: settingText }),
+])
+
 const paneInfo = z.strictObject({
   id,
   symbol: z.string().max(64),
@@ -150,6 +179,7 @@ const paneInfo = z.strictObject({
         instanceId: z.string().min(1).max(MAX_STUDY_ID),
         indicatorId: z.string().min(1).max(MAX_STUDY_ID),
         name: z.string().max(MAX_NAME),
+        inputs: z.array(studyInput).max(MAX_STUDY_INPUTS).optional(),
       }),
     )
     .max(MAX_PANE_STUDIES),

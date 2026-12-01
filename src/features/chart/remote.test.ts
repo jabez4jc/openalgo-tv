@@ -5,6 +5,7 @@
 import type { GridCommand } from '~/dom/bridge/protocol'
 import {
   keyOf,
+  onCoverFocus,
   onPaneFocus,
   onRemoteKey,
   onToolbarFocus,
@@ -154,6 +155,12 @@ describe('where the focus is', () => {
     expect(onTopBarFocus(s)).toEqual({ mode: { kind: 'topBar' }, focused: 'p3', maximized: null })
     expect(onToolbarFocus(s)).toEqual({ mode: { kind: 'toolbar' }, focused: 'p3', maximized: null })
     expect(onPaneFocus(onToolbarFocus(s), 'p3')).toEqual(grid('p3'))
+  })
+
+  test('the loading cover focused is the grid again, the pane it knew kept (task 9a)', () => {
+    const s = onTopBarFocus(onPaneFocus(REMOTE_START, 'p3'))
+    expect(onCoverFocus(s)).toEqual(grid('p3'))
+    expect(onCoverFocus(REMOTE_START)).toBe(REMOTE_START)
   })
 
   test('inside a pane, its own view taking the focus changes nothing', () => {

@@ -8,8 +8,10 @@
 // for each page, and whether the page's panes show any (its ready). And `asked`, the pane native
 // asked the page to make active when its overlay took the focus, until the page says it is (task 8
 // fix round 1): native knows where the focus is a bridge round trip before the page's `active`
-// event does, and the focus goes back to that pane (`homePane`). One page at a time: a page that
-// loads starts it over (`pick` and the grid lines choice aside, which outlive a page).
+// event does, and the focus goes back to that pane (`homePane`). And the intervals the pane menu
+// offers (task 9a): the web's favourites first, then the server's list, as the page's init had
+// them. One page at a time: a page that loads starts it over (`pick` and the grid lines choice
+// aside, which outlive a page).
 import { create } from 'zustand'
 import type {
   Catalog,
@@ -45,6 +47,10 @@ export type GridState = {
   tvLayout: TvLayout
   /** Some pane of this page showed grid lines at ready; null before ready. */
   linesShown: boolean | null
+  /** The intervals this page was built with (its init): the server's list, or its fallback. */
+  intervals: string[]
+  /** The web's interval favourites, from the projection this page was built from; [] for none. */
+  favorites: string[]
   pick: Inst | null
   /** The TV's grid lines for every pane; null: each pane keeps the web's. */
   gridLines: boolean | null
@@ -54,6 +60,8 @@ export type GridStore = GridState & {
   /** One event of the page on screen. */
   fromEvent(e: DomEvent): void
   setWeb(web: WebLayout): void
+  /** The intervals the page's init carried, and the web's favourites. */
+  setIntervals(intervals: readonly string[], favorites: readonly string[]): void
   setTvLayout(layout: TvLayout): void
   setPick(i: Inst | null): void
   setGridLines(on: boolean | null): void
@@ -76,6 +84,8 @@ export const EMPTY_GRID: Omit<GridState, 'pick' | 'gridLines'> = {
   web: null,
   tvLayout: 'web',
   linesShown: null,
+  intervals: [],
+  favorites: [],
 }
 
 export const useGridStore = create<GridStore>()((set) => ({
@@ -123,6 +133,8 @@ export const useGridStore = create<GridStore>()((set) => ({
     }
   },
   setWeb: (web) => set({ web }),
+  setIntervals: (intervals, favorites) =>
+    set({ intervals: [...intervals], favorites: [...favorites] }),
   setTvLayout: (tvLayout) => set({ tvLayout }),
   setPick: (pick) => set({ pick }),
   setGridLines: (gridLines) => set({ gridLines }),
@@ -140,7 +152,14 @@ export const homePane = (s: Pick<GridState, 'asked' | 'active'>): string | null 
 export const gridLinesOn = (s: Pick<GridState, 'gridLines' | 'linesShown'>): boolean =>
   s.gridLines ?? s.linesShown ?? true
 
-/** The pane the top bar names: the active one, else the first. */
+/**
+ * The pane the top bar's buttons, the chart tools and a menu from the top bar act on: the home
+ * pane (the one the focus was last on), else the first.
+ */
+export const targetPane = (s: Pick<GridState, 'asked' | 'active' | 'order'>): string | null =>
+  homePane(s) ?? s.order[0] ?? null
+
+/** The pane the notice names: the active one, else the first. */
 export function activePane(s: Pick<GridState, 'panes' | 'order' | 'active'>): PaneInfo | null {
   const id = s.active ?? s.order[0]
   return id === undefined ? null : (s.panes[id] ?? null)

@@ -334,6 +334,8 @@ export function useGridPage(): GridPage {
       push(GRID_TOPICS.init, init)
       // the web layout the Layout menu fills from, and goes back to
       useGridStore.getState().setWeb(webLayoutOf(init.workspace, init.fallback))
+      // the pane menu's intervals: the web's favourites first, then the server's (task 9a)
+      useGridStore.getState().setIntervals(init.intervals, grid?.favorites ?? [])
       sent.current = { init: true, calendars: JSON.stringify(init.calendars), visible: true }
       setInits((n) => n + 1)
     }

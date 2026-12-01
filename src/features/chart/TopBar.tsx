@@ -1,71 +1,121 @@
-// The chart's top bar (TV design 5.3), 44 dp: the active pane as `NIFTY · 5m · Candles`, where the
-// chart setup comes from (chart sync's line, and under it, for a web layout larger than the grid's
-// cap, how many of its charts show), then Layout and Settings. Up from a top-row pane reaches it.
-// Search (task 9) joins it between Layout and Settings; nothing is shown before it can be
-// selected. Layout and Settings are TvButtons, pills that read as buttons at rest, as the chart
-// tools are (task 8 fix round 1).
+// The chart's top bar (TV design 5.3, ruling M2-R18), 44 dp: /trading's controls for the active
+// pane, each a button showing what the pane shows now, then Layout and Settings at the right:
+// `[NIFTY29DEC26FUT] [15m] [Candles] [Indicators] ... [Layout] [Settings]`. The symbol goes to the
+// symbol search for that pane; the interval, the chart type and Indicators open the pane menu's own
+// panels for it (ChartScreen). The pane is the one the focus was last on (gridStore `targetPane`),
+// so the bar follows the remote before the page's `active` answer comes. Chart sync is no longer
+// said here: only when it applies, one line under the bar (SyncNote).
+// - While the chart loads or cannot be shown, the value buttons are dimmed and the focus engine
+//   passes them by (they could change nothing); Layout and Settings work all the time.
+// - Every button is a TvButton pill (task 8 fix round 1). The symbol ends in an ellipsis past
+//   SYMBOL_CHARS, and the symbol and chart type give up width first in a full row.
+// - `focus` makes one button the preferred view again (a new `n`), so it takes the focus: the
+//   Layout menu or a pane menu panel closed, or the remote's Menu key asked for the top bar.
 import { StyleSheet, View } from 'react-native'
-import { useChartSyncState } from '~/core/chartsync/contract'
-import { Text } from '~/ui/Text'
 import { spacing } from '~/ui/tokens'
 import { TvButton } from '~/ui/tv/TvButton'
-import { CHART_COPY, paneLine, syncLine } from './copy'
-import { activePane, useGridStore } from './gridStore'
+import { CHART_COPY, shortSymbol, TOP_COPY } from './copy'
+import { targetPane, useGridStore } from './gridStore'
 
 /** The top bar's height, in dp (Global Constraints). */
 export const TOP_BAR_HEIGHT = 44
 
+/** The top bar's buttons, left to right. */
+export type TopItem = 'symbol' | 'interval' | 'chartType' | 'indicators' | 'layout' | 'settings'
+
+/** The pane menu panels the top bar's buttons open. */
+export type TopPanel = 'interval' | 'chartType' | 'indicators'
+
 export function TopBar({
+  ready,
+  focus = { item: 'layout', n: 0 },
+  onFocus,
+  onSymbol,
+  onPanel,
   onLayout,
   onSettings,
-  focusKey = 0,
-  onFocus,
 }: {
+  /** The chart is ready: the value buttons can act. */
+  ready: boolean
+  /** The button that takes the focus, made again for each new `n` (0: none). */
+  focus?: { item: TopItem; n: number }
+  /** A button of the top bar took the focus. */
+  onFocus?: () => void
+  /** The symbol, for this pane. */
+  onSymbol: (pane: string) => void
+  /** The interval, chart type or Indicators, for this pane, opened at that panel. */
+  onPanel: (pane: string, panel: TopPanel, from: TopItem) => void
   onLayout: () => void
   onSettings: () => void
-  /**
-   * A new key makes Layout again as the preferred view, so it takes the focus: the Layout menu
-   * closed, or the remote's Menu key asked for the top bar (task 8).
-   */
-  focusKey?: number
-  /** An item of the top bar took the focus. */
-  onFocus?: () => void
 }) {
-  const pane = useGridStore(activePane)
-  const catalog = useGridStore((s) => s.catalog)
-  const tvLayout = useGridStore((s) => s.tvLayout)
-  const sync = useChartSyncState()
-  const report = sync?.report
-  // Only over the web's own layout: a layout the TV picked shows what it shows.
-  const capped =
-    tvLayout === 'web' &&
-    report !== undefined &&
-    report.panesShown > 0 &&
-    report.panesOnWeb > report.panesShown
+  const id = useGridStore(targetPane)
+  const pane = useGridStore((s) => (id === null ? null : (s.panes[id] ?? null)))
+  const chartType = useGridStore((s) =>
+    pane === null
+      ? null
+      : (s.catalog?.chartTypes.find((t) => t.id === pane.chartType)?.name ?? pane.chartType),
+  )
+  const off = !ready || pane === null
+  /** Each button is made again, preferred, when the focus is asked for it. */
+  const key = (item: TopItem) => `${item}:${focus.item === item ? focus.n : 0}`
+  const preferred = (item: TopItem) => focus.n > 0 && focus.item === item
+  const panel = (p: TopPanel, from: TopItem) => () => {
+    if (!off && id !== null) onPanel(id, p, from)
+  }
   return (
     <View testID="chart-top-bar" style={styles.bar}>
-      <Text testID="chart-pane-line" numberOfLines={1} style={styles.pane}>
-        {pane ? paneLine(pane, catalog) : ''}
-      </Text>
-      <View style={styles.notes}>
-        <Text testID="chart-sync-line" variant="caption" tone="muted" numberOfLines={1}>
-          {syncLine(sync?.status ?? null) ?? ''}
-        </Text>
-        {capped ? (
-          <Text testID="chart-capped-line" variant="caption" tone="muted" numberOfLines={1}>
-            {CHART_COPY.capped(report.panesShown, report.panesOnWeb)}
-          </Text>
-        ) : null}
-      </View>
       <TvButton
-        key={`layout:${focusKey}`}
+        key={key('symbol')}
+        preferred={preferred('symbol')}
+        testID="topbar-symbol"
+        label={pane === null ? TOP_COPY.symbol : shortSymbol(pane.symbol)}
+        disabled={off}
+        shrink
+        onFocus={onFocus}
+        onPress={() => {
+          if (!off && id !== null) onSymbol(id)
+        }}
+      />
+      <TvButton
+        key={key('interval')}
+        preferred={preferred('interval')}
+        testID="topbar-interval"
+        label={pane === null ? TOP_COPY.interval : pane.interval}
+        disabled={off}
+        onFocus={onFocus}
+        onPress={panel('interval', 'interval')}
+      />
+      <TvButton
+        key={key('chartType')}
+        preferred={preferred('chartType')}
+        testID="topbar-charttype"
+        label={chartType ?? TOP_COPY.chartType}
+        disabled={off}
+        shrink
+        onFocus={onFocus}
+        onPress={panel('chartType', 'chartType')}
+      />
+      <TvButton
+        key={key('indicators')}
+        preferred={preferred('indicators')}
+        testID="topbar-indicators"
+        label={TOP_COPY.indicators}
+        disabled={off}
+        onFocus={onFocus}
+        onPress={panel('indicators', 'indicators')}
+      />
+      <View style={styles.space} />
+      <TvButton
+        key={key('layout')}
+        preferred={preferred('layout')}
         testID="top-layout"
         label={CHART_COPY.layout}
-        preferred={focusKey > 0}
         onFocus={onFocus}
         onPress={onLayout}
       />
       <TvButton
+        key={key('settings')}
+        preferred={preferred('settings')}
         testID="top-settings"
         label={CHART_COPY.settings}
         onFocus={onFocus}
@@ -76,7 +126,6 @@ export function TopBar({
 }
 
 const styles = StyleSheet.create({
-  bar: { height: TOP_BAR_HEIGHT, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  pane: { fontWeight: '600', flexShrink: 0, maxWidth: '40%' },
-  notes: { flex: 1, justifyContent: 'center' },
+  bar: { height: TOP_BAR_HEIGHT, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  space: { flex: 1, minWidth: spacing.sm },
 })

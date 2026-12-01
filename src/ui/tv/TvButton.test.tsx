@@ -91,3 +91,24 @@ test('it passes on what a focus target needs: preferred, onFocus, Select, the vi
   expect(onFocus).toHaveBeenCalledTimes(1)
   expect(onPress).toHaveBeenCalledTimes(1)
 })
+
+test('disabled (task 9a): dimmed, does nothing, and the focus engine passes it by; never preferred', async () => {
+  const onPress = jest.fn()
+  await render(<TvButton testID="b" label="Interval" preferred disabled onPress={onPress} />)
+  const b = screen.getByTestId('b')
+  expect(b.props.focusable).toBe(false)
+  expect(b.props.hasTVPreferredFocus).toBe(false)
+  expect(flat(b).opacity).toBeLessThan(1)
+  await fireEvent.press(b)
+  expect(onPress).not.toHaveBeenCalled()
+  // enabled again: focusable as any control, at full strength
+  await render(<TvButton testID="c" label="Interval" onPress={onPress} />)
+  expect(screen.getByTestId('c').props.focusable).not.toBe(false)
+  expect(flat(screen.getByTestId('c')).opacity).toBeUndefined()
+})
+
+test('shrink lets the pill give up width in a full row, its words on one line', async () => {
+  await render(<TvButton testID="b" label="BANKNIFTY29DEC2…" shrink onPress={() => {}} />)
+  expect(flat(screen.getByTestId('b'))).toMatchObject({ flexShrink: 1, minWidth: 0 })
+  expect(screen.getByText('BANKNIFTY29DEC2…').props.numberOfLines).toBe(1)
+})

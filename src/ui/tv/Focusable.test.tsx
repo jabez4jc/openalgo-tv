@@ -154,3 +154,32 @@ test('nextFocusUp is the view Android moves the focus to on Up; unset, the focus
   expect(screen.getByTestId('a').props.nextFocusUp).toBe(42)
   expect(screen.getByTestId('b').props.nextFocusUp).toBeUndefined()
 })
+
+test('a ring of its own (task 9a): wider and in another colour while focused', async () => {
+  await render(
+    <Focusable testID="f" ringWidth={6} ringColor="#3b82f6" grow={false} onPress={() => {}}>
+      <Text>Go</Text>
+    </Focusable>,
+  )
+  expect(flat(screen.getByTestId('f'))).toMatchObject({
+    borderWidth: 6,
+    borderColor: 'transparent',
+  })
+  await fireEvent(screen.getByTestId('f'), 'focus')
+  expect(flat(screen.getByTestId('f'))).toMatchObject({ borderWidth: 6, borderColor: '#3b82f6' })
+})
+
+test('skip takes it out of the focus engine; without it the control is focusable', async () => {
+  await render(
+    <Focusable testID="f" skip onPress={() => {}}>
+      <Text>Go</Text>
+    </Focusable>,
+  )
+  expect(screen.getByTestId('f').props.focusable).toBe(false)
+  await render(
+    <Focusable testID="g" onPress={() => {}}>
+      <Text>Go</Text>
+    </Focusable>,
+  )
+  expect(screen.getByTestId('g').props.focusable).not.toBe(false)
+})

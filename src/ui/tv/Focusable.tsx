@@ -20,6 +20,8 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
  * default). `preferred` takes the screen's initial focus. `onFocus` hears the focus arrive,
  * `onBlur` hears it leave. `ref` is its view's, for a focus guide's destination; `nextFocusUp` is
  * the native tag of the view Up goes to (Android's focus engine), when the nearest one is not it.
+ * `ringWidth` and `ringColor` change the ring (a chart pane the remote is inside, task 9a), and
+ * `skip` takes it out of the focus engine's moves (a control that cannot act yet, task 9a).
  */
 export function Focusable({
   onPress,
@@ -27,8 +29,11 @@ export function Focusable({
   onBlur,
   preferred = false,
   disabled = false,
+  skip = false,
   grow = true,
   restBorderColor = 'transparent',
+  ringWidth = focus.ringWidth,
+  ringColor,
   nextFocusUp,
   testID,
   children,
@@ -40,8 +45,11 @@ export function Focusable({
   onBlur?: () => void
   preferred?: boolean
   disabled?: boolean
+  skip?: boolean
   grow?: boolean
   restBorderColor?: string
+  ringWidth?: number
+  ringColor?: string
   nextFocusUp?: number
   testID: string
   children: ReactNode
@@ -72,12 +80,14 @@ export function Focusable({
         onBlur?.()
       }}
       hasTVPreferredFocus={preferred}
+      focusable={skip ? false : undefined}
       nextFocusUp={nextFocusUp}
       style={[
         styles.base,
         style,
         {
-          borderColor: focused ? t.focus : restBorderColor,
+          borderWidth: ringWidth,
+          borderColor: focused ? (ringColor ?? t.focus) : restBorderColor,
           transform: [{ scale: grow ? scale : 1 }],
         },
       ]}

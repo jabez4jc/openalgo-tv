@@ -1,5 +1,9 @@
 // The chart screen's words (TV design 5.3). The sync line's sentences are the phone's
-// (features/chart/hooks/useChartSetupNote.ts SETUP_COPY), with "phone" changed to "TV".
+// (features/chart/hooks/useChartSetupNote.ts SETUP_COPY), with "phone" changed to "TV". Since task
+// 9a (ruling M2-R18) the top bar is the active pane's controls, and chart sync says something only
+// when it applies, in one line under the top bar (`syncNote`). The pane menu's words, the
+// intervals in plain words and the named colours the remote picks a study's colour from are here
+// too.
 import type { ChartSyncStatus } from '~/core/chartsync/contract'
 import { istClock, istDate } from '~/core/realtime/marketHours'
 import type { Catalog, PaneInfo } from '~/dom/bridge/protocol'
@@ -25,7 +29,8 @@ export const CHART_COPY = {
     `Chart setup comes from OpenAlgo web, as fetched on ${fetchedWhen(ms)}`,
   waiting: 'Chart setup from OpenAlgo web will appear when OpenAlgo can be reached',
   empty: 'Open the chart on OpenAlgo web once to bring its setup here',
-  changed: 'Chart setup changed on OpenAlgo web. Open the app again to see it.',
+  changed: 'Chart setup changed on OpenAlgo web. Select Sync now to see it.',
+  syncNow: 'Sync now',
   noScope:
     'This device was not allowed to read charts. Sign it out and sign it in again with Charts ticked.',
   updateApp: 'Update the app to use your chart setup from OpenAlgo web',
@@ -36,16 +41,136 @@ export const PANE_HINT =
   'Left and Right scroll, Up and Down zoom, Select for the menu, Back to leave'
 
 /**
+ * The hint line in the grid for the focused pane's place (task 9a, design 5.0: the hint is true):
+ * Down reaches the chart tools from the bottom row only, and Up the top bar from the top row only;
+ * otherwise they move to the pane below or above.
+ */
+export function gridHint(row: { top: boolean; bottom: boolean }): string {
+  if (!row.top && !row.bottom) return 'OK: open chart · Up/Down: move'
+  return [
+    'OK: open chart',
+    row.bottom ? 'Down: chart tools' : 'Down: move',
+    row.top ? 'Up: top bar' : 'Up: move',
+  ].join(' · ')
+}
+
+/**
  * The chart's hint line (ruling M2-R16 item 2): what the keys do where the focus is, in words.
- * The grid's, the pane's and the tools' are the owner's (ruling M2-R17).
+ * The grid's, the pane's and the tools' are the owner's (ruling M2-R17); the top bar's is ruling
+ * M2-R18's. Each is true for where the focus is (task 9a): the grid's for a pane in a single row
+ * (gridHint for the others), the loading cover's, the pane notice's Reload, the line under the top
+ * bar's Sync now, a page that cannot be shown (Reload, and the top bar over it), and inside the
+ * pane menu (each panel and each kind of setting).
  */
 export const HINT_COPY = {
-  grid: 'OK: open chart · Down: chart tools · Up: top bar',
+  grid: gridHint({ top: true, bottom: true }),
   pane: PANE_HINT,
   toolbar: 'OK: apply · Up: back to the chart',
-  topBar: 'OK: open · Left/Right: move · Down: chart',
+  topBar: 'OK: change · Left/Right: move · Down: chart',
+  cover: 'The chart is loading · Up: top bar',
+  reload: 'OK: reload · Up: top bar · Down: chart',
+  syncNow: 'OK: sync now · Up: top bar · Down: chart',
+  failed: 'OK: reload · Up: top bar',
+  topBarFailed: 'OK: open · Left/Right: move · Down: reload',
   menu: 'OK: pick · Back: close',
-  failed: 'OK: reload',
+  submenu: 'OK: pick · Back: go back',
+  stepper: 'Left/Right: change · OK: apply · Back: go back',
+  toggle: 'OK: switch · Back: go back',
+  colour: 'OK: pick a colour · Back: go back',
+  apply: 'OK: apply · Back: go back',
+  back: 'OK: go back',
+} as const
+
+/** The top bar's buttons (ruling M2-R18): what each is, until the chart says what it shows. */
+export const TOP_COPY = {
+  symbol: 'Symbol',
+  interval: 'Interval',
+  chartType: 'Chart type',
+  indicators: 'Indicators',
+} as const
+
+/** The longest symbol the top bar shows whole; a longer one ends in an ellipsis at this length. */
+export const SYMBOL_CHARS = 16
+
+/** A symbol as the top bar shows it: whole, or cut to SYMBOL_CHARS with an ellipsis. */
+export function shortSymbol(symbol: string): string {
+  return symbol.length <= SYMBOL_CHARS ? symbol : `${symbol.slice(0, SYMBOL_CHARS - 1)}…`
+}
+
+/** The pane menu's words (task 9a, rulings M2-R14 and M2-R18). */
+export const MENU_COPY = {
+  symbol: 'Symbol',
+  interval: 'Interval',
+  chartType: 'Chart type',
+  indicators: 'Indicators',
+  fullScreen: 'Full screen',
+  exitFullScreen: 'Exit full screen',
+  reset: 'Reset view',
+  syncNow: 'Sync now',
+  add: 'Add indicator',
+  remove: 'Remove indicator',
+  settings: 'Indicator settings',
+  apply: 'Apply',
+  back: 'Back',
+  on: 'On',
+  off: 'Off',
+  /** A colour that is none of the named ones (one the web set). */
+  custom: 'Custom',
+  /** The mark on what the pane shows now. */
+  current: 'Current',
+  /** A study without a group of its own. */
+  other: 'Other',
+} as const
+
+/**
+ * The colours a study's colour setting is picked from with the remote (ruling M2-R14): plain names,
+ * each one colour. Blue and Red are the TradingView pair studies such as HalfTrend default to.
+ */
+export const NAMED_COLOURS: ReadonlyArray<{ name: string; hex: string }> = [
+  { name: 'Blue', hex: '#2962ff' },
+  { name: 'Red', hex: '#ef5350' },
+  { name: 'Green', hex: '#00a63e' },
+  { name: 'Orange', hex: '#ff9800' },
+  { name: 'Purple', hex: '#9c27b0' },
+  { name: 'Teal', hex: '#26a69a' },
+  { name: 'Grey', hex: '#9e9e9e' },
+  { name: 'Black', hex: '#000000' },
+  { name: 'White', hex: '#ffffff' },
+]
+
+/** A colour by its name, or Custom for one that is none of them. */
+export function colourName(value: string): string {
+  const v = value.trim().toLowerCase()
+  return NAMED_COLOURS.find((c) => c.hex === v)?.name ?? MENU_COPY.custom
+}
+
+/** The words of an interval's unit, one and many. */
+const UNITS: Readonly<Record<string, [string, string]>> = {
+  s: ['second', 'seconds'],
+  m: ['minute', 'minutes'],
+  h: ['hour', 'hours'],
+  D: ['day', 'days'],
+  W: ['week', 'weeks'],
+  M: ['month', 'months'],
+}
+
+/**
+ * An interval in plain words (design 5.0 item 6): `15m` is "15 minutes", `1h` "1 hour", `D` "1
+ * day", `W` "1 week", `3M` "3 months". A code it does not know is shown as it is.
+ */
+export function intervalName(code: string): string {
+  const m = /^(\d*)([smhDWM])$/.exec(code)
+  const unit = m ? UNITS[m[2] as string] : undefined
+  if (!m || unit === undefined) return code
+  const n = m[1] === '' ? 1 : Number(m[1])
+  return `${n} ${n === 1 ? unit[0] : unit[1]}`
+}
+
+/** The search's place until task 9b builds it: one sentence and one button (task 9a brief A). */
+export const SEARCH_SOON_COPY = {
+  line: 'Search arrives in the next build',
+  back: 'Back to the chart',
+  hint: 'OK: back to the chart · Back: back to the chart',
 } as const
 
 /** The chart tools under the chart (ruling M2-R17): plain words, and the grid lines as they are. */
@@ -76,7 +201,36 @@ export function fetchedWhen(ms: number): string {
   return `${Number(d)} ${MONTHS[Number(m) - 1] ?? '?'} at ${h12}:${String(mm).padStart(2, '0')} ${hh < 12 ? 'am' : 'pm'}`
 }
 
-/** What the top bar says of chart sync: null where it is off (an older server, no provider). */
+/**
+ * What the line under the top bar says of chart sync, only when it applies (task 9a, ruling
+ * M2-R18), and whether Sync now can help: nothing while the web's setup is on the TV as fetched
+ * now (or chart sync is off); a sentence for an empty web setup; a sentence with Sync now for a
+ * setup the TV could not fetch, or one that changed on the web; a sentence alone where only the
+ * trader can help (a device without Charts, an app too old).
+ */
+export function syncNote(
+  status: ChartSyncStatus | null,
+): { line: string; syncNow: boolean } | null {
+  if (status === null) return null
+  switch (status.kind) {
+    case 'off':
+      return null
+    case 'synced':
+      return status.asOf === null
+        ? null
+        : { line: CHART_COPY.syncedAsOf(status.asOf), syncNow: true }
+    case 'empty':
+      return { line: CHART_COPY.empty, syncNow: false }
+    case 'waiting':
+    case 'changed':
+      return { line: syncLine(status) as string, syncNow: true }
+    case 'no_scope':
+    case 'update_app':
+      return { line: syncLine(status) as string, syncNow: false }
+  }
+}
+
+/** What chart sync's status says in words: null where it is off (an older server, no provider). */
 export function syncLine(status: ChartSyncStatus | null): string | null {
   if (status === null) return null
   switch (status.kind) {

@@ -15,6 +15,7 @@ import type { GridCommand } from '~/dom/bridge/protocol'
 import { useGridStore } from './gridStore'
 import {
   keyOf,
+  onCoverFocus,
   onPaneFocus,
   onRemoteKey,
   onToolbarFocus,
@@ -33,10 +34,14 @@ export type Remote = {
   press(key: RemoteKey): boolean
   /** Select on a pane's overlay: that pane, entered. */
   enter(pane: string): void
-  /** The focus arrived on a pane's overlay, the top bar (or the notice's Reload), the chart tools. */
+  /**
+   * The focus arrived on a pane's overlay, the top bar (or the notice's Reload), the chart tools,
+   * or the chart's cover while it loads.
+   */
   paneFocus(pane: string): void
   topBarFocus(): void
   toolbarFocus(): void
+  coverFocus(): void
   /** The entered pane is gone (a new page, a layout without it): the grid again. */
   leavePane(): void
 }
@@ -106,6 +111,7 @@ export function useRemote(o: {
     paneFocus: useCallback((pane: string) => set(onPaneFocus(ref.current, pane)), [set]),
     topBarFocus: useCallback(() => set(onTopBarFocus(ref.current)), [set]),
     toolbarFocus: useCallback(() => set(onToolbarFocus(ref.current)), [set]),
+    coverFocus: useCallback(() => set(onCoverFocus(ref.current)), [set]),
     leavePane: useCallback(() => {
       const s = ref.current
       if (s.mode.kind === 'pane') set({ ...s, mode: { kind: 'grid' } })
