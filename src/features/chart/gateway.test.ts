@@ -269,6 +269,44 @@ test('a new outbox is a new page: new handlers, whose posts go to the new outbox
   expect(t.first.posted).toEqual([])
 })
 
+test("an old page's late event or socket message is dropped once a new page has the outbox", async () => {
+  const t = setup()
+  const hook = await renderHook((p: Props) => useGridGateway(p), {
+    initialProps: t.initial,
+    wrapper: t.wrapper,
+  })
+  const old = hook.result.current.handlers
+  const second = fakeOutbox()
+  await hook.rerender({ ...t.initial, outbox: second.outbox })
+  const fresh = hook.result.current.handlers
+  fresh.socket?.({ v: 1, kind: 'socket', sid: 1, op: 'open', url: DOM_WS_URL })
+  fresh.socket?.({ v: 1, kind: 'socket', sid: 1, op: 'send', data: '{"action":"authenticate"}' })
+  fresh.socket?.({
+    v: 1,
+    kind: 'socket',
+    sid: 1,
+    op: 'send',
+    data: '{"action":"subscribe","symbol":"NIFTY","exchange":"NSE_INDEX","mode":1}',
+  })
+  expect(t.held()).toBe(1)
+  const posted = second.posted.length
+
+  // the old page's 'loaded' would queue the new page a second init; its socket would reach the
+  // new page's outbox, and its close would end the new page's socket of the same id
+  old.event?.({ v: 1, kind: 'event', name: 'loaded' })
+  old.socket?.({ v: 1, kind: 'socket', sid: 2, op: 'open', url: DOM_WS_URL })
+  old.socket?.({ v: 1, kind: 'socket', sid: 1, op: 'close' })
+  expect(t.onEvent).not.toHaveBeenCalled()
+  expect(second.posted).toHaveLength(posted)
+  expect(t.first.posted).toEqual([])
+  expect(t.held()).toBe(1)
+  expect(second.clears()).toBe(0)
+
+  // the new page's own still go through
+  fresh.event?.({ v: 1, kind: 'event', name: 'loaded' })
+  expect(t.onEvent).toHaveBeenCalledWith({ v: 1, kind: 'event', name: 'loaded' })
+})
+
 test('the script and instrument routes answer only while chart sync has a setup for a page; a module never', async () => {
   const sync = fakeChartSync({ status: { kind: 'synced', asOf: null } })
   sync.modules = { openscript: { [SCRIPT]: 'x' }, indicator: { [SCRIPT]: 'y' } }

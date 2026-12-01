@@ -186,6 +186,8 @@ export function useGridPage(): GridPage {
   const reload = useCallback(() => {
     reset()
     sent.current = {}
+    // this is the new page a failed hidden load waited for: back in front makes no other
+    reloadInFront.current = false
     // the new page gets its init from its own load: the last load's wait is not its
     pageLoaded.current = false
     setPage((p) => newPage(p.n + 1, epochRef.current))
@@ -232,7 +234,6 @@ export function useGridPage(): GridPage {
 
   useEffect(() => {
     if (!active || !reloadInFront.current) return
-    reloadInFront.current = false
     reload()
   })
 

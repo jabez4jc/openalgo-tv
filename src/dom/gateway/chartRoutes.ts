@@ -4,10 +4,11 @@
 // are forwarded, each bounded: the bridge caps a body's size, not its strings.
 //
 // Chart sync (its design 12.2) adds two GET routes on the page's placeholder origin, matched by
-// anchored patterns and never forwarded as the page sent them, on a page native posted a setup
-// only: an OpenScript source's verified bytes, from the sync's cache and never the network, and
-// an OpenScript study's instrument facts, which the sync reads with the device token (never the
-// key) and which reach the page bounded.
+// anchored patterns and never forwarded as the page sent them, answering only while chart sync
+// has a setup to give a page (`hasSetup`, which the gateway reads from chart sync's status): an
+// OpenScript source's verified bytes, from the sync's cache and never the network, and an
+// OpenScript study's instrument facts, which the sync reads with the device token (never the key)
+// and which reach the page bounded.
 //
 // OpenAlgo TV (design 6.1): no custom indicator module is ever served (custom JavaScript is off on
 // devices), so `/native/chart-module/<hash>` matches no route and is a 403 like any other path;
@@ -81,11 +82,12 @@ const notOnTv = (): DomReply => ({
 export type ChartRouteOptions = {
   /** The running group's chart sync, or null (none): the page then gets history and search only. */
   sync?: Pick<ChartSync, 'readModule' | 'instrumentFacts'> | null
-  /** Whether native posted this page a setup: the chart sync routes answer only then. */
+  /** Whether chart sync has a setup to give a page now (the gateway reads its status: synced,
+   *  changed or empty): the chart sync routes answer only then. */
   hasSetup?: () => boolean
 }
 
-/** The two chart sync routes; each refuses at once, reading nothing, on a page with no setup. */
+/** The two chart sync routes; each refuses at once, reading nothing, while chart sync has no setup. */
 function syncRoutes(
   sync: Pick<ChartSync, 'readModule' | 'instrumentFacts'>,
   o: ChartRouteOptions,

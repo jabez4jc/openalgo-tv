@@ -609,6 +609,34 @@ describe('the epoch', () => {
     expect(text('chart-pane-line')).toBe('')
   })
 
+  test('a first load that failed while hidden, then an epoch change, builds the new epoch once: back in front makes no third page', async () => {
+    chartSync = fakeChartSync({ epoch: 1 })
+    chartSync.answer = fakePrepared(GRID, 1)
+    await setup()
+    await open()
+    await setFocus(false)
+    await load()
+    // its requests waited for the chart, and timed out: it loads again once back in front
+    const failed = expectLog('warn', /\[chart\] the chart did not load: timed out$/)
+    await event({ name: 'error', message: 'timed out', load: true })
+    expect(failed).toHaveLength(1)
+    expect(screen.queryByTestId('chart-failed')).toBeNull()
+    expect(mockDom.mounts).toBe(1)
+
+    // an apply moved the epoch meanwhile: that is the new page the failed load needed
+    chartSync.answer = fakePrepared(GRID, 2)
+    await act(async () => chartSync?.set({ epoch: 2 }))
+    await settle()
+    expect(mockDom.mounts).toBe(2)
+    await setFocus(true)
+    await settle()
+    expect(mockDom.mounts).toBe(2)
+    await load()
+    const inits = pushes(GRID_TOPICS.init) as GridInit[]
+    expect(inits).toHaveLength(1)
+    expect(inits[0]?.setup?.epoch).toBe(2)
+  })
+
   test('a prepareGrid answer newer than the page posts no grid.init to it; the page for that epoch gets one', async () => {
     // a slow start: the page is keyed at epoch 0, and prepareGrid applies the stored copy itself
     chartSync = fakeChartSync({ epoch: 0, status: { kind: 'waiting' } })
