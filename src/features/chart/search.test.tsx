@@ -1,9 +1,10 @@
-// The symbol search (task 9b; TV design 5.3, 5.6; rulings M2-R9, M2-R16): `/search?pane=<id>`, from
-// the top bar's symbol or the pane menu's Symbol. Typing searches after 400 ms; Google's voice
-// input, where the TV has it, fills the field with the tidied words and searches at once, and one
-// clear match opens at once. Select on a row picks it for the pane and goes back to the chart. It
-// runs over the real services container and a fake OpenAlgo, so the request the server gets is
-// the one the app sends: the device token in its header, never a key in its body.
+// The symbol search (task 9b; TV design 5.3; rulings M2-R16, M2-R21): `/search?pane=<id>`, from the
+// top bar's symbol or the pane menu's Symbol. Typing searches after 400 ms and lists the rows; Select
+// on a row picks it for the pane and goes back to the chart. In-app voice search was removed at the
+// owner's request (2026-12-01, ruling M2-R21): the field has the first focus, and the TV keyboard's
+// own dictation, if it has one, only fills the field. It runs over the real services container and
+// a fake OpenAlgo, so the request the server gets is the one the app sends: the device token in its
+// header, never a key in its body.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native'
 import { BackHandler } from 'react-native'
 import SearchRoute from '~/app/(app)/search'
@@ -15,7 +16,6 @@ import {
   type Services,
   ServicesProvider,
 } from '~/core/services/services'
-import { VoiceInputError } from '../../../modules/voice-input'
 import type { Route, ScriptedRequest } from '../../../test/helpers/fakeFetch'
 import { seedSignedIn } from '../../../test/helpers/signedIn'
 import { SEARCH_COPY, SEARCH_HINT } from './copy'
@@ -27,21 +27,6 @@ const mockParams: { current: Record<string, string | undefined> } = { current: {
 jest.mock('expo-router', () => ({
   useRouter: () => mockRouter,
   useLocalSearchParams: () => mockParams.current,
-}))
-/** Google's voice input, played by the test. */
-const mockVoice = {
-  available: true,
-  start: jest.fn<Promise<string[]>, [string, string?]>(),
-  keys: new Set<() => void>(),
-}
-jest.mock('../../../modules/voice-input', () => ({
-  ...jest.requireActual('../../../modules/voice-input'),
-  isAvailable: () => mockVoice.available,
-  start: (prompt: string, language?: string) => mockVoice.start(prompt, language),
-  onSearchKey: (fn: () => void) => {
-    mockVoice.keys.add(fn)
-    return () => mockVoice.keys.delete(fn)
-  },
 }))
 
 const row = (symbol: string, exchange: string, name: string) => ({
@@ -73,7 +58,7 @@ const pass = (ms: number) =>
 /** A request goes out and its reply lands (the read lane may wait a moment for its bucket). */
 const answered = () => pass(1_000)
 
-async function open(o: { routes?: Record<string, Route>; pane?: string; voice?: string } = {}) {
+async function open(o: { routes?: Record<string, Route>; params?: Record<string, string> } = {}) {
   const s = await seedSignedIn({ routes: { 'POST /api/v1/search': SEARCH, ...o.routes } })
   calls = s.fake.fetch.calls
   const svc = createServices(s.profile, { ...s.platform, onSignedOut: () => {} })
@@ -81,7 +66,7 @@ async function open(o: { routes?: Record<string, Route>; pane?: string; voice?: 
   const started = svc.lifecycle.coldStart()
   await pass(10)
   await started
-  mockParams.current = { pane: o.pane ?? 'p1', voice: o.voice }
+  mockParams.current = { pane: 'p1', ...o.params }
   await render(
     <ServicesProvider value={svc}>
       <SearchRoute />
@@ -116,9 +101,6 @@ beforeEach(() => {
   jest.useFakeTimers({ now: Date.UTC(2026, 11, 1, 4, 0) })
   useConnection.getState().reset()
   useGridStore.setState({ ...EMPTY_GRID, pick: null })
-  mockVoice.available = true
-  mockVoice.start.mockReset()
-  mockVoice.keys.clear()
   mockRouter.back.mockClear()
   backs = []
   jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_e, h) => {
@@ -141,7 +123,6 @@ afterEach(async () => {
 })
 
 test("typing 'reli' sends one search with {query:'reli'} after 400 ms and lists the rows", async () => {
-  mockVoice.available = false
   await open()
   for (const value of ['r', 're', 'rel', 'reli']) {
     await type(value)
@@ -179,8 +160,7 @@ test("typing 'reli' sends one search with {query:'reli'} after 400 ms and lists 
 })
 
 test('Select on RELIANCE NSE stores the pick for the pane and goes back', async () => {
-  mockVoice.available = false
-  await open({ pane: 'p2' })
+  await open({ params: { pane: 'p2' } })
   await type('reli')
   await pass(SEARCH_DEBOUNCE_MS)
   await answered()
@@ -193,7 +173,6 @@ test('Select on RELIANCE NSE stores the pick for the pane and goes back', async 
 })
 
 test('an API error shows its sentence and Retry; Retry searches again', async () => {
-  mockVoice.available = false
   let fail = true
   await open({
     routes: {
@@ -221,7 +200,6 @@ test('an API error shows its sentence and Retry; Retry searches again', async ()
 })
 
 test('a search that finds nothing says so', async () => {
-  mockVoice.available = false
   await open()
   await type('zzz')
   await pass(SEARCH_DEBOUNCE_MS)
@@ -231,7 +209,6 @@ test('a search that finds nothing says so', async () => {
 })
 
 test('the request has no apikey field: the device token is in its header, put there by the client', async () => {
-  mockVoice.available = false
   await open()
   await type('reli')
   await pass(SEARCH_DEBOUNCE_MS)
@@ -245,46 +222,11 @@ test('the request has no apikey field: the device token is in its header, put th
   expect(one?.headers.authorization).toMatch(/^Bearer /)
 })
 
-test("with voice: the microphone has the focus; a result 'reliance' runs search 'RELIANCE' at once and one clear match picks it at once", async () => {
-  mockVoice.start.mockResolvedValue(['reliance', 'reliance industries'])
-  await open()
-  expect(preferred('search-mic')).toBe(true)
-  expect(preferred('search-field')).toBe(false)
-  expect(text('search-mic')).toBe(SEARCH_COPY.mic)
-  expect(hint()).toBe(SEARCH_HINT.mic)
-  expect(SEARCH_HINT.mic).toBe('OK: speak · Down: type')
-  await press('search-mic')
-  expect(mockVoice.start).toHaveBeenCalledWith(SEARCH_COPY.prompt, 'en-IN')
-  expect(screen.getByTestId('search-field').props.value).toBe('RELIANCE')
-  await answered()
-  // no wait for typing: the words are the query
-  expect(searches()).toEqual([{ query: 'RELIANCE' }])
-  // RELIANCE on NSE and BSE is one symbol: the cash market's opens
-  expect(useGridStore.getState().pick).toEqual({
-    inst: { exchange: 'NSE', symbol: 'RELIANCE' },
-    pane: 'p1',
-  })
-  expect(mockRouter.back).toHaveBeenCalledTimes(1)
-})
-
-test('two matches open the list with the first focused, and the spoken words stay in the field', async () => {
-  mockVoice.start.mockResolvedValue(['show tata'])
-  await open()
-  await press('search-mic')
-  await answered()
-  expect(searches()).toEqual([{ query: 'TATA' }])
-  expect(screen.getByTestId('search-field').props.value).toBe('TATA')
-  expect(rows()).toEqual(['search-row-NSE-TATAMOTORS', 'search-row-NSE-TATASTEEL'])
-  expect(preferred('search-row-NSE-TATAMOTORS')).toBe(true)
-  expect(preferred('search-row-NSE-TATASTEEL')).toBe(false)
-  expect(useGridStore.getState().pick).toBeNull()
-  expect(mockRouter.back).not.toHaveBeenCalled()
-})
-
-test('no voice input: no microphone, and the field has the focus', async () => {
-  mockVoice.available = false
-  await open()
+test('the field has the first focus and its hint; there is no microphone, and a route that still asks for voice starts nothing (ruling M2-R21)', async () => {
+  // what an older chart's search key built: `voice=1` is not read any more
+  await open({ params: { pane: 'p1', voice: '1' } })
   expect(screen.queryByTestId('search-mic')).toBeNull()
+  expect(screen.queryByTestId('search-voice-line')).toBeNull()
   expect(preferred('search-field')).toBe(true)
   // nothing found yet: Down goes nowhere, so the hint does not offer it (task 10, C11)
   expect(hint()).toBe(SEARCH_HINT.field)
@@ -298,74 +240,60 @@ test('no voice input: no microphone, and the field has the focus', async () => {
   await pass(SEARCH_DEBOUNCE_MS)
   await answered()
   expect(hint()).toBe(SEARCH_HINT.field)
-  // the remote's search key has nothing to start
-  expect(mockVoice.keys.size).toBe(0)
+  expect(searches()).toEqual([{ query: 'reli' }, { query: 'zzz' }])
 })
 
-test('cancel keeps the screen as it was: the words typed, the rows found, nothing said', async () => {
+test('the search says nothing about speaking: its words and hints are for typing only (ruling M2-R21)', () => {
+  expect(Object.keys(SEARCH_HINT).sort()).toEqual(['field', 'fieldResults', 'list', 'retry'])
+  expect(Object.keys(SEARCH_COPY).sort()).toEqual(['empty', 'failed', 'field', 'retry'])
+  const words = [
+    ...Object.values(SEARCH_HINT),
+    SEARCH_COPY.field,
+    SEARCH_COPY.retry,
+    SEARCH_COPY.failed,
+    SEARCH_COPY.empty('RELIANCE'),
+  ]
+  for (const w of words) expect(w).not.toMatch(/speak|say|voice|heard|microphone|google/i)
+})
+
+test('a typed search that names one symbol exactly still lists it: the focus stays in the field, and Select opens it (ruling M2-R21)', async () => {
   await open()
-  await type('reli')
+  await focus('search-field')
+  await type('RELIANCE')
   await pass(SEARCH_DEBOUNCE_MS)
   await answered()
-  mockVoice.start.mockRejectedValue(new VoiceInputError('cancelled', 'cancelled'))
-  await focus('search-mic')
-  await press('search-mic')
-  await answered()
-  expect(screen.getByTestId('search-field').props.value).toBe('reli')
-  expect(rows()).toHaveLength(3)
-  expect(searches()).toHaveLength(1)
-  expect(screen.queryByTestId('search-voice-line')).toBeNull()
-  expect(hint()).toBe(SEARCH_HINT.mic)
+  expect(searches()).toEqual([{ query: 'RELIANCE' }])
+  // RELIANCE on NSE and BSE: a list to pick from, never a pick made for the trader
+  expect(rows()).toEqual([
+    'search-row-NSE-RELIANCE',
+    'search-row-BSE-RELIANCE',
+    'search-row-NSE-RELINFRA',
+  ])
+  expect(preferred('search-row-NSE-RELIANCE')).toBe(false)
+  expect(useGridStore.getState().pick).toBeNull()
   expect(mockRouter.back).not.toHaveBeenCalled()
-})
-
-test('nothing heard, or voice input failing, is one line; the field keeps what it had', async () => {
-  await open()
-  mockVoice.start.mockRejectedValue(new VoiceInputError('noMatch', 'no match'))
-  await press('search-mic')
-  expect(text('search-voice-line')).toBe(SEARCH_COPY.heardNothing)
-  mockVoice.start.mockRejectedValue(new VoiceInputError('failed', 'failed'))
-  await press('search-mic')
-  expect(text('search-voice-line')).toBe(SEARCH_COPY.voiceFailed)
-  expect(searches()).toEqual([])
-})
-
-test("voice=1 in the route (the remote's search key on the chart) starts voice input once the microphone has the focus; the search key here starts it again", async () => {
-  mockVoice.start.mockResolvedValue(['tata'])
-  await open({ voice: '1' })
-  // Google's overlay waits for the focus to be on the microphone (task 10, C10)
-  expect(mockVoice.start).not.toHaveBeenCalled()
-  await focus('search-mic')
-  expect(mockVoice.start).toHaveBeenCalledTimes(1)
-  await answered()
-  // the focus coming back to the microphone later starts nothing by itself
-  await focus('search-field')
-  await focus('search-mic')
-  expect(mockVoice.start).toHaveBeenCalledTimes(1)
-  expect(rows()).toHaveLength(2)
-  expect(mockVoice.keys.size).toBe(1)
-  await act(async () => {
-    for (const fn of mockVoice.keys) fn()
+  await focus('search-row-BSE-RELIANCE')
+  await press('search-row-BSE-RELIANCE')
+  expect(useGridStore.getState().pick).toEqual({
+    inst: { exchange: 'BSE', symbol: 'RELIANCE' },
+    pane: 'p1',
   })
-  await pass(20)
-  expect(mockVoice.start).toHaveBeenCalledTimes(2)
+  expect(mockRouter.back).toHaveBeenCalledTimes(1)
 })
 
 test('the pane in the route is decoded once, by expo-router; the chart builds it encoded (task 10, C8)', async () => {
   expect(searchHref('p1')).toBe('/search?pane=p1')
   expect(searchHref('a b&c')).toBe('/search?pane=a%20b%26c')
-  expect(searchHref('p0', true)).toBe('/search?pane=p0&voice=1')
   // expo-router hands the route its parameters decoded: they are used as they come
   expect(paneParam('a b&c')).toBe('a b&c')
   expect(paneParam('p%41')).toBe('p%41')
   expect(paneParam(['p1', 'p2'])).toBe('p1')
   expect(paneParam(undefined)).toBeNull()
   expect(paneParam('')).toBeNull()
-  mockVoice.available = false
   for (const pane of ['a b&c', 'p%41']) {
     useGridStore.setState({ pick: null })
     // what expo-router gives the route for searchHref(pane)
-    await open({ pane })
+    await open({ params: { pane } })
     await type('reli')
     await pass(SEARCH_DEBOUNCE_MS)
     await answered()
@@ -377,7 +305,7 @@ test('the pane in the route is decoded once, by expo-router; the chart builds it
   }
 })
 
-test('after Retry the focus goes to the first result, or to the field when nothing is found; never to the microphone (task 10, C1)', async () => {
+test('after Retry the focus goes to the first result, or to the field when nothing is found (task 10, C1)', async () => {
   let fail = true
   await open({
     routes: {

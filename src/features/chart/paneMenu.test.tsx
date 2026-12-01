@@ -880,6 +880,22 @@ test('Apply and Back are one focus guide across the panel, inset as the rows are
   expect([leftOf(row, buttons), rightOf(row, buttons)]).toEqual([false, false])
 })
 
+// Task 11a (the final review's re-review): react-native-tvos sends a guide's destinations to Android
+// by a command each time it is handed a new array. Stepping a value renders the panel again; the
+// guide keeps the array it had, so no command goes for a destination that did not change.
+test('the guide is handed the same destinations on every render: stepping a value sends Android nothing new (task 11a)', async () => {
+  await openSettings()
+  const before = screen.getByTestId('study-buttons').props.testOnlyDestinations as unknown[]
+  expect(before).toHaveLength(1)
+  await focus('study-input-amplitude')
+  await tv('right')
+  await tv('right')
+  expect(lastHint()).toBe(HINT_COPY.stepperApply)
+  // compared by identity (printing a host view on a mismatch would never end)
+  const same = screen.getByTestId('study-buttons').props.testOnlyDestinations === before
+  expect(same).toBe(true)
+})
+
 test('once a setting changed, the hint says Back cancels the changes, on a row and on Back (final review, finding 1)', async () => {
   await openSettings()
   await focus('study-input-amplitude')

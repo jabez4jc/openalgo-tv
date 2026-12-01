@@ -226,23 +226,17 @@ export function intervalName(code: string): string {
   return `${n} ${n === 1 ? unit[0] : unit[1]}`
 }
 
-/** The symbol search's words (task 9b; TV design 5.3, 5.6). */
+/** The symbol search's words (task 9b; TV design 5.3). Typed only (ruling M2-R21). */
 export const SEARCH_COPY = {
-  /** The microphone button, and the words on Google's voice input overlay. */
-  mic: 'Say a symbol',
-  prompt: 'Say a symbol',
   field: 'Symbol',
   retry: 'Retry',
   empty: (query: string) => `No symbols match ${query}`,
-  heardNothing: 'Nothing was heard. Try again, or type the symbol.',
-  voiceFailed: 'Voice input did not work. Type the symbol instead.',
   /** A search that failed with no sentence of the server's. */
   failed: 'The search did not work. Try again.',
 } as const
 
 /** The symbol search's hint line, true for where the focus is (ruling M2-R16 item 2). */
 export const SEARCH_HINT = {
-  mic: 'OK: speak · Down: type',
   /** The field with nothing found below it: Down goes nowhere (task 10, C11). */
   field: 'Type a symbol · Back: return to chart',
   fieldResults: 'Type a symbol · Down: results',

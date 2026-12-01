@@ -9,6 +9,7 @@ import { SIGNED_OUT_NOTICE_KEY } from '~/core/auth/notice'
 import { createTokenStore } from '~/core/auth/tokenStore'
 import { ChartSyncContext } from '~/core/chartsync/contract'
 import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
+import { createProfileRepo } from '~/core/config/profile'
 import { PingSchema } from '~/core/http/schemas'
 import { useConnection } from '~/core/services/connection'
 import { PlatformProvider, type Services } from '~/core/services/services'
@@ -16,6 +17,7 @@ import { AccountProvider, SignedInProvider, useSignedInState } from '~/features/
 import { SETTINGS_COPY, SETTINGS_HINT, SETTINGS_SIGNING_OUT } from '~/features/account/copy'
 import { EMPTY_GRID, useGridStore } from '~/features/chart/gridStore'
 import { TV_DESK_NAME } from '~/features/chart/tvDesk'
+import server2039 from './fixtures/openalgo-2.0.3.9/server.json'
 import { expectLog, keepExpectedLogs } from './helpers/consoleLogs'
 import { type FakeChartSync, fakeChartSync } from './helpers/fakeChartSync'
 import { AUTH_OK } from './helpers/fakeSocket'
@@ -284,9 +286,59 @@ describe('Settings', () => {
     expect(screen.getByTestId('settings-sign-out')).toBeTruthy()
   })
 
-  test('an OpenAlgo that named no version reads as unknown', async () => {
+  test('an OpenAlgo that names no version, at the sign-in or now, reads as unknown', async () => {
     await settings(null)
-    expect(screen.getByTestId('settings-openalgo')).toHaveTextContent(SETTINGS_COPY.unknown)
+    await waitFor(() =>
+      expect(screen.getByTestId('settings-openalgo')).toHaveTextContent(SETTINGS_COPY.unknown),
+    )
+    expect(SETTINGS_COPY.unknown).toBe('Unknown')
+  })
+
+  // Task 11a, the owner's TV on 2026-12-01: "OpenAlgo version: Unknown" against OpenAlgo 2.0.3.9.
+  // The sign-in had kept no version, and nothing asked the server again.
+  test('OpenAlgo 2.0.3.9: Settings shows 2.0.3.9 though the sign-in kept no version, and keeps it', async () => {
+    const s = await seedSignedIn({
+      version: null,
+      routes: { 'GET /auth/app-info': { status: 200, body: server2039.appInfo } },
+    })
+    await inAppGroup(s, () => <SettingsRoute />)
+    await waitFor(() =>
+      expect(screen.getByTestId('settings-openalgo')).toHaveTextContent('2.0.3.9'),
+    )
+    expect((await createProfileRepo(s.kv).load())?.serverVersion).toBe('2.0.3.9')
+  })
+
+  test('a server upgraded since the sign-in: Settings shows the version it runs now', async () => {
+    const s = await seedSignedIn({
+      version: '2.0.3.7',
+      routes: { 'GET /auth/app-info': { status: 200, body: server2039.appInfo } },
+    })
+    await inAppGroup(s, () => <SettingsRoute />)
+    await waitFor(() =>
+      expect(screen.getByTestId('settings-openalgo')).toHaveTextContent('2.0.3.9'),
+    )
+  })
+
+  test('while the server is asked, a TV that kept no version says it is checking, never Unknown', async () => {
+    const s = await seedSignedIn({
+      version: null,
+      routes: { 'GET /auth/app-info': { status: 200, body: server2039.appInfo } },
+    })
+    let release = () => {}
+    const held = new Promise<void>((r) => {
+      release = r
+    })
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/auth/app-info')) await held
+      return s.fake.fetch(input, init)
+    }) as typeof globalThis.fetch
+    await inAppGroup(s, () => <SettingsRoute />, fetch)
+    expect(screen.getByTestId('settings-openalgo')).toHaveTextContent(SETTINGS_COPY.checking)
+    expect(SETTINGS_COPY.checking).toBe('Checking…')
+    await act(async () => release())
+    await waitFor(() =>
+      expect(screen.getByTestId('settings-openalgo')).toHaveTextContent('2.0.3.9'),
+    )
   })
 
   test('the theme toggles between Dark and Light and is persisted', async () => {

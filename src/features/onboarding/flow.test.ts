@@ -3,6 +3,7 @@ import { parseDiscovery } from '~/core/auth/discovery'
 import { createDeviceKit } from '~/core/auth/kit'
 import { createProfileRepo } from '~/core/config/profile'
 import { ApiError } from '~/core/http/errors'
+import server2039 from '../../../test/fixtures/openalgo-2.0.3.9/server.json'
 import { keepExpectedLogs } from '../../../test/helpers/consoleLogs'
 import { fakeDeviceAuth } from '../../../test/helpers/fakeDeviceAuth'
 import { scriptedFetch } from '../../../test/helpers/fakeFetch'
@@ -160,6 +161,18 @@ describe('checkServer', () => {
       product: 'web',
       version: '2.0.3.9',
     })
+  })
+
+  // Task 11a (owner's TV, 2026-12-01: "OpenAlgo version: Unknown" on 2.0.3.9): what a 2.0.3.9 server
+  // sends. Its discovery names major.minor only, by design (`_major_minor`); app-info names it whole.
+  test('an OpenAlgo 2.0.3.9 server, as it answers: device sign-in, and the version 2.0.3.9 from app-info', async () => {
+    const fetch = scriptedFetch({
+      [`GET ${DISCOVERY_PATH}`]: json(server2039.discovery),
+      'GET /auth/app-info': json(server2039.appInfo),
+    })
+    const r = await checkServer(server2039.origin, deps(fetch))
+    expect(r).toMatchObject({ route: '/device', product: 'web', version: '2.0.3.9' })
+    expect(server2039.discovery.openalgo_version).toBe('2.0')
   })
 
   test("with discovery off it reads app-info too, and the route is still discovery's", async () => {

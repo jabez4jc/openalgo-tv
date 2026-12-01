@@ -8,11 +8,12 @@ import type { DeviceEndpoints } from '~/core/auth/contract'
 import { SIGNED_OUT_NOTICE_KEY } from '~/core/auth/notice'
 import { LONG_BACKGROUND_MS, useChartSync } from '~/core/chartsync/contract'
 import { testFiles } from '~/core/chartsync/testFiles'
-import type { ProfileAuth, ServerProfile } from '~/core/config/profile'
+import { createProfileRepo, type ProfileAuth, type ServerProfile } from '~/core/config/profile'
 import type { XhrLike } from '~/core/http/conditional'
 import { useConnection } from '~/core/services/connection'
 import { HistorySchema } from '~/market/chart/schemas'
 import fixture from '../../../test/fixtures/chartSync/state-reply.json'
+import server2039 from '../../../test/fixtures/openalgo-2.0.3.9/server.json'
 import { fakeDeviceAuth } from '../../../test/helpers/fakeDeviceAuth'
 import type { Route } from '../../../test/helpers/fakeFetch'
 import { AUTH_OK, fakeSockets, wsError } from '../../../test/helpers/fakeSocket'
@@ -130,6 +131,8 @@ type SetupOptions = {
   wsUrl?: string | null
   /** Wraps the fake OpenAlgo's fetch (a revoke or a refresh the test holds). */
   wrap?: (f: typeof fetch) => typeof fetch
+  /** More of the fake OpenAlgo's routes (its app-info). */
+  routes?: Record<string, Route>
 }
 
 function setup(o: SetupOptions = {}) {
@@ -140,7 +143,11 @@ function setup(o: SetupOptions = {}) {
     now: () => Date.now(),
     wsUrl,
     scopesSupported: ['read:market', 'read:charts'],
-    routes: { 'POST /api/v1/ping': o.ping ?? PING_OK, 'POST /api/v1/history': HISTORY_OK },
+    routes: {
+      'POST /api/v1/ping': o.ping ?? PING_OK,
+      'POST /api/v1/history': HISTORY_OK,
+      ...o.routes,
+    },
   })
   const grant = fake.signIn(['read:market', 'read:charts'])
   const auth: ProfileAuth = {
@@ -691,5 +698,56 @@ describe("Settings' sign-out through this session (ruling M2-R5)", () => {
     expect(await h.s.signOut.revokeAtServer()).toBe('no_token')
     expect(h.fake.stats.revokes).toBe(0)
     expect(h.fake.fetch.calls).toHaveLength(0)
+  })
+})
+
+// Task 11a (owner's TV, 2026-12-01): Settings said "OpenAlgo version: Unknown" on OpenAlgo 2.0.3.9.
+// The profile keeps what the server step read at sign-in, and a TV signed in before that step read
+// app-info (or whose read failed then) kept no version for good. Settings now asks the server.
+describe("OpenAlgo's version, as the server names it now (task 11a)", () => {
+  const APP_INFO = 'GET /auth/app-info'
+  const appInfoCalls = (h: ReturnType<typeof setup>) =>
+    h.fake.fetch.calls.filter((c) => c.url === `${ORIGIN}/auth/app-info`)
+
+  test('an OpenAlgo 2.0.3.9 server: app-info is read keyless, and 2.0.3.9 is kept on the profile in place of what the sign-in saved', async () => {
+    const h = setup({ routes: { [APP_INFO]: { status: 200, body: server2039.appInfo } } })
+    await h.s.lifecycle.coldStart()
+    await flush()
+    expect(h.s.profile.get().serverVersion).toBe('2.0.3.8')
+    expect(await h.s.serverVersion()).toBe('2.0.3.9')
+    expect(h.s.profile.get().serverVersion).toBe('2.0.3.9')
+    expect((await createProfileRepo(h.kv).load())?.serverVersion).toBe('2.0.3.9')
+    const [call] = appInfoCalls(h)
+    expect(appInfoCalls(h)).toHaveLength(1)
+    // app-info is public: no token goes with it
+    expect(call?.method).toBe('GET')
+    expect(call?.headers.authorization).toBeUndefined()
+    expect(JSON.stringify(call)).not.toContain(h.grant.access_token)
+  })
+
+  test('a profile that kept no version learns it the same way', async () => {
+    const h = setup({ routes: { [APP_INFO]: { status: 200, body: server2039.appInfo } } })
+    await h.s.profile.update({ serverVersion: null })
+    expect(await h.s.serverVersion()).toBe('2.0.3.9')
+    expect((await createProfileRepo(h.kv).load())?.serverVersion).toBe('2.0.3.9')
+  })
+
+  test.each([
+    ['an HTML page', { status: 200, contentType: 'text/html', body: '<html></html>' }],
+    ['a reply with no version', { status: 200, body: { status: 'success' } }],
+    ['a 500', { status: 500, body: { status: 'error' } }],
+    ['no reply', 'throw' as const],
+  ])("a server that names no version (%s) leaves the profile's as it was", async (_n, reply) => {
+    const h = setup({ routes: { [APP_INFO]: reply } })
+    expect(await h.s.serverVersion()).toBe('2.0.3.8')
+    expect(h.s.profile.get().serverVersion).toBe('2.0.3.8')
+    expect((await createProfileRepo(h.kv).load())?.serverVersion).toBe('2.0.3.8')
+  })
+
+  test("while a ban stops all traffic nothing is asked: the profile's version stands", async () => {
+    const h = setup({ routes: { [APP_INFO]: { status: 200, body: server2039.appInfo } } })
+    useConnection.getState().set({ banned: 'text' })
+    expect(await h.s.serverVersion()).toBe('2.0.3.8')
+    expect(appInfoCalls(h)).toHaveLength(0)
   })
 })

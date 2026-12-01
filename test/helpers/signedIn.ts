@@ -33,9 +33,20 @@ export const PING_OK = {
 }
 
 /**
+ * OpenAlgo's public app-info (`/auth/app-info`) for a server running `version`; an older server's
+ * HTML page where it names none.
+ */
+export const appInfoReply = (version: string | null): Route =>
+  version === null
+    ? { status: 200, contentType: 'text/html', body: '<html></html>' }
+    : { status: 200, body: { status: 'success', version, name: 'OpenAlgo' } }
+
+/**
  * `kv` defaults to a memory store; a test of the real routes passes the app's own (AsyncStorage).
+ * `version`: what the sign-in saved, and what the server's app-info names (Settings reads it).
  * `wsUrl`: the live feed's address discovery named (none: the TV polls). `routes`: more of the fake
- * OpenAlgo's /api/v1 routes (the chart's intervals, calendar, history and search).
+ * OpenAlgo's routes (the chart's intervals, calendar, history and search; app-info in place of the
+ * default).
  */
 export async function seedSignedIn<K extends KV = ReturnType<typeof memoryKV>>(
   o: {
@@ -48,10 +59,15 @@ export async function seedSignedIn<K extends KV = ReturnType<typeof memoryKV>>(
 ) {
   const origin = o.origin ?? ORIGIN
   const wsUrl = o.wsUrl ?? null
+  const version = o.version === undefined ? '2.0.3.7' : o.version
   const fake = fakeDeviceAuth({
     origin,
     wsUrl,
-    routes: { 'POST /api/v1/ping': PING_OK, ...o.routes },
+    routes: {
+      'POST /api/v1/ping': PING_OK,
+      'GET /auth/app-info': appInfoReply(version),
+      ...o.routes,
+    },
   })
   const kv = o.kv ?? (memoryKV() as KV as K)
   const secure = memoryKV()
@@ -85,7 +101,7 @@ export async function seedSignedIn<K extends KV = ReturnType<typeof memoryKV>>(
     {
       origin,
       product: 'web',
-      version: o.version === undefined ? '2.0.3.7' : o.version,
+      version,
       signIn,
     },
     { kv, uuid: () => 'u-1234', now: () => Date.now(), kit },

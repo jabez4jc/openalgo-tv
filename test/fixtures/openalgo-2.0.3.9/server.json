@@ -1,0 +1,35 @@
+{
+  "_source": "OpenAlgo 2.0.3.9 (marketcalls/openalgo 8ea3b6256, utils/version.py VERSION 2.0.3.9) at http://192.168.1.6:5000: discovery is blueprints/device_oauth.py discovery() (openalgo_version is _major_minor(get_version())), appInfo is blueprints/auth.py get_app_info() at /auth/app-info",
+  "origin": "http://192.168.1.6:5000",
+  "discovery": {
+    "device_sign_in": true,
+    "device_auth_version": 1,
+    "openalgo_version": "2.0",
+    "device_authorization_endpoint": "http://192.168.1.6:5000/oauth/device/code",
+    "token_endpoint": "http://192.168.1.6:5000/oauth/device/token",
+    "revocation_endpoint": "http://192.168.1.6:5000/oauth/device/revoke",
+    "verification_uri": "http://192.168.1.6:5000/device",
+    "grant_types_supported": ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"],
+    "token_endpoint_auth_methods_supported": ["none"],
+    "clients_supported": ["openalgo-mobile", "openalgo-tv"],
+    "scopes_supported": ["read:market", "read:account", "write:orders", "read:charts"],
+    "scopes_reserved": ["write:charts"],
+    "api_bearer": true,
+    "websocket": {
+      "url": "ws://192.168.1.6:8765",
+      "auth_field": "access_token",
+      "reachable_from_network": true
+    },
+    "chart_sync": {
+      "version": 1,
+      "state_endpoint": "http://192.168.1.6:5000/chart-sync/api/state",
+      "module_endpoint": "http://192.168.1.6:5000/chart-sync/api/modules/",
+      "instrument_endpoint": "http://192.168.1.6:5000/chart-sync/api/instrument"
+    },
+    "watchlists": {
+      "version": 1,
+      "lists_endpoint": "http://192.168.1.6:5000/watchlist/api/device/lists"
+    }
+  },
+  "appInfo": { "status": "success", "version": "2.0.3.9", "name": "OpenAlgo" }
+}

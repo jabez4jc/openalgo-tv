@@ -187,6 +187,12 @@ describe('keyOf', () => {
     }
   })
 
+  test('the search and microphone keys are nothing to the chart (in-app voice search removed, ruling M2-R21)', () => {
+    for (const eventType of ['search', 'voiceAssist', 'voice', 'mic', 'assist']) {
+      expect(keyOf({ eventType, eventKeyAction: 0 })).toBeNull()
+    }
+  })
+
   test('five repeated Left key-downs in a pane are five pans', () => {
     let s = inPane('p1')
     const commands: GridCommand[] = []

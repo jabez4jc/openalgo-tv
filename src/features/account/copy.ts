@@ -29,6 +29,8 @@ export const SETTINGS_COPY = {
   app: 'App version',
   theme: 'Theme',
   unknown: 'Unknown',
+  /** The server is being asked for its version, and none was kept (task 11a). */
+  checking: 'Checking…',
   signOut: 'Sign out',
   confirm: 'Sign out of OpenAlgo on this TV?',
   cancel: 'Cancel',

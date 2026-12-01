@@ -62,7 +62,7 @@
 // from the last row reaches Apply, never Back; once something changed, the hints say Back cancels
 // the changes.
 import { useRouter } from 'expo-router'
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BackHandler,
   type HostInstance,
@@ -754,6 +754,9 @@ function SettingsPanel({
   const first = focus ?? (inputs[0] === undefined ? 'study-apply' : `study-input-${inputs[0].key}`)
   /** Apply's view: where the focus enters Apply and Back from the rows. */
   const [apply, setApply] = useState<HostInstance | null>(null)
+  // One array while Apply's view stays (task 11a): react-native-tvos sends the guide's destinations
+  // to Android by a command each time it is handed a new one, and a stepped value renders again.
+  const destinations = useMemo(() => (apply === null ? undefined : [apply]), [apply])
   return (
     <>
       <ScrollView testID="study-list" style={styles.list} contentContainerStyle={styles.inset}>
@@ -789,11 +792,7 @@ function SettingsPanel({
         row enters at Apply, never at Back, which would let the change go. Inside, Left and Right
         move between Apply and Back, and Up goes back to the rows.
       */}
-      <TVFocusGuideView
-        testID="study-buttons"
-        destinations={apply === null ? undefined : [apply]}
-        style={styles.buttons}
-      >
+      <TVFocusGuideView testID="study-buttons" destinations={destinations} style={styles.buttons}>
         <TvButton
           ref={setApply}
           testID="study-apply"

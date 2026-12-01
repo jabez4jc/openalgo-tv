@@ -8,7 +8,7 @@ boxes and Fire TV), driven by the TV remote.
 - **Your web chart setup.** The layout, indicators, OpenScript studies, chart settings and drawings you set up on
   OpenAlgo web `/trading`, with live prices, on openalgo-charts.
 - **Your web watchlists** and the **option chain**, with live prices and Greeks.
-- **Search by voice.** Say a symbol or a company name with Google's voice input on the TV.
+- **Symbol search.** Type a symbol with the TV keyboard and open its chart in any pane.
 - **Charting only.** The app cannot place, modify or cancel orders. It asks your OpenAlgo server for market data and
   your chart setup only.
 
@@ -17,7 +17,7 @@ boxes and Fire TV), driven by the TV remote.
 Milestone 1, sign-in, is built: the TV takes your OpenAlgo address, signs in with a code, shows which server it is
 signed in to and signs out from Settings. Milestone 2, the chart, is under way: once signed in the TV opens to a live
 chart of your OpenAlgo web layout's first pane, with its studies, settings and drawings; the remote controls, layouts
-and more panes come next. Then watchlists, the option chain and voice search (milestone 3). There is no release yet; CI builds an APK you can install (below). The design is in
+and more panes come next. Then watchlists and the option chain (milestone 3). There is no release yet; CI builds an APK you can install (below). The design is in
 [docs/superpowers/specs/2026-11-30-openalgo-tv-design.md](docs/superpowers/specs/2026-11-30-openalgo-tv-design.md).
 
 ## Install on your TV

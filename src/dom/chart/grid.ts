@@ -42,6 +42,10 @@
 // last such change the grid's workspace follows as a `snapshot`, when its JSON is at most
 // MAX_SNAPSHOT_CHARS (task 10 keeps it on the TV); a larger one is not sent. A layout the TV
 // picked and the panes it filled are such changes too (task 10, ruling M2-R13).
+//
+// The bar countdown (task 11a): a pane's countdown to its bar's close, where the web turned it on,
+// shows only while its market is in session (countdown.ts): the page switches it off when it puts a
+// closed pane's polls right, and on again in session; a snapshot keeps the web's countdown on.
 import { type DataFeed, type OpenAlgoLiveDataFeed, registeredIndicators } from 'openalgo-charts'
 import { type ChartGrid, type ChartGridCell, createChartGrid } from 'openalgo-charts/widget'
 import {
@@ -61,6 +65,7 @@ import { probeCsp } from '~/dom/web/csp'
 import type { SessionCalendars } from './calendars'
 import { catalog, type PaneStatus, paneInfo } from './catalog'
 import { type CommandPage, isGridCommand, runCommand } from './commands'
+import { createCountdowns, keepCountdowns } from './countdown'
 import { createChartFeeds } from './feeds'
 import { gridOptions } from './gridOptions'
 import { createNavigator } from './navigate'
@@ -215,6 +220,8 @@ export function openGridPage(
   let gridLines: boolean | null = null
   // The snapshot due after the pane menu's last change.
   let snapshotTimer: ReturnType<typeof setTimeout> | null = null
+  // The panes' countdowns, off while their market is closed (task 11a).
+  const countdowns = createCountdowns()
   // The remote inside a pane. An older page that failed is said once, as that pane's error: the
   // widget's own line for it is hidden with its other status rows.
   const nav = createNavigator({
@@ -250,7 +257,7 @@ export function openGridPage(
    * showed its controller meanwhile (setVisible refreshes only on a change): back on screen, and at
    * the open. A pane shown again while its market is closed refreshes once too (its stream was off
    * while it was hidden), and a shown pane whose session just closed refreshes once more, for the
-   * last candle.
+   * last candle. Its countdown to the bar's close follows its session too (task 11a).
    */
   function applyLive() {
     if (feeds === null) return
@@ -262,6 +269,7 @@ export function openGridPage(
       const shown = visible && (maxed === null || maxed === cell.id)
       const session = sessionOf(cell, nowMs)
       changes.push(session.changesAt)
+      if (!cell.widget.isDestroyed) countdowns.follow(cell.widget.chart, session.open)
       const was = runs.get(cell.id)
       runs.set(cell.id, { shown, open: session.open })
       feeds.setLive(cell.id, shown)
@@ -420,7 +428,8 @@ export function openGridPage(
 
   /**
    * The grid's workspace, SNAPSHOT_MS after the pane menu's last change: sent when its JSON is at
-   * most MAX_SNAPSHOT_CHARS, else not at all.
+   * most MAX_SNAPSHOT_CHARS, else not at all. A countdown the page has off while a market is
+   * closed is the web's in it (task 11a).
    */
   function snapshotSoon() {
     if (snapshotTimer !== null) clearTimeout(snapshotTimer)
@@ -428,14 +437,18 @@ export function openGridPage(
       snapshotTimer = null
       const g = grid
       if (g === null || g.isDestroyed || disposed) return
-      let json: string
+      let workspace: { [k: string]: JSONValue }
       try {
-        json = JSON.stringify(g.getWorkspace())
+        workspace = JSON.parse(JSON.stringify(g.getWorkspace())) as { [k: string]: JSONValue }
       } catch {
         return
       }
-      if (json.length > MAX_SNAPSHOT_CHARS) return
-      const workspace = JSON.parse(json) as { [k: string]: JSONValue }
+      const off = g
+        .cells()
+        .filter((cell) => !cell.widget.isDestroyed && countdowns.hidden(cell.widget.chart))
+        .map((cell) => cell.id)
+      keepCountdowns(workspace, new Set(off))
+      if (JSON.stringify(workspace).length > MAX_SNAPSHOT_CHARS) return
       send({ v: 1, kind: 'event', name: 'snapshot', workspace })
     }, SNAPSHOT_MS)
   }

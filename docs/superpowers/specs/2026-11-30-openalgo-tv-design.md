@@ -25,8 +25,8 @@ client `openalgo-tv` ("OpenAlgo TV", `utils/device_auth/clients.py:40`).
 6. Live data over the OpenAlgo WebSocket, falling back to polling as the phone does.
 7. The OpenAlgo logo for the launcher icon and the Android TV banner, as openalgo-mobile uses it (owner, 2026-11-30).
 8. Everything a remote can reach with the D-pad, Select and Back alone.
-9. Voice search for symbols with Google's voice input on the TV (owner, 2026-11-30: "symbols should be searched with
-   ok google ... in tv"), section 5.6.
+9. ~~Voice search for symbols with Google's voice input on the TV~~ (owner, 2026-11-30). Withdrawn on 2026-12-01 at
+   the owner's request (ruling M2-R21): symbols are typed, section 5.6.
 
 **Non-goals (0.1.0)**
 - Orders of any kind, positions, holdings, funds, order books, GTT, baskets, strategies, the assistant, alerts.
@@ -219,21 +219,21 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   (task 10 removed Task 7's long-return reset).
 - **Studies** (owner, 2026-11-30): built-in indicators (all 113 of openalgo-charts) and the trader's OpenScript studies
   are added and removed on the TV, from the pane menu. Custom JavaScript indicators stay off on devices.
-- **Symbol search** (task 9b; ruling M2-R9): the top bar's symbol and the pane menu's Symbol open it for that pane
-  (`/search?pane=<id>`, the id encoded; the route uses it as expo-router decodes it, once), and the remote's search key
-  opens it for the active pane with voice input started once the microphone has the focus (section 5.6). A quick
-  double press opens one search (task 10). Top to bottom: the microphone (the first focus where the TV has Google's voice input), the
-  field (the first focus without it), the rows found. Typing searches 400 ms after the last key and lists at most 50
-  rows as `symbol · exchange · name`; a search that fails is its sentence with Retry; one that finds nothing says
-  "No symbols match <words>". Select on a row goes back to the chart, which puts the symbol in that pane (the active
-  pane if that one is gone) and opens it full screen in a grid of more than one, with the focus on it, so Back
-  restores the grid; once the page shows it, it is the TV's change (the symbol the pane shows already only opens the
-  pane, and is no change, task 10). Back from the search with no pick gives the focus back to the top bar's symbol, or
-  to the pane whose menu opened it. After Retry (or an answer that takes away what had the focus) the focus goes to the
-  first row found, or to the field when nothing is found, never to the microphone (task 10). Hints: on the microphone
-  "OK: speak · Down: type", in the field "Type a symbol · Down: results" while there are rows and "Type a symbol ·
-  Back: return to chart" while there are none, in the list "OK: open chart · Back: return to chart", on Retry "OK: try
-  again · Back: return to chart". Web watchlists arrive in Milestone 3.
+- **Symbol search** (task 9b; typed only since task 11a, ruling M2-R21): the top bar's symbol and the pane menu's
+  Symbol open it for that pane (`/search?pane=<id>`, the id encoded; the route uses it as expo-router decodes it,
+  once). A quick double press opens one search (task 10). Top to bottom: the field (the first focus), the rows found.
+  Typing searches 400 ms after the last key and lists at most 50 rows as `symbol · exchange · name`; a search that
+  fails is its sentence with Retry; one that finds nothing says "No symbols match <words>". A search never picks for
+  the trader: one symbol named exactly is a row to select like any other. Select on a row goes back to the chart,
+  which puts the symbol in that pane (the active pane if that one is gone) and opens it full screen in a grid of more
+  than one, with the focus on it, so Back restores the grid; once the page shows it, it is the TV's change (the
+  symbol the pane shows already only opens the pane, and is no change, task 10). Back from the search with no pick
+  gives the focus back to the top bar's symbol, or to the pane whose menu opened it. After Retry (or an answer that
+  takes away what had the focus) the focus goes to the first row found, or to the field when nothing is found (task
+  10). Hints: in the field "Type a symbol · Down: results" while there are rows and "Type a symbol · Back: return to
+  chart" while there are none, in the list "OK: open chart · Back: return to chart", on Retry "OK: try again · Back:
+  return to chart". The remote's search and microphone keys do nothing in the app (section 5.6). Web watchlists
+  arrive in Milestone 3.
 - **What the page refuses** (task 9b): a change the page cannot make (an interval it lacks, a study it refuses, a
   setting out of range, a symbol it cannot load as asked) is one line over the chart's bottom edge for 4 s, "Could not
   change the interval" (the symbol, the chart type, the indicators, the <study> settings), never focusable; nothing
@@ -348,6 +348,12 @@ session-only scalping routes a device cannot call).
 Server and its version, signed-in account, theme (dark by default; light), check for updates (GitHub releases of
 `marketcalls/openalgo-tv`), sign out (revokes the device), about with licences and the AGPL source link.
 
+**OpenAlgo version** (task 11a; the owner's TV showed "Unknown" against OpenAlgo 2.0.3.9 on 2026-12-01): as the server
+names it each time Settings opens, from its public `/auth/app-info` (keyless; discovery's `openalgo_version` is
+major.minor only, "2.0"), and kept on the profile when it changed. Until the server answers, the version kept at
+sign-in, or "Checking…" where none was kept (a TV signed in before the sign-in read app-info); "Unknown" only when
+the server names none.
+
 Task 10 (ruling M2-R18) adds the chart's setup, only where chart sync applies:
 
 - **Chart setup**: chart sync's status in words (the phone's sentences with "TV" for "phone", and "Select Sync now"
@@ -367,46 +373,13 @@ wherever the focus is, and every hint says "Back: stay signed in"; while the sig
 of this TV…" and Back waits for it (the revoke's few seconds), so its result always shows: the server step, or the
 notice naming the device to remove on the web (M2 final review).
 
-### 5.6 Voice search (owner, 2026-11-30)
+### 5.6 Voice search: removed (owner, 2026-12-01)
 
-Symbols are searched by voice, with Google's voice input on the TV.
-
-- **In the app (0.1.0).** Every symbol search (the chart's top bar symbol and pane menu Symbol now; the option
-  chain's underlying picker in Milestone 3) opens with a focused microphone button. Select on it, or the remote's
-  search or microphone key where the system hands that key to the app, starts Google's voice input through Android's
-  `RecognizerIntent` (Google's own "Speak now" overlay; the app itself needs no microphone permission). The spoken
-  text becomes the search query.
-- **What shipped (task 9b, ruling M2-R9).** A local Expo module, `modules/voice-input` (Kotlin):
-  `isAvailable()` resolves `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` (its manifest queries for that action alone, so
-  Android 11 and later can answer), and `start(prompt, language)` starts the overlay with `startActivityForResult`
-  in `en-IN` and resolves the words heard, best first, or rejects with one code for each way it ends without words
-  (cancelled, nothing heard, busy, unavailable, failed). The module declares no permission; the app's config blocks
-  `RECORD_AUDIO`, and CI's APK check refuses it in aapt's report and in the merged manifest. The remote's
-  `KEYCODE_SEARCH` (and `KEYCODE_VOICE_ASSIST`, where Android delivers it) is taken from Android's own search only
-  while the chart or the search screen listens: on the chart it opens the search for the active pane with voice
-  input started once the microphone has the focus (task 10), on the search screen it starts voice input again; a remote or system that never delivers the key
-  changes nothing. The microphone is not shown where `isAvailable()` is false. Back on the overlay leaves the search
-  as it was; nothing heard, or voice input failing, is one line under the field.
-- **From the spoken words to a symbol.** OpenAlgo's `/api/v1/search` already matches every word against the symbol,
-  the broker symbol and the company name, all words required (`database/symbol.py` `enhanced_search_symbols`), so
-  "HDFC bank" finds HDFCBANK and "nifty bank" finds BANKNIFTY. The app tidies the words first: it drops filler
-  ("show", "open", "chart of"), turns "call" into CE, "put" into PE, "futures" into FUT and a spoken month into its
-  three-letter code, and keeps the digits the recognizer returns ("nifty 24000 call December").
-- **Result.** One clear match (the symbol or the company name exactly) opens its chart in the active pane at once;
-  otherwise the results list opens with the first result focused, and the spoken words stay in the search field.
-  Task 9b's rule: the tidied words with their spaces taken out equal a row's symbol (else the words equal a row's
-  company name), whatever the case; one symbol listed on several exchanges (RELIANCE on NSE and BSE) is one match,
-  opened on NSE, then NSE_INDEX, BSE, BSE_INDEX (Claude's call: otherwise no stock would ever be a clear match), and
-  two different symbols are no clear match. "Chart for" and "show me" are filler too; "of" inside a name ("bank of
-  baroda") stays.
-- **Where it is missing.** On a device with no Google voice input (some Fire TV models), the microphone button is not
-  shown and the TV keyboard's own voice input, if any, still fills the field.
-- **From outside the app.** "Ok Google, open OpenAlgo TV" opens the app on any Google TV or Android TV. Asking Google
-  for a symbol from the home screen ("Ok Google, Reliance on OpenAlgo TV") depends on the launcher's global search,
-  which Android TV offers to an app's searchable content provider but Google TV may not route to a non-media app.
-  The builder spikes this on the owner's TV first: if it works, the provider ships in 0.1.0 with a deep link
-  `openalgo-tv://chart?symbol=...&exchange=...`; if not, in-app voice search stands alone. This spike is still open
-  after task 9b, which shipped the in-app voice search only.
+In-app voice search (task 9b: a microphone button on the symbol search that started Google's voice input, and the
+remote's search key on the chart) was built and then removed in task 11a at the owner's request on 2026-12-01 (ruling
+M2-R21). Search is typed with the TV keyboard, whose own dictation, if the keyboard has one, still fills the field.
+The TV's Google Assistant (the remote's microphone key) is the system's and is not part of the app. The app holds no
+microphone permission, and CI's APK check refuses `RECORD_AUDIO` and a `RecognizerIntent` query.
 
 ## 6. The chart
 
@@ -485,7 +458,11 @@ it. Panes past the cap are never built. Panes share one bar cache and one bridge
 - **The chart screen hidden** (Settings or Search on top, or the app in the background): every pane is switched off and
   native holds back requests.
 - **Its market closed** (before the open, after the close, weekends and holidays, by the calendars native pushes): a
-  pane makes no history polls. The session's first tick turns it on before the chart has it (so the library's gap
+  pane makes no history polls, and its price scale shows no countdown to a bar's close (task 11a: the owner's TV
+  counted down 00:10:22 on an NFO pane at 20:19). openalgo-charts 2.7.5 draws the countdown wherever it is on, so the
+  page switches a countdown the web turned on off through the chart's `setAxisChromeOptions` while the market is
+  closed, and on again in session (a little after the open, when the page looks again); a snapshot the TV keeps
+  carries the web's countdown on. The session's first tick turns it on before the chart has it (so the library's gap
   repair reaches back to the last session), or a little after the open with no tick, it refreshes once and polls
   again; a little after the close it refreshes once more for the session's last candle. A pane shown again while its
   market is closed refreshes once. A live tick outside the session (a broker's pre-open snapshot) never becomes a
@@ -497,7 +474,9 @@ it. Panes past the cap are never built. Panes share one bar cache and one bridge
   seconds pane never pulls days of rows through native and the bridge to keep the last 10,000. History is asked by
   whole dates, so a first load can also bring the rest of its first day. Older history comes 500 bars at a time as
   the trader scrolls back. The panes share one bar cache of at most 8 series and 40,000 bars (four panes' worth); a
-  larger series is not kept.
+  larger series is not kept. A 1s first load can be larger: by whole dates it brings the rest of its first day, about
+  22,500 rows on NSE and up to about 52,000 on MCX, so an MCX 1s pane is not kept in the cache and is read again when
+  it opens again (task 11a; the pane itself keeps its last 10,000 bars as any other).
 
 **The measurement rule.** Memory is measured on the owner's TV (1.8 GB, 32-bit) with `scripts/tv-check.mjs mem`, which
 reads the app's `dumpsys meminfo` plus the WebView renderer's own process if it has one. It is read at 1 pane, at 4
@@ -567,9 +546,7 @@ reaches the WebView, a bridge message, a log, a crash report or a backup (`allow
 bundled page, blocks navigation and runs a CSP; OpenScript runs as on the phone. The TV requests only `read:market` and
 `read:charts`. Sign out revokes the device on the server.
 
-Voice search hands the microphone to Google's voice input (section 5.6): the app holds no microphone permission,
-never records, and receives only the recognized text, which it sends to the trader's own OpenAlgo server as a search.
-The About screen says that spoken searches are processed by Google.
+The app never records and holds no microphone permission: in-app voice search was removed (section 5.6).
 
 ## 10. Code shared with openalgo-mobile
 
@@ -621,7 +598,8 @@ new TV key kept beside the phone's, outside every repository.
 4. The OpenAlgo logo, as openalgo-mobile uses it.
 5. openalgo-mobile's engineering practices apply.
 6. Watchlists come from the web, through a small OpenAlgo server change (2.0.3.9).
-7. Symbols are searched by voice with Google's voice input on the TV.
+7. Symbols are searched by voice with Google's voice input on the TV. Withdrawn on 2026-12-01 at the owner's request
+   (ruling M2-R21): search is typed with the TV keyboard (section 5.6).
 8. 2026-11-30, from the TV test ("tv opened directly settings instead of charts"): a signed-in TV opens straight to the
    chart (sections 5.1 and 5.3).
 9. 2026-11-30: the multi-chart layout can be changed on the TV, and lasts until the app reopens (owner: "Until the app

@@ -22,8 +22,9 @@
 // load holds about what the pane keeps: a 1s pane asked 2 calendar days (about 104,000 rows on
 // MCX), all parsed and checked on native's JS thread, which also hears the remote, and sent over
 // the bridge, to keep the last 10,000. History is asked by whole dates, so a load can still bring
-// the rest of its first day. 1s to 15s and 2m to 4m are capped, 1m by under two hours of the web's
-// 7 days; the others keep the web's window.
+// the rest of its first day. Capped against the web's window: the seconds frames up to 15s (2
+// days), 1m by 80 minutes of its 7 days, 2m to 4m (30 days), 6m to 8m (60 days), and 16m and 17m
+// (120 days); every other frame keeps the web's window (paneFeeds.test.ts lists them, task 11a).
 import {
   type Bar,
   type BarCache,

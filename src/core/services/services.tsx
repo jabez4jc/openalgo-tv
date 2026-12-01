@@ -29,6 +29,7 @@ import {
 } from '~/core/config/profile'
 import { type KV, type ProfileStorage, profileStorage } from '~/core/config/storage'
 import { pollNetwork } from '~/core/config/urlRules'
+import { normalizeVersion } from '~/core/config/version'
 import type { SecureKV } from '~/core/credentials/secureKV'
 import { createBrokerStatus } from '~/core/credentials/status'
 import { createApi, type FieldGate, type KeyedApi } from '~/core/http/api'
@@ -36,6 +37,7 @@ import { createHttpClient, type HttpClient } from '~/core/http/client'
 import type { XhrFactory } from '~/core/http/conditional'
 import { ApiError } from '~/core/http/errors'
 import { createScheduler, type Scheduler } from '~/core/http/scheduler'
+import { AppInfoSchema } from '~/core/http/schemas'
 import { log } from '~/core/log/logger'
 import { isExchangeOpen } from '~/core/realtime/marketHours'
 import { createPollingEngine, type PollingEngine } from '~/core/realtime/polling'
@@ -46,6 +48,8 @@ import { createRealtime, type Realtime, type WebSocketCtor } from '~/core/realti
 import { CONNECTION_DEFAULTS, markSemiAuto, transportOf, useConnection } from './connection'
 
 const TAG = 'services'
+/** OpenAlgo's public app-info: its version, whole (blueprints/auth.py get_app_info). */
+const APP_INFO_PATH = '/auth/app-info'
 
 /** Everything the app takes from the platform. `defaultAppDeps` (deps.ts) binds the native ones. */
 export type AppDeps = {
@@ -129,6 +133,13 @@ export type Services = {
    */
   chartSync: ChartSyncController
   signOut: SignOutSeam
+  /**
+   * OpenAlgo's version as the server names it now (task 11a): `/auth/app-info`, keyless, the full
+   * version (discovery names major.minor only). A version other than the profile's is kept on it.
+   * The profile's own when the server names none or is not asked (a ban stops all traffic, the
+   * sign-in is over). One read at a time.
+   */
+  serverVersion(): Promise<string | null>
 }
 
 /** Two endpoint sets that say the same thing. */
@@ -366,6 +377,28 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
     return a
   }
 
+  let versionRead: Promise<string | null> | null = null
+  /** Services.serverVersion. */
+  function serverVersion(): Promise<string | null> {
+    const kept = () => profile.get().serverVersion
+    if (disposed || session.isSignedOut() || !reachable()) return Promise.resolve(kept())
+    versionRead ??= (async () => {
+      const origin = profile.get().restOrigin
+      const info = AppInfoSchema.safeParse((await http.getPublic(APP_INFO_PATH)).json)
+      if (!info.success || profile.get().restOrigin !== origin) return kept()
+      const named = normalizeVersion(info.data.version)
+      if (named === '') return kept()
+      if (named !== kept()) await profile.update({ serverVersion: named })
+      return named
+    })()
+      // no answer (the request's own line is the client's): the version kept stands
+      .catch(() => kept())
+      .finally(() => {
+        versionRead = null
+      })
+    return versionRead
+  }
+
   const realtime: Realtime = createRealtime({
     url: () => profile.get().wsUrl,
     feedMode: () => profile.get().feedMode,
@@ -582,6 +615,7 @@ export function createServices(initial: SignedInProfile, deps: AppDeps): Service
     lifecycle,
     chartSync,
     signOut,
+    serverVersion,
   }
   disposers.set(s, () => {
     disposed = true

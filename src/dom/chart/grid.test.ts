@@ -1734,6 +1734,73 @@ function futuresHistory(m: DomToNative): DomReply | undefined {
   return ok(rows as unknown as JSONValue)
 }
 
+// ── the bar countdown outside the session (task 11a) ──────────────────────────────────────────
+// The owner's TV at 20:19 IST on 1 December 2026: an NFO pane's price scale counted down to the
+// close of a bar (00:10:22) in a session that had closed at 15:30. openalgo-charts 2.7.5 draws the
+// countdown wherever it is switched on (`_barCountdownOptions` reads no calendar), so the page
+// switches it off while the pane's market is closed and back on in session, through the chart's
+// published `setAxisChromeOptions`, only on a pane whose countdown the web turned on.
+
+/** Whether the pane's price scale counts down to its bar's close. */
+const countdownOn = (page: Page, id: string) =>
+  page.cell(id).widget.chart.axisChromeOptions().barCountdown === true
+/** The fixture with the web's countdown on in p0's chart state (as /trading saves it). */
+function countdownInit(): JSONValue {
+  const init = fixtureGridInit()
+  const ws = clone(init.workspace) as Obj & { panes: Array<Obj & { id: string; chart: Obj }> }
+  const p0 = ws.panes.find((p) => p.id === 'p0') as Obj & { chart: Obj }
+  p0.chart.axisChrome = { sessionClock: false, barCountdown: true }
+  return { ...init, workspace: ws } as unknown as JSONValue
+}
+
+test("the web's bar countdown shows only while the pane's market is in session: off before the open, on at the open, off after the close (task 11a)", async () => {
+  setClock(PRE_OPEN)
+  fastPolls()
+  const page = await mountGrid({ answer: sessionHistory })
+  page.push(GRID_TOPICS.init, countdownInit())
+  await waitFor(page.ready)
+  // 08:25 IST: NSE is closed; p1's countdown was never on
+  expect([countdownOn(page, 'p0'), countdownOn(page, 'p1')]).toEqual([false, false])
+  // 09:15:01 IST: the session opens, and the web's countdown is back on p0 alone
+  setClock('2026-12-01T03:45:01Z')
+  await waitFor(() => countdownOn(page, 'p0'))
+  expect(countdownOn(page, 'p1')).toBe(false)
+  // 15:30:01 IST: the close
+  setClock('2026-12-01T10:00:01Z')
+  await waitFor(() => !countdownOn(page, 'p0'))
+  expect(countdownOn(page, 'p1')).toBe(false)
+  expect(page.errors()).toEqual([])
+})
+
+test("in the session the web's countdown stays as the web set it, from its chart state or its pane settings (task 11a)", async () => {
+  const init = countdownInit() as unknown as GridInit
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, {
+    ...init,
+    settings: { p1: { 'axisChrome.barCountdown': true } },
+  } as unknown as JSONValue)
+  await waitFor(page.ready)
+  await settle(100)
+  expect([countdownOn(page, 'p0'), countdownOn(page, 'p1')]).toEqual([true, true])
+})
+
+test("a snapshot taken while the market is closed keeps the web's countdown on, so the TV's kept chart counts down in the next session (task 11a)", async () => {
+  setClock(PRE_OPEN)
+  const page = await mountGrid({ answer: sessionHistory })
+  page.push(GRID_TOPICS.init, countdownInit())
+  await waitFor(page.ready)
+  expect(countdownOn(page, 'p0')).toBe(false)
+  // a change on the TV before the open: the snapshot the TV keeps (task 10)
+  page.push(GRID_TOPICS.command, { op: 'chartType', pane: 'p0', chartType: 'area' })
+  await waitFor(() => snapshots(page).length === 1, 4_000)
+  type SnapPane = { id: string; chart: { axisChrome?: { barCountdown?: boolean } } }
+  const panes = (snapshots(page)[0] as { panes: SnapPane[] }).panes
+  expect(panes.find((p) => p.id === 'p0')?.chart.axisChrome?.barCountdown).toBe(true)
+  expect(panes.find((p) => p.id === 'p1')?.chart.axisChrome?.barCountdown).not.toBe(true)
+  // the chart on screen still has it off
+  expect(countdownOn(page, 'p0')).toBe(false)
+}, 20_000)
+
 /** One NFO NIFTY29DEC26FUT pane at 15m, on the fallback desk, with the server offering 15m. */
 const FUT_ONLY = fixtureGridInit({
   source: 'none',

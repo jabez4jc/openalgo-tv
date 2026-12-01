@@ -4,7 +4,7 @@
 import { type Bar, BarCache, type BarsRequest, type DataFeed } from 'openalgo-charts'
 import { LOADING } from './gridOptions'
 import { lookbackDays } from './lookback'
-import { createPaneFeeds } from './paneFeeds'
+import { createPaneFeeds, firstLoadFrom } from './paneFeeds'
 
 // A window the cache can answer again: its one bar closed long ago, and it ends before that bar's
 // close (openalgo-charts cache.ts keeps an entry through the last close it holds).
@@ -239,6 +239,26 @@ describe('the first load of a pane', () => {
     const from = getBars.mock.calls[0]?.[0]?.from ?? 0
     expect(TO - from).toBeGreaterThan((days - 1) * DAY)
     expect(TO - from).toBeLessThanOrEqual(days * DAY)
+  })
+
+  // Task 11a (the final review's re-review): the frames the reach cap shortens, as paneFeeds.ts's
+  // comment lists them. 10,000 bars of clock time against the web's window: the seconds frames up
+  // to 15s (2 days), 1m by 80 minutes of its 7 days, 2m to 4m (30 days), 6m to 8m (60 days) and 16m
+  // and 17m (120 days). Every other frame keeps the web's window.
+  test('the frames the reach cap shortens are the ones its comment names (task 11a)', () => {
+    const frames = [
+      ...['1s', '5s', '10s', '15s', '20s', '30s', '45s'],
+      ...['1m', '2m', '3m', '4m', '5m', '6m', '7m', '8m', '9m', '10m', '15m'],
+      ...['16m', '17m', '18m', '20m', '25m', '30m', '45m'],
+      ...['1h', '2h', '4h', 'D', 'W', 'M'],
+    ]
+    const capped = frames.filter((iv) => firstLoadFrom(iv, TO, TO) > TO - lookbackDays(iv) * DAY)
+    expect(capped).toEqual([
+      ...['1s', '5s', '10s', '15s', '1m', '2m', '3m', '4m'],
+      ...['6m', '7m', '8m', '16m', '17m'],
+    ])
+    // 1m loses 4,800 s (80 minutes) of the web's 7 days
+    expect(firstLoadFrom('1m', TO, TO) - (TO - 7 * DAY)).toBe(4_800)
   })
 
   test('is not served from a cache that holds only a narrower window', async () => {

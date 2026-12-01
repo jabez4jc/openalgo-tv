@@ -132,18 +132,6 @@ jest.mock('expo-keep-awake', () => ({
     mockAwake.calls.push(`off:${tag}`)
   },
 }))
-/** The remote's search key, as the voice module hears it; whether the TV has Google's voice input. */
-const mockVoice = { available: true, keys: new Set<() => void>() }
-jest.mock('../../../modules/voice-input', () => ({
-  ...jest.requireActual('../../../modules/voice-input'),
-  isAvailable: () => mockVoice.available,
-  onSearchKey: (fn: () => void) => {
-    mockVoice.keys.add(fn)
-    return () => {
-      mockVoice.keys.delete(fn)
-    }
-  },
-}))
 /**
  * Native view tags, as Android's focus engine names views (`nextFocusUp`): the test renderer has
  * none, so each view gets its own number here, kept with the testID it was made with.
@@ -381,8 +369,6 @@ beforeEach(() => {
   mockDom.mounts = 0
   mockDom.host = null
   chartSync = null
-  mockVoice.available = true
-  mockVoice.keys.clear()
   mockAwake.on.clear()
   mockAwake.calls = []
   delivered = []
@@ -2768,25 +2754,24 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       expect(hint()).toBe(PANE_HINT)
     })
 
-    test("the remote's search key on the chart opens the search for the active pane with voice input; without voice input it is never listened for", async () => {
+    test("the remote's search and microphone keys do nothing on the chart: no search opens, and the focus and its hint stay (ruling M2-R21)", async () => {
       await readyOnFour('p0')
       await focusPane('p1')
-      expect(mockVoice.keys.size).toBe(1)
-      await act(async () => {
-        for (const fn of [...mockVoice.keys]) fn()
-      })
-      await settle()
-      expect(mockRouter.push).toHaveBeenLastCalledWith('/search?pane=p1&voice=1')
-      // the chart behind the search hears no key
-      await setFocus(false)
-      expect(mockVoice.keys.size).toBe(0)
-      await setFocus(true)
-      expect(mockVoice.keys.size).toBe(1)
-      await cleanup()
-      mockVoice.available = false
-      await render(tree())
-      await pass(10)
-      expect(mockVoice.keys.size).toBe(0)
+      const before = hint()
+      const n = commands().length
+      // whatever name a remote's search or microphone key might reach the app under
+      for (const key of ['search', 'voiceAssist', 'voice', 'mic', 'assist']) {
+        await tv(key)
+        await tv(key, 1)
+      }
+      await pass(1_000)
+      expect(mockRouter.push).not.toHaveBeenCalled()
+      expect(commands().slice(n)).toEqual([])
+      expect(hint()).toBe(before)
+      expect(screen.queryByTestId('pane-entered-p1')).toBeNull()
+      // the symbol still opens the search, and only the search: no route parameter but the pane
+      await press('topbar-symbol')
+      expect(mockRouter.push).toHaveBeenLastCalledWith('/search?pane=p1')
     })
 
     test('the top bar keeps what a trader needs of an option or a future: underlying, strike and side, then a compact expiry (C1; task 10, C2)', async () => {
@@ -2964,18 +2949,11 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       expect(screen.queryByTestId('chart-refused')).toBeNull()
     })
 
-    test('a quick double press on the symbol, or of the search key, opens one search, not two (task 10, C6)', async () => {
+    test('a quick double press on the symbol opens one search, not two (task 10, C6)', async () => {
       await readyOnFour('p0')
       await focusPane('p1')
       await fireEvent.press(screen.getByTestId('topbar-symbol'))
       await fireEvent.press(screen.getByTestId('topbar-symbol'))
-      await settle()
-      expect(mockRouter.push).toHaveBeenCalledTimes(1)
-      // the search key, twice before the search is in front
-      await act(async () => {
-        for (const fn of [...mockVoice.keys]) fn()
-        for (const fn of [...mockVoice.keys]) fn()
-      })
       await settle()
       expect(mockRouter.push).toHaveBeenCalledTimes(1)
       // back from the search: the next press opens it again

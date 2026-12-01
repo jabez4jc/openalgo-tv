@@ -1,6 +1,7 @@
-// Settings (design 5.5, as far as the sign-in milestone goes): the server, its version, this app's
-// version, the theme and Sign out. Sign out asks first (Cancel has the focus, and Back cancels,
-// wherever the focus is; while the sign-out runs Back waits for it, final review),
+// Settings (design 5.5, as far as the sign-in milestone goes): the server, its version (as the
+// server names it when Settings opens, task 11a), this app's version, the theme and Sign out. Sign
+// out asks first (Cancel has the focus, and Back cancels, wherever the focus is; while the sign-out
+// runs Back waits for it, final review),
 // then signs this TV out on OpenAlgo, deletes its tokens and opens the server address step; when
 // OpenAlgo could not be told (ruling R3) the tokens are deleted all the same and the screen says
 // so, with the device's name for the web's Connected devices page, before the server step. The
@@ -123,6 +124,24 @@ export default function SettingsRoute() {
   const [themeFocus, setThemeFocus] = useState(0)
   const [spot, setSpot] = useState<Spot>('theme')
   const running = useRef(false)
+
+  // ── OpenAlgo's version (task 11a) ──
+  // As the server names it now: a TV signed in before the sign-in read app-info, or whose read then
+  // failed, kept none, and a server upgraded since names another. "Unknown" only once the server
+  // named none; until it answers, the version kept, or "Checking…" where none was.
+  const [version, setVersion] = useState<{ v: string | null; asked: boolean }>(() => ({
+    v: services.profile.get().serverVersion,
+    asked: false,
+  }))
+  useEffect(() => {
+    let live = true
+    void services.serverVersion().then((v) => {
+      if (live) setVersion({ v, asked: true })
+    })
+    return () => {
+      live = false
+    }
+  }, [services])
 
   // ── the chart's setup (task 10) ──
   const sync = useChartSync()
@@ -293,7 +312,7 @@ export default function SettingsRoute() {
         <Row
           id="settings-openalgo"
           label={SETTINGS_COPY.openalgo}
-          value={profile.serverVersion ?? SETTINGS_COPY.unknown}
+          value={version.v ?? (version.asked ? SETTINGS_COPY.unknown : SETTINGS_COPY.checking)}
         />
         <Row id="settings-app" label={SETTINGS_COPY.app} value={APP_VERSION} />
         <View style={styles.row}>

@@ -14,8 +14,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     package: 'in.openalgo.tv',
     versionCode: 1,
     allowBackup: false,
-    // Voice search uses RecognizerIntent, never the microphone permission (design 5.6). The rest
-    // are added by libraries and used by nothing.
+    // The app never records (in-app voice search was removed, ruling M2-R21): the microphone is
+    // blocked should any library ask for it. The rest are added by libraries and used by nothing.
     blockedPermissions: [
       'android.permission.RECORD_AUDIO',
       'android.permission.READ_EXTERNAL_STORAGE',

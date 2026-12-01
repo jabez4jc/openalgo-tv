@@ -521,7 +521,8 @@ of this run waits for the unlock or is out ...").
 
 Task 9b copies no file from the phone and changes no shared file, so the phone needs nothing from it. It is TV-only:
 the search screen (`src/features/chart/SearchScreen.tsx`, `spoken.ts`, `changes.ts`, `conditions.ts`), the local
-voice module (`modules/voice-input`: Google's voice input through RecognizerIntent, and the remote's search key), the
+voice module (`modules/voice-input`: Google's voice input through RecognizerIntent, and the remote's search key;
+removed with `spoken.ts` in task 11a, below), the
 top bar's derivative label (`copy.ts` `symbolLabel`), the settings rows' controls and the refused-change line
 (`PaneMenu.tsx`, `ChartScreen.tsx`), and on the page the guarded `studyInputs` with each setting's `active` and `when`
 (`src/dom/chart/catalog.ts`, `StudyInput` in `protocol.ts` and `schemas.ts`). The phone's own symbol search and its
@@ -591,3 +592,18 @@ Apply, and the "Back: cancel changes" hints (`PaneMenu.tsx`, `copy.ts`); the Rel
 confirm and while it runs, Back waiting for a running sign-out, and the capped line over the web's layout only
 (`src/app/(app)/settings.tsx`, `src/features/account/copy.ts`). The phone's widened first load (if it adopts M2-R15's
 `lookbackDays`) would need the same reach cap for seconds intervals.
+
+## Task 11a: voice search removed, the server's version, the countdown outside the session
+
+- In-app voice search is removed at the owner's request (ruling M2-R21): `modules/voice-input`, `spoken.ts`, the
+  search screen's microphone and the chart's search-key listener. All TV-only; the phone never had them.
+- `src/core/services/services.tsx` (from the phone's `src/core/services/services.tsx`): `serverVersion()` reads
+  OpenAlgo's public `/auth/app-info` and keeps a changed version on the profile; Settings
+  (`src/app/(app)/settings.tsx`, TV-only) shows it each time it opens. The phone needs nothing: its re-probe already
+  reads app-info and updates the profile (`reprobe` in its `services.tsx`).
+- `src/dom/chart/countdown.ts` (new, TV-only) and `src/dom/chart/grid.ts`: a countdown to the bar's close that the
+  web turned on is switched off while the pane's market is closed and on again in session, and a snapshot keeps the
+  web's countdown on. **The phone may want the same:** its `widgetOptions.ts` turns `axisChrome.barCountdown` on for
+  every chart, so it counts down on a closed session too; not changed there.
+- TV-only and small: the indicator settings guide's `destinations` array is memoized (`PaneMenu.tsx`), and
+  `paneFeeds.ts`'s comment names every frame the first-load reach cap shortens.

@@ -39,11 +39,10 @@
 // the focus moves straight from the menu to it and nothing focused is taken away; the menu goes
 // when that place reports the focus (or after MENU_CLOSE_WAIT_MS, should it never come).
 //
-// Task 9b (ruling M2-R9, design 5.3, 5.6):
+// Task 9b (design 5.3):
 // - The top bar's symbol and the pane menu's Symbol open the symbol search for that pane (its id
-//   encoded); the remote's search key, where the TV has Google's voice input, opens it for the
-//   active pane with voice input started. The key is listened for only while the chart is in front
-//   and ready.
+//   encoded). The remote's search and microphone keys are nothing to the chart: in-app voice search
+//   was removed at the owner's request (task 11a, ruling M2-R21).
 // - A symbol picked there (`gridStore.pick`) goes into that pane (the active one if it is gone)
 //   once the chart is in front and ready, and the pane goes full screen in a grid of more than one
 //   (TV design 5.3, "Where a picked symbol opens"); the focus is on that pane, in the grid, so Back
@@ -58,8 +57,8 @@
 // - The TV keeps its changes across app opens (useGridPage, tvDesk.ts): a change the TV made goes
 //   through the page (`markTvChange`), and Sync now and Web layout let the TV's desk go.
 // - Picking the symbol a pane already shows opens that pane, and is no change (C9).
-// - A quick double press on the symbol, or of the search key, opens one search (C6): a second
-//   open within SEARCH_OPEN_GUARD_MS, while the search has not come to the front, is nothing.
+// - A quick double press on the symbol opens one search (C6): a second open within
+//   SEARCH_OPEN_GUARD_MS, while the search has not come to the front, is nothing.
 import { useRouter } from 'expo-router'
 import { type JSX, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -78,7 +77,6 @@ import { useTheme } from '~/ui/theme'
 import { spacing } from '~/ui/tokens'
 import { Screen } from '~/ui/tv/Screen'
 import { TvButton } from '~/ui/tv/TvButton'
-import { isAvailable, onSearchKey } from '../../../modules/voice-input'
 import { ChartToolbar } from './ChartToolbar'
 import { whenShown } from './changes'
 import { type GridControls, GridControlsContext } from './controls'
@@ -265,12 +263,12 @@ export function ChartScreen(): JSX.Element {
   /** When a search was last asked for, until the chart leaves the front for it (C6). */
   const searchAsked = useRef(Number.NEGATIVE_INFINITY)
   const openSearch = useCallback(
-    (pane: string, from: SearchFrom, voice = false) => {
+    (pane: string, from: SearchFrom) => {
       const now = Date.now()
       if (now - searchAsked.current < SEARCH_OPEN_GUARD_MS) return
       searchAsked.current = now
       searchFrom.current = from
-      router.push(searchHref(pane, voice))
+      router.push(searchHref(pane))
     },
     [router],
   )
@@ -278,19 +276,6 @@ export function ChartScreen(): JSX.Element {
   useEffect(() => {
     if (!active) searchAsked.current = Number.NEGATIVE_INFINITY
   }, [active])
-  // The remote's search key, where the TV has voice input: the search for the active pane, voice
-  // input started, while the chart is in front and ready.
-  const [hasVoice] = useState(isAvailable)
-  const modeRef = useRef(remote.state.mode)
-  modeRef.current = remote.state.mode
-  useEffect(() => {
-    if (!hasVoice || !active || !ready) return
-    return onSearchKey(() => {
-      const pane = targetPane(useGridStore.getState())
-      if (pane === null || menuRef.current !== null) return
-      openSearch(pane, modeRef.current.kind === 'topBar' ? 'symbol' : 'pane', true)
-    })
-  }, [hasVoice, active, ready, openSearch])
   // A symbol picked in the search: into its pane once the chart is in front and ready.
   const pick = useGridStore((s) => s.pick)
   const post = page.post
