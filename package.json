@@ -9,7 +9,9 @@
     "typecheck": "tsc --noEmit",
     "test": "jest",
     "test:scripts": "node --test --test-reporter=spec --test-force-exit \"scripts/**/*.test.mjs\"",
-    "boundaries": "depcruise src --config .dependency-cruiser.cjs"
+    "boundaries": "depcruise src --config .dependency-cruiser.cjs",
+    "export": "EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH=1 EXPO_UNSTABLE_TREE_SHAKING=1 node scripts/export.mjs",
+    "bundles": "node scripts/check-bundles.mjs dist-export"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.17",
