@@ -104,6 +104,21 @@ this, and the Milestone 2 TV check and every later milestone's check test it on 
 (16 sp, the hint line's size). Line heights are `ceil(1.2 x size)`. Layout tests measure the fullest rows in Roboto
 (the plan's Review Focus 1: the fullest tile, depth panel and ladder row), and the TV check reads them from 3 m.
 
+**The walk on the owner's TV** (2 Dec 2026, Milestone 3 task 9; item 9). The scripted presses, counted on the TV with
+the focused view read after each press:
+
+- The chart (a bottom-row pane) to the watchlist: Down, OK (2).
+- A symbol opened from the first tile: OK (1).
+- Back to the chart: Back (1).
+- The chart to the option chain: Down, Right, OK (3).
+- To another expiry: Menu (1) to the shown expiry's pill, then Right once per expiry and OK (1).
+- A leg opened, with the ATM call focused as the chain opens: OK (1).
+- Back from any of them: 1, the focus returning to where you left (from the watchlist or the option chain, its button
+  on the bottom row).
+
+The owner walked the option chain and the watchlist himself (09:16 to 11:10): "No, it was easy" (ruling M3-R5). Zoom
+and a layout change, the walk's other two steps, were not counted in this check.
+
 ### 5.1 First run
 
 1. **Server address.** One field with the TV keyboard, pre-filled `http://192.168.` and a hint
@@ -156,10 +171,10 @@ chart does not show it.
 +----------------------------------------------------------------------------------+
 ```
 
-- **Tiles** (left, about two thirds of the width, 3 columns; 4 if the TV check shows 4 read well from 3 m): the symbol
-  in bold with its exchange small beside it, the live price large, the change and its percentage in green or red,
-  the day's low-to-high bar with the price marked on it, and a thin edge in the direction's colour. The focused tile
-  gets the focus ring and grows slightly (5.0).
+- **Tiles** (left, about two thirds of the width, 3 columns, which the owner kept after the TV check: "Keep 3", ruling
+  M3-R5): the symbol in bold with its exchange small beside it, the live price large, the change and its percentage
+  in green or red, the day's low-to-high bar with the price marked on it, and a thin edge in the direction's colour.
+  The focused tile gets the focus ring and grows slightly (5.0).
 - **Depth panel** (right) follows the focused tile: the symbol, price and change; 5 bid and 5 ask levels, each with a
   quantity bar scaled to the panel's largest quantity; total buy and sell quantity with a ratio bar; open, high, low,
   previous close, volume, average price (ATP), and circuit limits when the broker sends them; the time of the last
@@ -186,9 +201,9 @@ chart does not show it.
 - **Screen rows.** Top to bottom, inside 864 x 486 dp: the tabs (36 dp of dense pills), the list line (32 dp), the tiles
   and the panel (370 dp), the hint line (24 dp), with 8 dp between them.
 - **Tiles.**
-  - 3 columns (`TILE_COLUMNS`) and 3 rows on screen (`TILE_ROWS_SHOWN`). Tiles take two thirds of the width after a
-    16 dp gap, the panel one third. By the plan's arithmetic a tile is about 180 x 116 dp, and its inner box, inside the
-    3 dp ring and 4 dp padding, about 166 x 102 dp.
+  - 3 columns (`TILE_COLUMNS`, kept by ruling M3-R5) and 3 rows on screen (`TILE_ROWS_SHOWN`). Tiles take two thirds
+    of the width after a 16 dp gap, the panel one third. By the plan's arithmetic a tile is about 180 x 116 dp, and its
+    inner box, inside the 3 dp ring and 4 dp padding, about 166 x 102 dp.
   - Four lines, no gaps between them: the name (`type.body` 20, bold), the detail (`type.caption` 16: the contract for a
     derivative, `26000 CE 2 Dec`, else the exchange), the price (`type.heading` 26, the live price large), and the
     change with its percentage (`type.caption` 16). A 4 dp range bar sits under them. A derivative's underlying is the
@@ -271,6 +286,28 @@ chart does not show it.
 - **The default list** (section 13 decided): `NSE_INDEX:NIFTY`, `NSE_INDEX:BANKNIFTY`, `BSE_INDEX:SENSEX`,
   `NSE:RELIANCE`, `NSE:HDFCBANK`, `NSE:INFY`, `NSE:TCS`, `NSE:ICICIBANK`, `NSE:SBIN`. These are the phone's default list
   widened to three rows of three.
+
+**Checked on the owner's TV (2 Dec 2026)** (Milestone 3 task 9; Xiaomi TV, Android TV 10, API 29, 32-bit, 1080p;
+builds 08ffe70, 817299f, 92d171e and 432568b):
+
+- **The list.** The owner's web watchlist of 6 NSE symbols: RELIANCE, WIPRO, ITC, INFY, HDFCBANK and ICICIBANK. The
+  250-symbol list the plan asked for was not made. Before the owner added them (08ffe70, 07:48) the list was empty: the
+  screen said the empty-list sentence, and Right at the last tab stayed on it.
+- **Live, 09:16** (817299f): the 6 tiles ticking, with red edges and changes and their range bars, RELIANCE focused
+  with the thick ring. The depth panel in the owner's sketch order: the name, the price and change under it,
+  `Updated 09:15:42`, the `Qty Bid | Ask Qty` head, 5 levels with their bars, `Buy 2.3L [ratio bar] Sell 4.5L`, then
+  Open, High, Low, Prev close, Volume and ATP. The top row's hint read "OK: open chart · Up: lists · Back: return to
+  chart".
+- **Reaching it and back** (08ffe70 and 92d171e, the focused view read after each press): Down from a bottom-row pane
+  enters the bottom row at Watchlist, with a true hint; Back from the watchlist leaves the Watchlist button focused
+  ("OK: open · Left/Right: move · Up: back to the chart"); a tile pick (RELIANCE) leaves the pane it opened in
+  focused; the Menu key gives the Watchlist tab the focus ("OK or Down: symbols"; ruling M3-R3).
+- **The owner's picks.** 3 columns ("Keep 3"), and of his own walk: "No, it was easy" (ruling M3-R5). No line-by-line
+  read from 3 m of a tile or the depth panel was recorded beyond those answers.
+- **Not checked on the TV** (tests cover them): an index tile's depth sentence, "Indices have no market depth", with
+  its open, high, low and close; the no-depth sentence; a CRYPTO symbol; the default list on a 2.0.3.8 server; and a
+  long list scrolled down and back.
+- After the close: checked 2 Dec after 15:40 (below)
 
 ### 5.3 Chart: the landing screen
 
@@ -673,6 +710,26 @@ bottom row (ruling M3-R1, section 5.3).
   since the chain was asked for; a key after which the focus did not change (Up on Underlying) is no move (final
   review).
 
+**Checked on the owner's TV (2 Dec 2026)** (Milestone 3 task 9; the TV of 5.2; builds 08ffe70, 817299f and 92d171e):
+
+- **Market closed** (08ffe70, 07:48 to 08:03): the active pane's NATURALGAS chain opened with the ATM 325 call focused;
+  Right reached the put; the ladder's edges held; the window followed the focus; Up from the ATM leg took 11 presses
+  to reach the expiries (which led to ruling M3-R3); Right at the last expiry stayed; the Greeks view; the picker (its
+  field first, true hints, Down to NIFTY, Back to Underlying); a leg pick kept the grid and the pane's EMA 10/20.
+- **Live** (817299f, 09:02): GOLD's chain with its 7 expiry pills fitting the row, live leg LTPs ticking (3,546 to
+  3,550), the spot's change in `dayText` red, Indian digit grouping, and the chain poll about every 30 s
+  (`Updated 09:03:22`, then `09:03:53`). NATURALGAS's chain was live through the memory soak (6.3). The owner checked
+  his own NIFTY chain (09:16 to 11:10): live at 11:10:06, the spot line and ATM 25,600 right.
+- **Back and Menu** (92d171e, 11:10 to 11:20, the focused view read after each press): Back from the chain leaves the
+  Option chain button focused; a leg pick (NATURALGAS 330 CE) opens in the NatGas pane and leaves it focused, the grid
+  and the pane's EMA 10/20 kept (ruling M3-R2); the Menu key gives the shown expiry's pill (23 Dec) the focus, with
+  "OK: show this expiry · Left/Right: move · Down: strikes · Back: return to chart" (ruling M3-R3). A leg's long name:
+  the top bar reads "NATURALGAS 330 CE 23 ..." with Candles and Indicators whole, and the pane menu's "Symbol" is
+  whole, its value one line ending in an ellipsis.
+- **Not checked on the TV:** the Greeks changing with the poll (the Greeks view was seen with the market closed), and a
+  line-by-line read from 3 m of a ladder row in both views.
+- After the close: checked 2 Dec after 15:40 (below)
+
 ### 5.5 Settings
 
 Server and its version, signed-in account, theme (dark by default; light), check for updates (GitHub releases of
@@ -782,7 +839,8 @@ The WebView never takes D-pad focus on its own: it is patched non-focusable. Nat
 
 The grid is capped at `TV_MAX_PANES` live panes on TV (Claude's call). The cap is one constant: 4 since Milestone 2's
 task 7, provisionally until the measurement below (ruling M2-R4), which keeps it, lowers it or, with the owner, raises
-it. Panes past the cap are never built. Panes share one bar cache and one bridge.
+it. Milestone 3's measurement keeps it at 4 (ruling M3-R4, below). Panes past the cap are never built. Panes share
+one bar cache and one bridge.
 
 **What each pane does when it is not shown** (Claude's call):
 
@@ -816,15 +874,34 @@ it. Panes past the cap are never built. Panes share one bar cache and one bridge
 reads the app's `dumpsys meminfo` plus the WebView renderer's own process if it has one. It is read at 1 pane, at 4
 panes, with one pane maximized, and after a 30-minute soak.
 
-- The cap stays at **4** if app plus renderer memory (PSS) is at most **400 MB** at 4 panes, and the soak shows no
-  renderer loss and no low-memory kill.
+- The cap stays at **4** if app plus renderer memory (PSS) is at most **420 MB** at 4 panes, and the soak shows no
+  renderer loss and no low-memory kill (ruling M3-R4, owner, 2 Dec 2026: "Accept, limit 420 MB"; the limit was 400 MB
+  until then).
 - It drops to **2** if memory is over **550 MB** or anything is killed.
 - It may rise to **6** only after 4 panes measure at or under **300 MB** and the owner agrees.
 
-**Measured:** pending. Task 7 (2026-12-01) built the grid of four with `TV_MAX_PANES = 4` provisionally: the owner's TV
-was not available, so no figure is recorded yet. The measurement (1 pane through a single-pane web layout; 4 panes
-after 2 minutes; one pane maximized; every 10 minutes for 30 minutes in market hours, with `scripts/tv-check.mjs mem`)
-runs at the owner's next TV session, and its figures and the rule's outcome are written here.
+**Measured** (owner's TV, 2 Dec 2026, Milestone 3 task 9). On this TV the WebView's renderer runs in the app's process,
+so the app's total PSS is app plus renderer.
+
+- **The soak**, 11:19 to 12:02 IST on 92d171e: 13 cycles of the watchlist (6 NSE tiles, moved around), the option chain
+  (NATURALGAS, Down and Up) and the 4-pane chart, then the chain open 10 minutes; every key guarded by the app in front
+  and the expected focus, and all held.
+- **A fresh 4-pane chart:** 280 to 309 MB (280.5 MB on 432568b; 300.4 MB at 11:10 and 309.4 MB at the soak's start, on
+  92d171e).
+- **The 4-pane chart after use:** 382 to 409 MB with no upward trend (381.8 MB after the first cycle, 386 to 409 MB
+  after the others, 389.2 MB at the end). Over the 400 MB rule then in force in 6 of its 14 readings, at most 409.0 MB
+  (2.2% over), so it went to the owner: ruling M3-R4.
+- **The watchlist open:** 289 to 337 MB. **The option chain open:** 307 to 336 MB, and 315 to 328 MB through its 10
+  minutes.
+- **Graphics** (GL): 54 MB fresh, 96 to 111 MB after redraws. Java about 10 MB, flat. 2 WebViews throughout, 2 at a
+  fresh launch too (one chart page attached: not a navigation leak).
+- **The TV:** MemAvailable never under 702 MB of 1,842 MB; no renderer loss and no low-memory kill.
+- **One pane maximized** (GOLD full screen, 432568b): 298.7 MB.
+- **Not measured:** 1 pane (a single-pane web layout), and the watchlist after scrolling a 250-symbol list down and
+  back (the list had 6 symbols).
+
+**Ruling M3-R4** (owner, 2 Dec 2026, about 12:05 IST: "Accept, limit 420 MB"): the 4-pane cap stays, and the limit at
+4 panes is 420 MB of app plus renderer PSS, with the soak above as its evidence.
 
 ## 7. Chart sync (one way)
 
@@ -974,6 +1051,14 @@ new TV key kept beside the phone's, outside every repository.
 14. 2026-12-01: one 0.1.0 release holds Milestones 2 and 3; the release is a later plan.
 15. 2026-12-01 (ruling M3-R1, "Bottom row, left"): Watchlist and Option chain sit at the left end of the chart's
     bottom row, before the chart tools; the top bar keeps its 20 sp pills and stays chart controls (section 5.3).
+16. 2026-12-02 (ruling M3-R4, "Accept, limit 420 MB"): the 4-pane cap stays, and the memory limit at 4 panes is 420 MB
+    of app plus renderer PSS, from the Milestone 3 soak on the owner's TV (section 6.3).
+17. 2026-12-02 (ruling M3-R5): the watchlist's tiles stay 3 columns ("Keep 3"); of his own walk of the option chain
+    and the watchlist: "No, it was easy" (sections 5.0 and 5.2).
 
 Ruling M3-R2 (a watchlist row or an option leg picked keeps the grid) is Claude's, not the owner's: it is recorded in
 section 5.3, "Where a picked symbol opens", with the owner's complaint behind ruling M2-R22 that it follows.
+
+Ruling M3-R3 (the Menu key gives the focus to the shown expiry's pill on the option chain, and to the shown list's tab
+on the watchlist) is Claude's, not the owner's (Milestone 3 task 9b, from the owner's TV: 11 presses of Up from the
+ATM leg to the expiries): it is recorded in sections 5.2 and 5.4.

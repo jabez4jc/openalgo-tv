@@ -897,7 +897,7 @@ Task 1 amends these sections. Owner decisions made since the spec was drafted:
   - with the option chain open 10 minutes
   - every 10 minutes through a 30-minute soak, alternating watchlist, chain and chart
 
-  M2's rule holds: app plus renderer PSS at or under 400 MB, and no renderer loss or low-memory kill. Anything over that goes to the owner before the PR.
+  The limit is 420 MB (ruling M3-R4, owner, 2 Dec 2026: "Accept, limit 420 MB", after the soak measured up to 409 MB against M2's 400 MB): app plus renderer PSS at or under 420 MB at 4 panes, and no renderer loss or low-memory kill. Anything over that goes to the owner before the PR.
 - [ ] **Step 7: Record and open the PR.**
   - Write the figures, the press counts, the after-close results, the list length used and the owner's picks into the design and README.
   - Commit `docs: the watchlist and the option chain checked on the owner's TV`, then Push and CI.

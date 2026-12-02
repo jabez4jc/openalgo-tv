@@ -14,10 +14,9 @@ boxes and Fire TV), driven by the TV remote.
 
 ## Status
 
-Milestone 1, sign-in, is built: the TV takes your OpenAlgo address, signs in with a code, shows which server it is
-signed in to and signs out from Settings. Milestone 2, the chart, is under way: once signed in the TV opens to a live
-chart of your OpenAlgo web layout's first pane, with its studies, settings and drawings; the remote controls, layouts
-and more panes come next. Then watchlists and the option chain (milestone 3). There is no release yet; CI builds an APK you can install (below). The design is in
+Milestones 1 to 3 are built: sign-in with a code; the chart with your OpenAlgo web layout up to 4 panes, its
+indicators and one-way sync from the web; your web watchlists as live tiles with a market depth panel; and the option
+chain. 0.1.0 will be the first release; until then CI builds an APK you can install (below). The design is in
 [docs/superpowers/specs/2026-11-30-openalgo-tv-design.md](docs/superpowers/specs/2026-11-30-openalgo-tv-design.md).
 
 ## Install on your TV
