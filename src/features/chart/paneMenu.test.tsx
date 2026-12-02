@@ -9,9 +9,11 @@ import { usePrefs } from '~/core/config/prefs'
 import { type Services, ServicesProvider } from '~/core/services/services'
 import type { GridCommand, PaneInfo, PaneStudy } from '~/dom/bridge/protocol'
 import { buildTheme, ThemeProvider } from '~/ui/theme'
-import { focus as FOCUS, outline, spacing } from '~/ui/tokens'
+import { focus as FOCUS, outline, spacing, type as textSize } from '~/ui/tokens'
+import { CONTENT } from '~/ui/tv/box'
 import { type FakeChartSync, fakeChartSync } from '../../../test/helpers/fakeChartSync'
 import { fakeKeyboard } from '../../../test/helpers/fakeKeyboard'
+import { textWidthAtMost } from '../../../test/helpers/textWidth'
 import { type GridControls, GridControlsContext } from './controls'
 import { HINT_COPY, intervalName, MENU_COPY, NAMED_COLOURS } from './copy'
 import { EMPTY_GRID, useGridStore } from './gridStore'
@@ -1165,11 +1167,11 @@ test('words that find nothing say so, and the groups come back once the field is
   expect(text('pane-menu-find-none')).toBe('No indicators match zzz')
   expect(lastHint()).toBe(HINT_COPY.findEmpty)
   expect(HINT_COPY.findEmpty).toBe('OK: type · Back: go back')
-  // the TV keyboard up: Down moves among its keys and Back closes it, so the hint says so
-  // (final review (g)); it closes: the box's hint again
+  // the TV keyboard up: Down moves among its keys, and Back hides it, then goes back, so the hint
+  // says so (final review (g); task 9a fix round 1); it closes: the box's hint again
   await fireEvent(screen.getByTestId('pane-menu-find-input'), 'focus')
   expect(lastHint()).toBe(HINT_COPY.findTyping)
-  expect(HINT_COPY.findTyping).toBe('Back: close the keyboard')
+  expect(HINT_COPY.findTyping).toBe('Back: hide the keyboard then go back')
   await fireEvent(screen.getByTestId('pane-menu-find-input'), 'blur')
   expect(lastHint()).toBe(HINT_COPY.findEmpty)
   await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), '')
@@ -1216,6 +1218,33 @@ test("Back that closes the TV keyboard gives Type to find the box's hint again, 
   await fireEvent(screen.getByTestId('pane-menu-find-input'), 'blur')
   await flush()
   expect(lastHint()).toBe(HINT_COPY.findGroups)
+})
+
+// The owner's TV (task 9a's device facts, build 08ffe70): its keyboard, Gboard for TV, floats over
+// the app and leaves the root's insets alone, so keyboardDidShow and keyboardDidHide never come,
+// and the keyboard takes the first Back. The app learns the keyboard went only at the next D-pad key
+// or OK, so until then the typing hint is still up: it names both of Back's steps, which is true
+// with the keyboard up and after Back has hidden it (task 9a fix round 1).
+test('with no keyboardDidHide (the owner\'s TV), the hint after the Back that hid the keyboard is still true: "Back: hide the keyboard then go back", and the next Back goes back', async () => {
+  fakeKeyboard()
+  await open('indicators')
+  await press('pane-menu-add')
+  await focus('pane-menu-find')
+  await press('pane-menu-find')
+  await fireEvent(screen.getByTestId('pane-menu-find'), 'blur')
+  await focus('pane-menu-find-input')
+  expect(lastHint()).toBe(HINT_COPY.findTyping)
+  expect(HINT_COPY.findTyping).toBe('Back: hide the keyboard then go back')
+  // Back: the keyboard takes it and hides; the app hears nothing, and the field keeps the focus
+  await flush()
+  expect(lastHint()).toBe('Back: hide the keyboard then go back')
+  // the next Back reaches the app and goes back, to Indicators, as the hint said
+  expect(onClose).not.toHaveBeenCalled()
+  expect(await pressBack()).toBe(true)
+  expect(screen.getByTestId('pane-menu-add').props.hasTVPreferredFocus).toBe(true)
+  expect(screen.queryByTestId('pane-menu-find')).toBeNull()
+  // the hint line is one line on the 864 dp content box, at its caption size
+  expect(textWidthAtMost(HINT_COPY.findTyping, textSize.caption)).toBeLessThanOrEqual(CONTENT.width)
 })
 
 test('Page Down and Page Up (the channel keys) jump a page of rows in a long list', async () => {

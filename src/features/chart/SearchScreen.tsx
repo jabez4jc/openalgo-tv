@@ -33,9 +33,13 @@
 // Task 8b: the keyboard's Done searches the words again at once when their last answer failed or
 // they have none yet (`submitSearch`), as it did before task 8.
 // Task 9a: while the TV keyboard is up over the field (TvTextField's `onTyping`: OK on the field
-// raises it, and Back, Done, a key that reaches the app or the field's blur say it went), the hint
-// says what its keys do: "Done: search · Back: close the keyboard". Back hides it and leaves the
-// focus in the field, whose own hint is then true again.
+// raises it; Done, the field's blur, or a D-pad key or OK that reaches the app say it went), the
+// hint says what its keys do: "Done: search · Back: hide the keyboard then return to chart". Back
+// hides it and leaves the focus in the field, and the next Back returns to the chart. The owner's TV
+// tells the app nothing when its keyboard goes (no keyboardDidHide: Gboard for TV floats over the
+// app), so the typing hint stays up from that Back until the next D-pad key or OK, and names both of
+// Back's steps to stay true meanwhile (fix round 1; design 5.0 item 2); the field's own hint comes
+// back at that key.
 import { type Href, useRouter } from 'expo-router'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'

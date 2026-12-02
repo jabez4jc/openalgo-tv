@@ -53,8 +53,13 @@ export const CHAIN_HINT = {
   pickerField: 'OK: type · Down: underlyings · Back: close',
   /** The picker's field with no row under it: Down goes nowhere. */
   pickerFieldEmpty: 'OK: type · Back: close',
-  /** The TV keyboard up: Down moves among its keys and Back closes it (final review (g)). */
-  pickerTyping: 'Done: search · Back: close the keyboard',
+  /**
+   * The TV keyboard up: Down moves among its keys, and Back hides it, then closes the picker (final
+   * review (g)). Both of Back's steps, so it is true after Back too: the owner's TV tells the app
+   * nothing when its keyboard goes, and this hint stays until the next D-pad key or OK (task 9a fix
+   * round 1; design 5.0 item 2).
+   */
+  pickerTyping: 'Done: search · Back: hide the keyboard then close',
   picker: 'OK: show its option chain · Back: close',
   pickerRetry: 'OK: try again · Back: close',
   retry: 'OK: try again · Back: return to chart',

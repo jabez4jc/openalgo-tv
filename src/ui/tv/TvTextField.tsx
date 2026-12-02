@@ -57,10 +57,13 @@ import { Focusable } from './Focusable'
  * - until whichever comes first: the TextInput's blur, the keyboard's Done, Keyboard's
  *   keyboardDidHide, or a D-pad key or OK that reaches the app (useTVEventHandler), since the
  *   keyboard takes those itself while it is up. keyboardDidShow and keyboardDidHide come from the
- *   root view's IME insets (ReactRootView.checkForKeyboardEvents), which a TV's keyboard may never
- *   change, so a key is the one sign every TV gives: until it comes after Back, the hint may still
- *   say "Back: close the keyboard". A media or channel key can pass the keyboard while it is up, so
- *   it says nothing.
+ *   root view's IME insets (ReactRootView.checkForKeyboardEvents), and on the owner's TV they never
+ *   come: its keyboard, Gboard for TV, floats over the app and leaves the insets at 0 (measured on
+ *   build 08ffe70, task 9a's device facts). They stay as a harmless extra for a TV that sends them;
+ *   the key is the mechanism. So after the Back that hides the keyboard, `onTyping` stays true until
+ *   the next D-pad key or OK, and each caller's typing hint names both of Back's steps (the keyboard,
+ *   then its panel, picker or screen), which is true meanwhile (task 9a fix round 1; design 5.0
+ *   item 2). A media or channel key can pass the keyboard while it is up, so it says nothing.
  * The field hears the remote and the keyboard only while it is mounted, and a field that goes while
  * the keyboard is up says it is down.
  */

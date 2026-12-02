@@ -82,7 +82,13 @@ this, and the Milestone 2 TV check and every later milestone's check test it on 
    keys (Page Up and Page Down in a long list) are shortcuts only. The remote's search and microphone keys are the TV's
    own (its Assistant), not the app's (ruling M2-R21, section 5.6).
 2. Each screen shows one hint line at the bottom saying what the keys do there, in words (no glyphs or emojis),
-   e.g. "OK: open chart · Back: return to chart".
+   e.g. "OK: open chart · Back: return to chart". While the TV keyboard is up over a field, the hint names both of
+   Back's steps, the keyboard first, then the panel, picker or screen ("Back: hide the keyboard then go back"), so it
+   is true with the keyboard up and after Back has hidden it. A known one-key limitation (task 9a fix round 1, from
+   the owner's TV): its keyboard, Gboard for TV, floats over the app and leaves the app's insets alone, so the app
+   hears no `keyboardDidShow` or `keyboardDidHide`, and the keyboard takes the first Back itself; the app learns the
+   keyboard is down only when the next D-pad key or OK reaches it, so the typing hint stays up from that Back until
+   that key (Back, Menu and the media keys do not count), and the field's own hint comes back then.
 3. A large, unmistakable focus ring. Focus is never lost, invisible or trapped.
 4. Back always goes one step back.
 5. Menus hold about 7 items at most, the most used first.
@@ -354,9 +360,11 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   gives the focus back to the top bar's symbol, or to the pane whose menu opened it. After Retry (or an answer that
   takes away what had the focus) the focus goes to the first row found, or to the field when nothing is found (task
   10). Hints: in the field "Type a symbol · Down: results" while there are rows and "Type a symbol · Back: return to
-  chart" while there are none, while the TV keyboard is up over the field "Done: search · Back: close the keyboard"
-  (task 9a: the field takes the first focus with the keyboard down, OK raises it, and Back closes it and leaves the
-  focus in the field, whose own hint then comes back), in the list "OK: open chart · Back: return to chart", on Retry
+  chart" while there are none, while the TV keyboard is up over the field "Done: search · Back: hide the keyboard
+  then return to chart" (task 9a: the field takes the first focus with the keyboard down, OK raises it, Back hides it
+  and leaves the focus in the field, and the next Back returns to the chart; the field's own hint comes back at the
+  next D-pad key or OK, the one-key limitation of 5.0 item 2, task 9a fix round 1), in the list "OK: open chart ·
+  Back: return to chart", on Retry
   "OK: try again · Back: return to chart". The remote's search and microphone keys open the TV's own Assistant, not the app's search (section
   5.6). **The watchlist in the search** (Claude's call, Milestone 3 plan): before anything is typed, the search lists
   the shown watchlist's first 50 symbols under "From your watchlist: <name>", and the field's hint is "Type a symbol ·
@@ -389,9 +397,11 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
       place, Down goes into them and OK adds one, words that find nothing say "No indicators match <words>", and Back
       closes the keyboard, then the panel; its hint "OK: type · Down: results" (with nothing typed "OK: type · Down:
       groups", with nothing found "OK: type · Back: go back": nothing types until OK, task 6b; while the TV keyboard is
-      up, "Back: close the keyboard", since Down then moves among its keys; OK holds the box's ring and grow while the
-      focus passes from the box to the keyboard, final review; Back closes the keyboard and leaves the focus in the
-      field, so the box's hint comes back as the app hears the keyboard go, or at the next D-pad key or OK, task 9a); in any of the menu's lists Page Up and Page Down, the channel keys where
+      up, "Back: hide the keyboard then go back", since Down then moves among its keys; OK holds the box's ring and
+      grow while the focus passes from the box to the keyboard, final review; Back hides the keyboard and leaves the
+      focus in the field, and the box's hint comes back at the next D-pad key or OK, the one-key limitation of 5.0
+      item 2, or as the app hears the keyboard go on a TV that says so, which the owner's does not, task 9a and its
+      fix round 1); in any of the menu's lists Page Up and Page Down, the channel keys where
       the remote has them, move the focus seven rows; Remove
       indicator: the pane's studies; Indicator settings: a study, then its settings as native rows built from its
       input descriptor, a number stepped with Left and Right by its step within its bounds, a switch turned with OK,
@@ -578,8 +588,10 @@ bottom row (ruling M3-R1, section 5.3).
   (task 8b): "Down: expiries" while the expiries' pills show, "Down: strikes" while the ladder shows a leg; else the
   problem's button below ("Down: try again", "Down: change underlying"); else, while the reads are out, no Down. In
   the picker's field, a framed box where nothing types until OK, "OK: type · Down: underlyings · Back: close" (with no
-  row, "OK: type · Back: close"), and while the TV keyboard is up "Done: search · Back: close the keyboard" (final
-  review; once Back has closed it, the box's hint again, task 9a); on a row "OK: show its option chain · Back: close", on Retry "OK: try again · Back: close"; on Try again
+  row, "OK: type · Back: close"), and while the TV keyboard is up "Done: search · Back: hide the keyboard then close"
+  (final review; Back hides it and leaves the focus in the field, the next Back closes the picker, and the box's hint
+  comes back at the next D-pad key or OK, the one-key limitation of 5.0 item 2, task 9a and its fix round 1); on a
+  row "OK: show its option chain · Back: close", on Retry "OK: try again · Back: close"; on Try again
   and Change underlying, what OK does there and "Back: return to chart". Left and Right at either end of the expiry
   row stay on it, as at either end of the watchlist's tabs: Android's search would leave by the whole screen (final
   review).

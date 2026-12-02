@@ -28,6 +28,17 @@ export function textWidth(text: string, size: number): number {
   return (units / UNITS_PER_EM) * size
 }
 
+/**
+ * At most what a line measures in Roboto Regular at `size` dp, for a line with characters the table
+ * has no width for (a hint's `·` and `/`, task 9a fix round 1): each of those counts as the table's
+ * widest character, so a line this says fits does fit.
+ */
+export function textWidthAtMost(text: string, size: number): number {
+  const widest = CHARS[ADVANCE.indexOf(Math.max(...ADVANCE))] ?? 'W'
+  const known = [...text].map((ch) => (CHARS.includes(ch) ? ch : widest)).join('')
+  return textWidth(known, size)
+}
+
 /** A box in a row: its width whole, its flexShrink, and the least width it is ever laid out at. */
 export type FlexBox = { basis: number; shrink: number; min: number }
 

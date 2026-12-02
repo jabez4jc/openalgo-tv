@@ -117,10 +117,12 @@ export const HINT_COPY = {
   /** ...and with words that find nothing: Down goes nowhere. */
   findEmpty: 'OK: type · Back: go back',
   /**
-   * ...while the TV keyboard is up: Down moves among its keys and Back closes it (final review
-   * (g)).
+   * ...while the TV keyboard is up: Down moves among its keys, and Back hides it, then goes back
+   * (final review (g)). It names both of Back's steps, so it is true after Back too: the owner's TV
+   * tells the app nothing when its keyboard goes, and this hint stays until the next D-pad key or
+   * OK reaches the app (task 9a fix round 1; design 5.0 item 2).
    */
-  findTyping: 'Back: close the keyboard',
+  findTyping: 'Back: hide the keyboard then go back',
 } as const
 
 /** The top bar's buttons (ruling M2-R18): what each is, until the chart says what it shows. */
@@ -248,10 +250,11 @@ export const SEARCH_HINT = {
   /** The field with nothing typed, over the shown watchlist's rows (Milestone 3, task 5). */
   fieldWatchlist: 'Type a symbol · Down: your watchlist',
   /**
-   * The TV keyboard up over the field: Down moves among its keys, Done searches and Back closes it
-   * (task 9a, as the underlying picker's field says).
+   * The TV keyboard up over the field: Down moves among its keys, Done searches, and Back hides it,
+   * then returns to the chart (task 9a, as the underlying picker's field says). Both of Back's steps,
+   * so it is true after Back too, until the next D-pad key or OK (task 9a fix round 1).
    */
-  fieldTyping: 'Done: search · Back: close the keyboard',
+  fieldTyping: 'Done: search · Back: hide the keyboard then return to chart',
   list: 'OK: open chart · Back: return to chart',
   retry: 'OK: try again · Back: return to chart',
 } as const

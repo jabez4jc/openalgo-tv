@@ -985,4 +985,9 @@ up, from OK to Done, Back's `keyboardDidHide` or the next D-pad key or OK that r
 a plain one), `src/features/chart/SearchScreen.tsx` and `copy.ts` (`SEARCH_HINT.fieldTyping`),
 `src/features/optionchain/OptionChainScreen.tsx` (the ATM focus rule holds whichever of a key and its focus the app
 hears first), `src/features/watchlist/layout.test.ts` (the stats cell measures the Volume as `fmtQty` writes it), and
-`test/helpers/fakeKeyboard.ts`.
+`test/helpers/fakeKeyboard.ts`. Task 9a fix round 1: the owner's TV never sends `keyboardDidHide` (its Gboard for TV
+floats over the app), so the next D-pad key or OK is how the app learns the keyboard went, and the three typing hints
+name both of Back's steps, true until then: `HINT_COPY.findTyping` and `SEARCH_HINT.fieldTyping` in
+`src/features/chart/copy.ts` (a file that also holds sentences from the phone's `useChartSetupNote.ts`; these hints
+are the TV's own, and the phone needs none of it) and `CHAIN_HINT.pickerTyping` in `src/features/optionchain/copy.ts`;
+`test/helpers/textWidth.ts` gained `textWidthAtMost` to measure them against the hint line.

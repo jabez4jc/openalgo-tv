@@ -1,6 +1,7 @@
 // The TV keyboard's events, as Keyboard sends them: ReactRootView's layout listener sends
 // keyboardDidShow and keyboardDidHide from the root's IME insets (react-native-tvos 0.88.1,
-// ReactRootView.checkForKeyboardEvents), which a TV may never change. A case sends them by hand.
+// ReactRootView.checkForKeyboardEvents). The owner's TV never sends them (Gboard for TV floats over
+// the app and leaves the insets at 0, task 9a's device facts); a case sends them by hand, or none.
 import { Keyboard } from 'react-native'
 
 export type KeyboardEventName = 'keyboardDidShow' | 'keyboardDidHide'

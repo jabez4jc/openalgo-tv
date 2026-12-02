@@ -24,10 +24,13 @@ import {
   type WatchlistsView,
   type WebList,
 } from '~/core/watchlists/contract'
+import { type as textSize } from '~/ui/tokens'
+import { CONTENT } from '~/ui/tv/box'
 import type { Route, ScriptedRequest } from '../../../test/helpers/fakeFetch'
 import { fakeKeyboard } from '../../../test/helpers/fakeKeyboard'
 import { type FakeWatchlists, fakeWatchlists } from '../../../test/helpers/fakeWatchlists'
 import { seedSignedIn } from '../../../test/helpers/signedIn'
+import { textWidthAtMost } from '../../../test/helpers/textWidth'
 import { SEARCH_COPY, SEARCH_HINT } from './copy'
 import { EMPTY_GRID, useGridStore } from './gridStore'
 import { paneParam, SEARCH_DEBOUNCE_MS, SEARCH_MAX_ROWS, searchHref } from './SearchScreen'
@@ -303,11 +306,11 @@ test('the field has the first focus and its hint; there is no microphone, and a 
 })
 
 // The field is a plain one: its TextInput takes the screen's first focus with the TV keyboard down,
-// and OK raises it (task 11c). While it is up, Down moves among its keys and Back closes it, so the
-// hint says what the keyboard's keys do; Back hides it and leaves the focus in the field (no blur
-// on Android), and the field's own hint is true again once the app hears the keyboard go
-// (keyboardDidHide), or, where that never comes, the next D-pad key or OK (task 9a).
-test("while the TV keyboard is up the hint says 'Done: search · Back: close the keyboard'; once it goes, though the field keeps the focus, the field's hint again", async () => {
+// and OK raises it (task 11c). While it is up, Down moves among its keys and Back hides it, then
+// returns to the chart, so the hint says what the keyboard's keys do; Back hides it and leaves the
+// focus in the field (no blur on Android), and the field's own hint comes back once the app hears
+// the keyboard go (keyboardDidHide, where a TV sends it), or at the next D-pad key or OK (task 9a).
+test("while the TV keyboard is up the hint says 'Done: search · Back: hide the keyboard then return to chart'; once the app hears it go, though the field keeps the focus, the field's hint again", async () => {
   const keyboard = fakeKeyboard()
   const keys: Array<(e: { eventType: string; eventKeyAction?: number }) => void> = []
   jest.spyOn(TVEventHandler, 'addListener').mockImplementation((cb) => {
@@ -333,7 +336,9 @@ test("while the TV keyboard is up the hint says 'Done: search · Back: close the
   // OK raises the keyboard
   await pressKey('select')
   expect(hint()).toBe(SEARCH_HINT.fieldTyping)
-  expect(SEARCH_HINT.fieldTyping).toBe('Done: search · Back: close the keyboard')
+  expect(SEARCH_HINT.fieldTyping).toBe(
+    'Done: search · Back: hide the keyboard then return to chart',
+  )
   await type('reli')
   await pass(SEARCH_DEBOUNCE_MS)
   await answered()
@@ -356,6 +361,46 @@ test("while the TV keyboard is up the hint says 'Done: search · Back: close the
   await fireEvent(screen.getByTestId('search-field'), 'blur')
   await focus(rows()[0] as string)
   expect(hint()).toBe(SEARCH_HINT.list)
+})
+
+// The owner's TV (task 9a's device facts, build 08ffe70): Gboard for TV floats over the app, so
+// keyboardDidShow and keyboardDidHide never come, and the keyboard takes the first Back. Until the
+// next D-pad key or OK the typing hint stays up, so it names both of Back's steps: true with the
+// keyboard up and after Back has hidden it (task 9a fix round 1).
+test('with no keyboardDidHide (the owner\'s TV), the hint after the Back that hid the keyboard is still true: "Done: search · Back: hide the keyboard then return to chart", and the next Back is the screen\'s', async () => {
+  fakeKeyboard()
+  const keys: Array<(e: { eventType: string; eventKeyAction?: number }) => void> = []
+  jest.spyOn(TVEventHandler, 'addListener').mockImplementation((cb) => {
+    const key = cb as (typeof keys)[number]
+    keys.push(key)
+    return {
+      remove: () => {
+        const at = keys.indexOf(key)
+        if (at !== -1) keys.splice(at, 1)
+      },
+    } as ReturnType<typeof TVEventHandler.addListener>
+  })
+  await open()
+  await focus('search-field')
+  // OK raises the keyboard (its key down, then its key up)
+  await act(() => {
+    for (const action of [0, 1])
+      for (const key of [...keys]) key({ eventType: 'select', eventKeyAction: action })
+  })
+  expect(hint()).toBe(SEARCH_HINT.fieldTyping)
+  await type('reli')
+  await pass(SEARCH_DEBOUNCE_MS)
+  await answered()
+  // Back: the keyboard takes it and hides; the app hears nothing, and the field keeps the focus
+  await pass(20)
+  expect(hint()).toBe('Done: search · Back: hide the keyboard then return to chart')
+  // the next Back reaches the app: nothing on the screen takes it, so it is the navigator's, back to
+  // the chart, as the hint said
+  expect(backs.some((back) => back() === true)).toBe(false)
+  // the hint line is one line on the 864 dp content box, at its caption size
+  expect(textWidthAtMost(SEARCH_HINT.fieldTyping, textSize.caption)).toBeLessThanOrEqual(
+    CONTENT.width,
+  )
 })
 
 test('the search says nothing about speaking: its words and hints are for typing only (ruling M2-R21)', () => {

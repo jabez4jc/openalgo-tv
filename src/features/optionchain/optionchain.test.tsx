@@ -31,6 +31,7 @@ import { type ChainLeg, OptionChainSchema } from '~/market/options/schemas'
 import { fmtOi, fmtPrice, fmtSigned } from '~/ui/format'
 import { buildTheme, ThemeProvider } from '~/ui/theme'
 import { dayText, ladder as ladderTokens, type as size, tokens } from '~/ui/tokens'
+import { CONTENT } from '~/ui/tv/box'
 import { chainReply } from '../../../test/helpers/chains'
 import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
 import type { Route, ScriptedReply, ScriptedRequest } from '../../../test/helpers/fakeFetch'
@@ -38,7 +39,7 @@ import { fakeKeyboard } from '../../../test/helpers/fakeKeyboard'
 import { AUTH_OK, type FakeSocket, PONG } from '../../../test/helpers/fakeSocket'
 import { type FakeWatchlists, fakeWatchlists } from '../../../test/helpers/fakeWatchlists'
 import { seedSignedIn } from '../../../test/helpers/signedIn'
-import { flexRow, textWidth } from '../../../test/helpers/textWidth'
+import { flexRow, textWidth, textWidthAtMost } from '../../../test/helpers/textWidth'
 import * as cells from './cells'
 import { CHAIN_COPY, CHAIN_HINT } from './copy'
 import { LADDER_ROWS_SHOWN } from './layout'
@@ -1269,10 +1270,11 @@ describe('the remote', () => {
     await pass(400)
     await answered()
     expect(hint()).toBe(CHAIN_HINT.pickerFieldEmpty)
-    // the TV keyboard up: Down moves among its keys and Back closes it (final review (g))
+    // the TV keyboard up: Down moves among its keys, and Back hides it, then closes the picker
+    // (final review (g); task 9a fix round 1)
     await fireEvent(screen.getByTestId('oc-picker-field-input'), 'focus')
     expect(hint()).toBe(CHAIN_HINT.pickerTyping)
-    expect(CHAIN_HINT.pickerTyping).toBe('Done: search · Back: close the keyboard')
+    expect(CHAIN_HINT.pickerTyping).toBe('Done: search · Back: hide the keyboard then close')
     await fireEvent(screen.getByTestId('oc-picker-field-input'), 'blur')
     expect(hint()).toBe(CHAIN_HINT.pickerFieldEmpty)
     // every hint is words: no glyphs or emojis (design 5.0)
@@ -1319,6 +1321,35 @@ describe('the remote', () => {
     await fireEvent(screen.getByTestId('oc-picker-field-input'), 'blur')
     await pass(20)
     expect(hint()).toBe(CHAIN_HINT.pickerField)
+  })
+
+  // The owner's TV (task 9a's device facts, build 08ffe70): Gboard for TV floats over the app, so
+  // keyboardDidShow and keyboardDidHide never come, and the keyboard takes the first Back. Until
+  // the next D-pad key or OK the typing hint stays up, so it names both of Back's steps: true with
+  // the keyboard up and after Back has hidden it (task 9a fix round 1).
+  test('with no keyboardDidHide (the owner\'s TV), the hint after the Back that hid the keyboard is still true: "Done: search · Back: hide the keyboard then close", and the next Back closes the picker', async () => {
+    fakeKeyboard()
+    await open()
+    await focusOn('oc-underlying')
+    await press('oc-underlying')
+    await focusOn('oc-picker-field')
+    await remote('select')
+    await press('oc-picker-field')
+    await fireEvent(screen.getByTestId('oc-picker-field'), 'blur')
+    await focusOn('oc-picker-field-input')
+    expect(hint()).toBe(CHAIN_HINT.pickerTyping)
+    // Back: the keyboard takes it and hides; the app hears nothing, and the field keeps the focus
+    await pass(20)
+    expect(hint()).toBe('Done: search · Back: hide the keyboard then close')
+    // the next Back reaches the app and closes the picker, as the hint said
+    expect(screen.getByTestId('oc-picker')).toBeTruthy()
+    await pressBack()
+    await pass(20)
+    expect(screen.queryByTestId('oc-picker')).toBeNull()
+    // the hint line is one line on the 864 dp content box, at its caption size
+    expect(textWidthAtMost(CHAIN_HINT.pickerTyping, size.caption)).toBeLessThanOrEqual(
+      CONTENT.width,
+    )
   })
 
   // Design 5.0 item 2: a hint says only what is true. Down from the header reaches the expiries
