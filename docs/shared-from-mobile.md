@@ -406,7 +406,18 @@ JavaScript), and the phone's iOS build steps.
 
 The TV's release APK is signed with the phone's OpenAlgo release key (owner, 2026-12-01; design section 12), so the
 phone's signing plugin, release check and CI signing steps are copied. `fa1ae03` and `3462d14` are on openalgo-mobile's
-`main`; these paths are unchanged there through `f085058` (its v0.3.0 notes).
+`main`. A row's commit is the phone's version of the file that the TV's copy was made from, with the changes in its row:
+
+- `plugins/releaseSigning.js`, `plugins/releaseSigning.test.js`, `plugins/withReleaseSigning.js` and the Gradle
+  fixture are the phone's files at `fa1ae03`; `scripts/lib/release.mjs`, `scripts/release-check.mjs`,
+  `scripts/release.test.mjs` and `.github/actions/android-build/action.yml` are its files at `3462d14` (the action's
+  keystore inputs came in `fa1ae03`, its keystore kept inside the build step in `25575ba`, and its certificate check in
+  `3462d14`). None of these files changed on the phone's `main` after those commits, through `f085058` (its v0.3.0
+  notes).
+- `.github/workflows/ci.yml` is copied in part: the `android` job's Build APK inputs, `HAS_KEYSTORE` and the four
+  secrets as `fa1ae03` wrote them and `expect-cert-sha256` as `3462d14` added it. Those lines are unchanged through
+  `f085058`, but the phone's `ci.yml` did change after `3462d14`, in parts the TV did not copy: its `e2e-android`
+  job's timeout and its 0.3.0 flows (`c4746d4`, `1ccda89` and `21f29c1`).
 
 | Mobile path | Mobile commit | TV path | What changed |
 |---|---|---|---|

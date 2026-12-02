@@ -116,8 +116,9 @@ the focused view read after each press:
 - Back from any of them: 1, the focus returning to where you left (from the watchlist or the option chain, its button
   on the bottom row).
 
-The owner walked the option chain and the watchlist himself (09:16 to 11:10): "No, it was easy" (ruling M3-R5). Zoom
-and a layout change, the walk's other two steps, were not counted in this check.
+The owner walked the option chain and the watchlist himself (09:16 to 11:10). His walk was not counted in presses:
+only his answer, "No, it was easy", is recorded (ruling M3-R5). Zoom and a layout change, the walk's other two steps,
+were not counted in this check.
 
 ### 5.1 First run
 
@@ -287,27 +288,31 @@ chart does not show it.
   `NSE:RELIANCE`, `NSE:HDFCBANK`, `NSE:INFY`, `NSE:TCS`, `NSE:ICICIBANK`, `NSE:SBIN`. These are the phone's default list
   widened to three rows of three.
 
-**Checked on the owner's TV (2 Dec 2026)** (Milestone 3 task 9; Xiaomi TV, Android TV 10, API 29, 32-bit, 1080p;
-builds 08ffe70, 817299f, 92d171e and 432568b):
+**Checked on the owner's TV (2 Dec 2026)** (Milestone 3 task 9; the owner's Xiaomi TV of section 6.3, on Android TV
+10, 32-bit ARM, 1.8 GB; builds 08ffe70, 817299f and 92d171e):
 
 - **The list.** The owner's web watchlist of 6 NSE symbols: RELIANCE, WIPRO, ITC, INFY, HDFCBANK and ICICIBANK. The
   250-symbol list the plan asked for was not made. Before the owner added them (08ffe70, 07:48) the list was empty: the
   screen said the empty-list sentence, and Right at the last tab stayed on it.
-- **Live, 09:16** (817299f): the 6 tiles ticking, with red edges and changes and their range bars, RELIANCE focused
-  with the thick ring. The depth panel in the owner's sketch order: the name, the price and change under it,
+- **Live, 09:16** (817299f): the 6 tiles with live prices, red edges and changes and their range bars, RELIANCE
+  focused with the thick ring. The depth panel in the owner's sketch order: the name, the price and change under it,
   `Updated 09:15:42`, the `Qty Bid | Ask Qty` head, 5 levels with their bars, `Buy 2.3L [ratio bar] Sell 4.5L`, then
   Open, High, Low, Prev close, Volume and ATP. The top row's hint read "OK: open chart · Up: lists · Back: return to
   chart".
+- **Ticking, 11:15** (92d171e): between two screenshots the tiles' prices moved: RELIANCE 1,348.70 to 1,348.20, WIPRO
+  191.70 to 191.64 and ITC 303.90 to 303.85; RELIANCE's depth panel read `Updated 11:15:32`.
 - **Reaching it and back** (08ffe70 and 92d171e, the focused view read after each press): Down from a bottom-row pane
   enters the bottom row at Watchlist, with a true hint; Back from the watchlist leaves the Watchlist button focused
   ("OK: open · Left/Right: move · Up: back to the chart"); a tile pick (RELIANCE) leaves the pane it opened in
   focused; the Menu key gives the Watchlist tab the focus ("OK or Down: symbols"; ruling M3-R3).
 - **The owner's picks.** 3 columns ("Keep 3"), and of his own walk: "No, it was easy" (ruling M3-R5). No line-by-line
   read from 3 m of a tile or the depth panel was recorded beyond those answers.
-- **Not checked on the TV** (tests cover them): an index tile's depth sentence, "Indices have no market depth", with
-  its open, high, low and close; the no-depth sentence; a CRYPTO symbol; the default list on a 2.0.3.8 server; and a
-  long list scrolled down and back.
-- After the close: checked 2 Dec after 15:40 (below)
+- **Not checked on the TV** (tests cover them): the depth panel following the focus to another tile (it was seen only
+  on RELIANCE, the first tile); more than one web list (the owner's web had one, "Watchlist", so Left and Right on the
+  tabs had no list to switch to); an index tile's depth sentence, "Indices have no market depth", with its open, high,
+  low and close; the no-depth sentence; a CRYPTO symbol; the default list on a 2.0.3.8 server; and a long list
+  scrolled down and back.
+- **After the close:** to be recorded after 15:40 IST on 2 Dec.
 
 ### 5.3 Chart: the landing screen
 
@@ -710,7 +715,7 @@ bottom row (ruling M3-R1, section 5.3).
   since the chain was asked for; a key after which the focus did not change (Up on Underlying) is no move (final
   review).
 
-**Checked on the owner's TV (2 Dec 2026)** (Milestone 3 task 9; the TV of 5.2; builds 08ffe70, 817299f and 92d171e):
+**Checked on the owner's TV (2 Dec 2026)** (Milestone 3 task 9; the TV of 6.3; builds 08ffe70, 817299f and 92d171e):
 
 - **Market closed** (08ffe70, 07:48 to 08:03): the active pane's NATURALGAS chain opened with the ATM 325 call focused;
   Right reached the put; the ladder's edges held; the window followed the focus; Up from the ATM leg took 11 presses
@@ -718,8 +723,9 @@ bottom row (ruling M3-R1, section 5.3).
   field first, true hints, Down to NIFTY, Back to Underlying); a leg pick kept the grid and the pane's EMA 10/20.
 - **Live** (817299f, 09:02): GOLD's chain with its 7 expiry pills fitting the row, live leg LTPs ticking (3,546 to
   3,550), the spot's change in `dayText` red, Indian digit grouping, and the chain poll about every 30 s
-  (`Updated 09:03:22`, then `09:03:53`). NATURALGAS's chain was live through the memory soak (6.3). The owner checked
-  his own NIFTY chain (09:16 to 11:10): live at 11:10:06, the spot line and ATM 25,600 right.
+  (`Updated 09:03:22`, then `09:03:53`). NATURALGAS's chain (92d171e) was live at two opens: `Updated 11:11:40`, then
+  `Updated 11:13:43`, its 330 call 22.95 then 23.10 and the spot 329.10 then 329.40. The owner checked his own NIFTY
+  chain (09:16 to 11:10): live at 11:10:06, the spot line and ATM 25,600 right.
 - **Back and Menu** (92d171e, 11:10 to 11:20, the focused view read after each press): Back from the chain leaves the
   Option chain button focused; a leg pick (NATURALGAS 330 CE) opens in the NatGas pane and leaves it focused, the grid
   and the pane's EMA 10/20 kept (ruling M3-R2); the Menu key gives the shown expiry's pill (23 Dec) the focus, with
@@ -728,7 +734,7 @@ bottom row (ruling M3-R1, section 5.3).
   whole, its value one line ending in an ellipsis.
 - **Not checked on the TV:** the Greeks changing with the poll (the Greeks view was seen with the market closed), and a
   line-by-line read from 3 m of a ladder row in both views.
-- After the close: checked 2 Dec after 15:40 (below)
+- **After the close:** to be recorded after 15:40 IST on 2 Dec.
 
 ### 5.5 Settings
 
@@ -870,7 +876,11 @@ one bar cache and one bridge.
   exceed the cache's 40,000-bar total (an MCX 1s pane late in its day), and then it is read again when
   it opens again (task 11a; the pane itself keeps its last 10,000 bars as any other).
 
-**The measurement rule.** Memory is measured on the owner's TV (1.8 GB, 32-bit) with `scripts/tv-check.mjs mem`, which
+**The owner's TV**, on which Milestones 1 to 3 were checked with the remote: a Xiaomi MiTV-MOOQ0 on Android TV 10
+(API 29), 32-bit ARM only (`armeabi-v7a` and `armeabi`), a TV-only device (`leanback` and `leanback_only`) with Google
+Assistant, as `adb shell getprop` read them on 2 Dec 2026, and 1.8 GB of memory (1,841,820 kB in the readings below).
+
+**The measurement rule.** Memory is measured on the owner's TV (above) with `scripts/tv-check.mjs mem`, which
 reads the app's `dumpsys meminfo` plus the WebView renderer's own process if it has one. It is read at 1 pane, at 4
 panes, with one pane maximized, and after a 30-minute soak.
 
@@ -1004,9 +1014,10 @@ requests:
   budgets, gitleaks over the history and over the exported bundles.
 - **Android TV APK:** a release build, signed with the OpenAlgo release key and its certificate checked (section 12;
   the debug key where the secrets are absent, as on a fork's pull request), uploaded as an artifact.
-- **Android TV e2e** (once the screens exist): Maestro flows on an Android TV emulator, driven by D-pad keys, against
-  the phone's mock OpenAlgo server; at 1080p, dark and light. The Maestro TV e2e joins in the release plan (owner,
-  2026-12-01: the release is its own plan).
+- **Android TV e2e** (not in CI yet): Maestro flows on an Android TV emulator, driven by D-pad keys, against the
+  phone's mock OpenAlgo server; at 1080p, dark and light. The Maestro TV e2e was moved to the release plan (owner,
+  2026-12-01: the release is its own plan); 0.1.0's release work added release signing only (task R1), so the e2e
+  joins later, and until then a release runs without it (section 12).
 
 ## 12. Release
 
@@ -1035,34 +1046,56 @@ on `marketcalls/openalgo-tv`: `ANDROID_KEYSTORE_BASE64` (the PKCS12 keystore in 
   debug-key one `openalgo-tv-<version>-<sha7>-debugkey.apk`. The job summary says which key signed it and prints the
   certificate's SHA-256.
 
-**TVs with a debug build.** Every APK before release signing was signed with the debug key, the owner's TV's included.
-Android refuses an update signed with another key, so such a TV uninstalls the debug build before its first
-release-signed install, and then signs in again with a code (the app's data, the TV's chart changes among it, goes
-with the uninstall). Later releases install over 0.1.0.
+**TVs with a debug build.** Every CI APK before commit `1a28834` (2 Dec 2026) was signed with the debug key, the
+owner's TV's install included, and so is a fork's pull request build; each is named `...-debugkey.apk`. CI's builds
+from `1a28834` on are release-signed. Android refuses an update signed with another key, so a TV with a debug build
+uninstalls it before its first release-signed install, and then signs in again with a code. The app's data goes with
+the uninstall, and with it the chart changes made on the TV over the web setup (section 5.3.1). Settings' Chart setup
+line starts "Changes made on this TV" on a TV that has them, and Sync now, chosen before the uninstall, shows the web's
+setup that the TV opens with after the new sign-in (it lets the TV's changes go, as the uninstall would). Later
+releases install over 0.1.0.
 
-**Cutting a release** (the controller runs it with the owner's OK; it is `CLAUDE.md`'s release process):
+**Cutting a release** (the controller runs it with the owner's OK; it is `CLAUDE.md`'s release process).
+`CLAUDE.md`'s step 3 asks for `main`'s CI all green, e2e included. The TV's CI has no e2e job yet (section 11: the
+Maestro TV e2e joins later), so a release runs on CI's two jobs, Checks and Android TV APK, plus the check on the
+owner's TV recorded in sections 5.0 to 5.4 and 6.3.
 
 1. A release-candidate CI run on the branch, every job green, its summary saying "release key".
 2. A pull request into `main`, its CI green; merge it with a merge commit.
 3. `main`'s CI run for the merge commit (its push run, or `gh workflow run ci.yml --ref main`), every job green.
-4. Download its APK and check it:
+4. Download its APK and check it, in the root of a clone of the repository:
    `gh run download <run id> -n android-tv-apk -D dist-tv/run-<run id>`, then
    `node scripts/release-check.mjs dist-tv/run-<run id>/openalgo-tv-<version>-<sha7>.apk --version <version>
    --min-version-code <the last release's version code>` (for 0.1.0, `--version 0.1.0 --min-version-code 0`). It
    requires the certificate above, the package `in.openalgo.tv`, the version name and a higher version code, and only
-   then writes `dist-release/openalgo-tv-<version>.apk` and its `.sha256`, and prints the APK's SHA-256.
-5. Put that SHA-256 in the notes' placeholder line in `docs/releases/v<version>.md`.
-6. Tag the merge commit and publish:
-   `git tag -a v<version> <merge commit> -m "OpenAlgo TV <version>"`, then
-   `gitleaks git --redact . && git push origin v<version>`, then
-   `gh release create v<version> dist-release/openalgo-tv-<version>.apk dist-release/openalgo-tv-<version>.apk.sha256
-   --verify-tag --title "OpenAlgo TV <version>" --notes-file docs/releases/v<version>.md`.
-7. Download the published APK (`gh release download v<version> -p '*.apk*' -D <empty folder>`) and check it against its
-   `.sha256` (`shasum -a 256 -c openalgo-tv-<version>.apk.sha256`).
+   then writes `dist-release/openalgo-tv-<version>.apk` and its `.sha256` in that folder, and prints the APK's SHA-256.
+5. Tag the merge commit, push the tag and publish, from the same folder (the clone's root, which holds
+   `dist-release/` and `docs/releases/`). The notes in `docs/releases/v<version>.md` hold no SHA-256, since the APK is
+   built from the commit that holds them: they say it is on the release page, and `gh release create` puts it there,
+   as the release body's last line, `APK SHA-256: <hex>`, read from release-check's `.sha256`
+   (`scripts/release-docs.test.mjs` runs these lines). Set `VERSION` and the merge commit first; `<(...)` needs bash
+   or zsh.
+
+   ```sh
+   VERSION=0.1.0
+   MERGE=<the merge commit>
+   SHA=$(cut -d ' ' -f 1 "dist-release/openalgo-tv-$VERSION.apk.sha256")
+   git tag -a "v$VERSION" "$MERGE" -m "OpenAlgo TV $VERSION"
+   gitleaks git --redact . && git push origin "v$VERSION"
+   gh release create "v$VERSION" "dist-release/openalgo-tv-$VERSION.apk" \
+     "dist-release/openalgo-tv-$VERSION.apk.sha256" --verify-tag --title "OpenAlgo TV $VERSION" \
+     --notes-file <(cat "docs/releases/v$VERSION.md"; printf '\nAPK SHA-256: %s\n' "$SHA")
+   ```
+
+6. Download the published APK (`gh release download "v$VERSION" -p '*.apk*' -D <an empty folder>`) and, in that
+   folder, check it against its `.sha256` (`shasum -a 256 -c "openalgo-tv-$VERSION.apk.sha256"`); then check that the
+   release page's last line names the same SHA-256 (`gh release view "v$VERSION" --json body -q .body | tail -n 1`).
 
 ## 13. Left to the builder
 
-- The exact grid cap after measurement (section 6.3), pane focus styling, and the pane menu's order.
+- ~~The exact grid cap after measurement (section 6.3).~~ Decided (ruling M3-R4, owner, 2 Dec 2026: "Accept, limit
+  420 MB"): 4 panes, at most 420 MB of app plus renderer PSS at 4 panes (section 6.3).
+- Pane focus styling, and the pane menu's order.
 - ~~How the D-pad maps to pan and zoom steps.~~ Decided (Claude's call): Left and Right pan by 20% of the visible span,
   at least 1 bar. Up zooms in and Down zooms out, by a factor of 1.25 anchored at the right edge; the span stays between
   20 and 10,000 bars. When the visible range starts before bar 10, the pane fetches older history, one page request at

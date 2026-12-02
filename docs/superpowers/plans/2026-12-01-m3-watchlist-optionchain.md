@@ -883,7 +883,7 @@ Task 1 amends these sections. Owner decisions made since the spec was drafted:
   - The default list on a 2.0.3.8 profile, if one is to hand.
   - The option chain: live LTPs move, and the Greeks refresh with the 30 s poll.
   - From 3 m, the owner reads the top bar's 16 sp words, a tile (name, contract, price, change), the depth panel's levels, totals and stats, and a ladder row in both views. Any line that does not read is a fix.
-  - 3 or 4 columns: the owner's pick. 4 changes only `TILE_COLUMNS`, with its tests, and the fullest-tile layout test must still pass.
+  - ~~3 or 4 columns: the owner's pick. 4 changes only `TILE_COLUMNS`, with its tests, and the fullest-tile layout test must still pass.~~ Decided (ruling M3-R5, owner, 2 Dec 2026: "Keep 3"): 3 columns.
 - [ ] **Step 4: The first-time-person walk (5.0 item 9).** Reach the watchlist, open a symbol, zoom, change the layout, return to the chart, then open the option chain, pick an expiry and open a leg. Record each step's presses beside the scripted count. Any step that confuses, or that takes more than twice the scripted presses, is a fix.
 - [ ] **Step 5: The after-close pass (15:40 to 23:00 IST, NSE closed, MCX open).**
   - The watchlist opens with every tile priced (the seed), none at `--`.
