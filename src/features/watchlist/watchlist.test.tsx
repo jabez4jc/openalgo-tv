@@ -992,6 +992,18 @@ describe('the snapshot and the ticks (Review Focus 4)', () => {
     expect(flat('wl-change-NSE-HDFCBANK').color).toBe(loss)
   })
 
+  // 16 sp change text needs 4.5:1: light's trade green is 3.2:1 on white, so the change is the
+  // day text colour the depth panel uses (one green for one rise); the edge, a mark, keeps trade.*
+  // (final review (d)).
+  test("light: a rising tile's change is dayText's profit, its edge trade's", async () => {
+    await open({ view: web([NIFTY50]), theme: 'light' })
+    await answered()
+    await pass(300)
+    expect(flat('wl-change-NSE-RELIANCE').color).toBe(dayText.light.profit)
+    expect(flat('wl-edge-NSE-RELIANCE').borderColor).toBe(tokens.trade.light.profit)
+    expect(flat('wl-change-NSE-HDFCBANK').color).toBe(dayText.light.loss)
+  })
+
   test("a tile's resting edge is thin (design 5.2), so the focused tile's 3 dp ring stands out (5.0.3): the ring's place is clear at rest", async () => {
     await open({ view: web([NIFTY50]) })
     await answered()
@@ -1101,6 +1113,18 @@ describe('the tabs', () => {
     // OK on another tab: the guide's destination follows the list shown
     await press('wl-tab-fno')
     expect(named()).toEqual(['wl-tab-fno'])
+  })
+
+  // Android's focus search leaves a guide by the whole screen unless a trap keeps it in: Right on
+  // the last tab found the row-0, column-1 tile (final review). Up and Down stay free: Down from a
+  // tab reaches the tiles; Try again sits inside the guide, so Right still reaches it.
+  test('Left and Right at the end of the tabs stay on the tabs row; Up and Down leave it', async () => {
+    await open({ view: web([NIFTY50, BANKS]), shown: 'banks' })
+    const tabs = screen.getByTestId('wl-tabs')
+    // the props one by one: a destination is a view too big to print
+    const { trapFocusLeft, trapFocusRight, trapFocusUp, trapFocusDown } = tabs.props
+    expect([trapFocusLeft, trapFocusRight]).toEqual([true, true])
+    expect([trapFocusUp, trapFocusDown]).toEqual([undefined, undefined])
   })
 
   test('the screen opens on the shown list, else the first', async () => {
@@ -1446,8 +1470,8 @@ describe('the screen', () => {
     await answered()
     await depthTick(HDFCBANK, HDFC_TICK)
     await pass(300)
-    expect(text('wl-depth-buy')).toBe('Buy 1,20,000')
-    expect(text('wl-depth-sell')).toBe('Sell 90,000')
+    expect(text('wl-depth-buy')).toBe('Buy 1.2L')
+    expect(text('wl-depth-sell')).toBe('Sell 90K')
     const focusable = screen.container.queryAll(
       (n) =>
         (typeof n.props.onFocus === 'function' || typeof n.props.onPress === 'function') &&
@@ -1578,15 +1602,31 @@ describe('the depth panel follows the resting focus (Milestone 3, task 6; Review
     expect(level('bid', 4)).toEqual(['500', '1,741.85'])
     expect(level('ask', 0)).toEqual(['400', '1,742.15'])
     expect(level('ask', 4)).toEqual(['80', '1,742.35'])
-    // the ladder's head (task 6b): Buy and its total over the bids, Sell and its total over the
-    // asks, in plain words; no Qty, Bid or Ask
-    for (const word of ['Qty', 'Bid', 'Ask']) expect(screen.queryByText(word)).toBeNull()
+    // the owner's sketch (design 5.2): the price and change under the name, the 'Qty Bid | Ask Qty'
+    // head over the levels, and 'Buy <total> [ratio bar] Sell <total>' under them (final review (a))
+    const head = screen.getByTestId('wl-depth-head')
+    expect(
+      head.children.length > 0 &&
+        ['qty-bid', 'bid', 'ask', 'qty-ask'].map((w) => text(`wl-depth-head-${w}`)),
+    ).toEqual(['Qty', 'Bid', 'Ask', 'Qty'])
+    // every panel view by testID, in the tree's order
+    const order = screen.getAllByTestId(/^wl-depth-/).map((n) => String(n.props.testID))
+    const at = (id: string) => order.indexOf(id)
+    expect(at('wl-depth-header')).toBeLessThan(at('wl-depth-price'))
+    expect(at('wl-depth-price')).toBeLessThan(at('wl-depth-head'))
+    expect(at('wl-depth-head')).toBeLessThan(at('wl-depth-level-0'))
+    expect(at('wl-depth-level-4')).toBeLessThan(at('wl-depth-totals'))
+    // on the totals line: Buy and its total, the ratio bar, Sell and its total, in that order
+    expect(at('wl-depth-totals')).toBeLessThan(at('wl-depth-buy'))
+    expect(at('wl-depth-buy')).toBeLessThan(at('wl-depth-ratio'))
+    expect(at('wl-depth-ratio')).toBeLessThan(at('wl-depth-sell'))
+    expect(at('wl-depth-sell')).toBeLessThan(at('wl-depth-open'))
     // the bars: one scale for the panel, the largest level (500) full
     expect(flat('wl-depth-bidbar-4').width).toBe('100%')
     expect(flat('wl-depth-bidbar-0').width).toBe('20%')
     expect(flat('wl-depth-askbar-0').width).toBe('80%')
-    expect(text('wl-depth-buy')).toBe('Buy 1,20,000')
-    expect(text('wl-depth-sell')).toBe('Sell 90,000')
+    expect(text('wl-depth-buy')).toBe('Buy 1.2L')
+    expect(text('wl-depth-sell')).toBe('Sell 90K')
     // the ratio bar: buy's share of the two totals
     expect(screen.getByTestId('wl-depth-ratio')).toBeTruthy()
     expect(flat('wl-depth-ratio-buy').flexGrow).toBeCloseTo(120 / 210, 6)
@@ -2118,12 +2158,12 @@ describe('the depth panel at any hour, with any broker (Milestone 3, task 6; Rev
     // read still goes)
     await depthTick(HDFCBANK, { ...HDFC_TICK, depth: { buy: ZERO_LEVELS, sell: ZERO_LEVELS } })
     await pass(300)
-    expect(text('wl-depth-buy')).toBe('Buy 1,20,000')
+    expect(text('wl-depth-buy')).toBe('Buy 1.2L')
     await pass(1_700)
     await answered()
     expect(depthCalls()).toHaveLength(1)
-    expect(text('wl-depth-buy')).toBe('Buy 1,20,000')
-    expect(text('wl-depth-sell')).toBe('Sell 90,000')
+    expect(text('wl-depth-buy')).toBe('Buy 1.2L')
+    expect(text('wl-depth-sell')).toBe('Sell 90K')
     expect(flat('wl-depth-ratio-buy').flexGrow).toBeCloseTo(120 / 210, 6)
     expect(text('wl-depth-line')).toBe('Market closed')
   })
@@ -2143,8 +2183,8 @@ describe('the depth panel at any hour, with any broker (Milestone 3, task 6; Rev
     for (let i = 0; i < 30 && depthCalls().length < 3; i++) await pass(1_000)
     expect(depthCalls().length).toBeGreaterThanOrEqual(3)
     await pass(300)
-    expect(text('wl-depth-buy')).toBe('Buy 1,500')
-    expect(text('wl-depth-sell')).toBe('Sell 1,200')
+    expect(text('wl-depth-buy')).toBe('Buy 1.5K')
+    expect(text('wl-depth-sell')).toBe('Sell 1.2K')
     expect(levelsDrawn('bid')).toEqual([0, 1, 2, 3, 4])
   })
 

@@ -245,6 +245,34 @@ describe('patches', () => {
     expect(depthRestToPatch({ totalbuyqty: 11 })).toEqual({ totalBuyQty: 11 })
   })
 
+  // After the close a reply of zeros is no answer: a 0 total, volume or OI must not replace the
+  // day's value, field by field (one side at 0 after the close replaced that side's total). In
+  // session one side at 0 stays an answer (a stock locked at a circuit) (final review (b), (c)).
+  test('closed: each total, the volume and the OI of 0 are not sent, field by field; in session they are', () => {
+    const reply = { totalbuyqty: 5_000, totalsellqty: 0, volume: 0, oi: '0' }
+    const closed = depthRestToPatch(reply, { closed: true })
+    expect(closed).toEqual({ totalBuyQty: 5_000 })
+    expect(
+      depthRestToPatch({ totalbuyqty: 0, totalsellqty: 700, volume: 12 }, { closed: true }),
+    ).toEqual({
+      totalSellQty: 700,
+      volume: 12,
+    })
+    expect(depthRestToPatch(reply)).toMatchObject({
+      totalBuyQty: 5_000,
+      totalSellQty: 0,
+      volume: 0,
+    })
+    expect(multiquoteToPatch({ ltp: 101, volume: 0, oi: 0 }, { closed: true })).toEqual({
+      ltp: 101,
+    })
+    expect(multiquoteToPatch({ ltp: 101, volume: 0, oi: 0 })).toEqual({
+      ltp: 101,
+      volume: 0,
+      oi: 0,
+    })
+  })
+
   /** The patch of a market_data frame carrying `data`, as the socket delivers it. */
   const tickOf = (data: Record<string, unknown>) => {
     const m = parse({ type: 'market_data', symbol: 'RELIANCE', exchange: 'NSE', mode: 2, data })

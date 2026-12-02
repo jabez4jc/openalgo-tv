@@ -116,6 +116,11 @@ export const HINT_COPY = {
   findGroups: 'OK: type · Down: groups',
   /** ...and with words that find nothing: Down goes nowhere. */
   findEmpty: 'OK: type · Back: go back',
+  /**
+   * ...while the TV keyboard is up: Down moves among its keys and Back closes it (final review
+   * (g)).
+   */
+  findTyping: 'Back: close the keyboard',
 } as const
 
 /** The top bar's buttons (ruling M2-R18): what each is, until the chart says what it shows. */

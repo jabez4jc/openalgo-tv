@@ -106,6 +106,9 @@ export function useDepthPanel(item: WatchItem | null): DepthPanelState {
   const key = exchange === null || symbol === null ? null : quoteKey(exchange, symbol)
   const index = exchange !== null && isIndex(exchange)
   const open = useMarketOpen(exchange)
+  /** Read when a REST book lands, so a change of hours does not restart the read's wait. */
+  const openNow = useRef(open)
+  openNow.current = open
   const wants = active && key !== null && !index
   const quote = useQuoteFrom(store, key ?? '', active && key !== null, LIVE_EVERY_MS)
 
@@ -153,7 +156,8 @@ export function useDepthPanel(item: WatchItem | null): DepthPanelState {
         api
           .call('depth', { symbol, exchange }, DepthSchema, { signal: ctrl.signal })
           .then((data) => {
-            const patch = bookOf(depthRestToPatch(data))
+            // closed, a 0 total is no answer, side by side (final review (b))
+            const patch = bookOf(depthRestToPatch(data, { closed: !openNow.current }))
             store.put(key, patch, 'poll')
             if (!hasPricedLevel(patch.depth)) hear(rest, 'empty')
           })

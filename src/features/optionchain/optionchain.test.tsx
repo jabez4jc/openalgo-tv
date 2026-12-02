@@ -30,7 +30,7 @@ import { pickForChart } from '~/features/chart'
 import { type ChainLeg, OptionChainSchema } from '~/market/options/schemas'
 import { fmtOi, fmtPrice, fmtSigned } from '~/ui/format'
 import { buildTheme, ThemeProvider } from '~/ui/theme'
-import { ladder as ladderTokens, type as size, tokens } from '~/ui/tokens'
+import { dayText, ladder as ladderTokens, type as size, tokens } from '~/ui/tokens'
 import { chainReply } from '../../../test/helpers/chains'
 import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
 import type { Route, ScriptedReply, ScriptedRequest } from '../../../test/helpers/fakeFetch'
@@ -535,6 +535,15 @@ describe('the chain', () => {
     expect(text('oc-footer')).toBe(
       `PCR ${fmtPrice(pe / ce)} · CE OI ${fmtOi(ce)} · PE OI ${fmtOi(pe)} · Updated 10:42:13`,
     )
+  })
+
+  // 20 sp change text needs 4.5:1: light's trade green is 3.2:1 on white. One day colour app-wide,
+  // the tile's, the depth panel's and the header's (final review (j)).
+  test("the header spot's change is in the day text colour, 4.5:1 in light", async () => {
+    await open({ scheme: 'light' })
+    const words = text('oc-spot-change')
+    expect(words.startsWith('+')).toBe(true)
+    expect(flat('oc-spot-change').color).toBe(dayText.light.profit)
   })
 
   test("feed live: only mounted rows' legs hold mode-1 quotes (at most 18), and leaving releases all and stops the poll", async () => {
@@ -1224,8 +1233,8 @@ describe('the remote', () => {
       retry: CHAIN_HINT.retry,
       changeUnderlying: CHAIN_HINT.changeUnderlying,
     }).toEqual({
-      pickerField: 'Type an underlying · Down: results · Back: close',
-      pickerFieldEmpty: 'Type an underlying · Back: close',
+      pickerField: 'OK: type · Down: underlyings · Back: close',
+      pickerFieldEmpty: 'OK: type · Back: close',
       picker: 'OK: show its option chain · Back: close',
       pickerRetry: 'OK: try again · Back: close',
       retry: 'OK: try again · Back: return to chart',
@@ -1257,6 +1266,12 @@ describe('the remote', () => {
     await fireEvent.changeText(screen.getByTestId('oc-picker-field-input'), 'QQQ')
     await pass(400)
     await answered()
+    expect(hint()).toBe(CHAIN_HINT.pickerFieldEmpty)
+    // the TV keyboard up: Down moves among its keys and Back closes it (final review (g))
+    await fireEvent(screen.getByTestId('oc-picker-field-input'), 'focus')
+    expect(hint()).toBe(CHAIN_HINT.pickerTyping)
+    expect(CHAIN_HINT.pickerTyping).toBe('Done: search · Back: close the keyboard')
+    await fireEvent(screen.getByTestId('oc-picker-field-input'), 'blur')
     expect(hint()).toBe(CHAIN_HINT.pickerFieldEmpty)
     // every hint is words: no glyphs or emojis (design 5.0)
     const downs = ['expiries', 'strikes', 'retry', 'change', null] as const
@@ -1353,6 +1368,16 @@ describe('the remote', () => {
   // finds View (to 854 dp), and no other leg lies that way. The ladder traps Left and Right so the
   // leg hint's 'Left/Right: call or put' is true; Up and Down still leave it for the expiries. Jest
   // lays nothing out, so the trap is what a case can see (fix round 1, finding 2).
+  // Right on the last expiry found the header's View when the chips end left of it (final review).
+  test('Left and Right at the end of the expiries stay on the expiry row; Up and Down leave it', async () => {
+    await open()
+    const row = screen.getByTestId('oc-expiries')
+    // the props one by one: a destination is a view too big to print
+    const { trapFocusLeft, trapFocusRight, trapFocusUp, trapFocusDown } = row.props
+    expect([trapFocusLeft, trapFocusRight]).toEqual([true, true])
+    expect([trapFocusUp, trapFocusDown]).toEqual([undefined, undefined])
+  })
+
   test('Left on a call and Right on a put stay on the ladder (the leg hint is true); Up and Down leave it', async () => {
     await open()
     const ladder = screen.getByTestId('oc-ladder-guide')
@@ -1475,6 +1500,69 @@ describe("the option chain's finishing fixes (task 8b)", () => {
     expect(legCells.mock.calls.map(([l]) => l.symbol)).toEqual(Array(10).fill(leg.symbol))
   })
 
+  // One ticker for the screen, as the watchlist has (tasks 3a-3c's carry): the legs and the header's
+  // spot are told of their ticks together, one commit per 250 ms window, not each on its own
+  // trailing timer (final review).
+  test('legs ticking at their own moments render together, at most once per 250 ms window', async () => {
+    await open()
+    await pass(1_000)
+    const real = cells.legCells
+    const times: number[] = []
+    jest.spyOn(cells, 'legCells').mockImplementation((l, v) => {
+      times.push(Date.now())
+      return real(l, v)
+    })
+    const ticked = [24500, 24550, 24600].flatMap((k) => [legOf(k, 'ce'), legOf(k, 'pe')])
+    for (let step = 0; step < 10; step++) {
+      for (const [i, leg] of ticked.entries()) {
+        await act(() => {
+          sock?.serverSend({
+            type: 'market_data',
+            symbol: leg.symbol,
+            exchange: 'NFO',
+            mode: 1,
+            data: { ltp: 300 + step + i / 100 },
+          })
+        })
+        await pass(7)
+      }
+    }
+    await pass(300)
+    const windows = [...new Set(times)].sort((a, b) => a - b)
+    expect(windows.length).toBeGreaterThan(1)
+    for (let i = 1; i < windows.length; i++) {
+      expect((windows[i] ?? 0) - (windows[i - 1] ?? 0)).toBeGreaterThanOrEqual(250)
+    }
+    expect(text('oc-pe-24600-ltp')).toBe('309.05')
+  })
+
+  // In the Greeks view a tick changes the LTP, which no cell shows: the half's cells render no time
+  // (final review (m)); back in the prices view the ticked LTP shows.
+  test("Greeks view: ten live ticks on a leg render none of its Greek cells; the prices view then shows the tick's LTP", async () => {
+    await open()
+    await focusOn('oc-view')
+    await press('oc-view')
+    const leg = legOf(24550, 'ce')
+    const legCells = jest.spyOn(cells, 'legCells')
+    const before = text('oc-ce-24550-delta')
+    for (let i = 1; i <= 10; i++) {
+      await act(() => {
+        sock?.serverSend({
+          type: 'market_data',
+          symbol: leg.symbol,
+          exchange: 'NFO',
+          mode: 1,
+          data: { ltp: 200 + i },
+        })
+      })
+      await pass(300)
+    }
+    expect(legCells).toHaveBeenCalledTimes(0)
+    expect(text('oc-ce-24550-delta')).toBe(before)
+    await press('oc-view')
+    expect(text('oc-ce-24550-ltp')).toBe('210.00')
+  })
+
   // Each new destinations array is a native setDestinations: a guide is handed a new one only when
   // its view changes, never on a move or a render that leaves it (fix 2).
   test("the guides' destinations are one array while their view stays: moves off the ladder, a view toggle and refreshes hand Android nothing new", async () => {
@@ -1524,6 +1612,35 @@ describe("the option chain's finishing fixes (task 8b)", () => {
     // the ATM row is in the middle, and Down from the expiries lands on its call
     expect(shownRows()).toEqual([7, 8, 9, 10, 11, 12, 13])
     expect(guide()?.map(destOf)).toEqual([{ id: 'oc-ce-24550', mounted: true }])
+  })
+
+  // A key that moves nothing is no move: the focus is still where it was (final review (h)).
+  test('Up on Underlying, with nothing above it, keeps the ask: the first chain gives its ATM call the focus', async () => {
+    oa.chain = 'hold'
+    await open()
+    await focusOn('oc-underlying')
+    await remote('up')
+    await remote('left')
+    const before = new Set(preferredNow())
+    oa.chain = 'ok'
+    for (const release of oa.chainHeld.splice(0)) release()
+    await answered()
+    expect(askedSince(before)).toEqual(['oc-ce-24550'])
+  })
+
+  // The problem's button follows the ATM rule: once the remote moved, it does not pull the focus
+  // (final review (i)); with no move it takes it.
+  test('a problem that comes after the remote moved leaves the focus where the remote put it; with no move its button takes it', async () => {
+    oa.chain = 'hold'
+    await open()
+    await focusOn('oc-underlying')
+    await move('down', 'oc-expiry-09DEC26')
+    const before = new Set(preferredNow())
+    oa.chain = 'empty'
+    for (const release of oa.chainHeld.splice(0)) release()
+    await answered()
+    expect(screen.getByTestId('oc-retry')).toBeTruthy()
+    expect(askedSince(before)).toEqual([])
   })
 
   test('another expiry asked for, then a move before its chain lands: the new chain keeps the focus where the remote put it', async () => {

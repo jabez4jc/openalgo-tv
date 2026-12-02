@@ -49,9 +49,12 @@ export const CHAIN_HINT = {
     price: (down: DownTo) => withDown('OK: show Greeks', down),
     greeks: (down: DownTo) => withDown('OK: show prices', down),
   },
-  pickerField: 'Type an underlying · Down: results · Back: close',
+  /** The picker's framed box: nothing types until OK (as Type to find, task 6b). */
+  pickerField: 'OK: type · Down: underlyings · Back: close',
   /** The picker's field with no row under it: Down goes nowhere. */
-  pickerFieldEmpty: 'Type an underlying · Back: close',
+  pickerFieldEmpty: 'OK: type · Back: close',
+  /** The TV keyboard up: Down moves among its keys and Back closes it (final review (g)). */
+  pickerTyping: 'Done: search · Back: close the keyboard',
   picker: 'OK: show its option chain · Back: close',
   pickerRetry: 'OK: try again · Back: close',
   retry: 'OK: try again · Back: return to chart',

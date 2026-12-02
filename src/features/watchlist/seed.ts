@@ -14,6 +14,8 @@
 //   dropped by a cleanup has its rows unseeded at once, so a setup that follows on the same screen
 //   (StrictMode, an Activity hidden and shown) reads them again; one that lands late unseeds
 //   nothing a later read holds.
+// - Final review: a seeded key whose quote the store let go (60 s after its last tile unmounted) and
+//   that no read holds is read again when its row mounts again.
 import { useEffect, useRef } from 'react'
 import { MultiQuotesSchema } from '~/core/http/schemas'
 import { log } from '~/core/log/logger'
@@ -99,14 +101,23 @@ export function useSeedMounted(items: readonly WatchItem[], active: boolean): vo
       movedAt.current = Number.NEGATIVE_INFINITY
       return
     }
+    // A key is seeded while the store still holds its quote or a read for it is out: the store
+    // lets a quote go 60 s after its last tile unmounts, and with no tick on subscribe (after the
+    // close) the row that comes back must be read again (final review, finding 1).
+    const needs = (set: Set<string>, k: string) => {
+      if (!set.has(k)) return true
+      if (store.get(k) !== undefined) return false
+      for (const r of reads.current) if (r.keys.includes(k)) return false
+      return true
+    }
     // nothing to read (the empty window while the lists load, or rows read already): no move
-    if (items.every((i) => seeded.current.has(quoteKey(i.exchange, i.symbol)))) return
+    if (items.every((i) => !needs(seeded.current, quoteKey(i.exchange, i.symbol)))) return
     const t = monotonicNow()
     const rested = t - movedAt.current >= SEED_REST_MS
     movedAt.current = t
     const seed = () => {
       const set = seeded.current
-      const todo = items.filter((i) => !set.has(quoteKey(i.exchange, i.symbol)))
+      const todo = items.filter((i) => needs(set, quoteKey(i.exchange, i.symbol)))
       if (todo.length === 0) return
       const keys = todo.map((i) => quoteKey(i.exchange, i.symbol))
       for (const k of keys) set.add(k)

@@ -18,7 +18,7 @@ import { LIVE_EVERY_MS, useLiveQuote } from '~/core/realtime/useLive'
 import type { WatchItem } from '~/core/watchlists/contract'
 import { Text } from '~/ui/Text'
 import { useTheme } from '~/ui/theme'
-import { focus, outline } from '~/ui/tokens'
+import { dayText, focus, outline } from '~/ui/tokens'
 import { lineOf } from '~/ui/tv/box'
 import { Focusable } from '~/ui/tv/Focusable'
 import { RANGE_BAR_HEIGHT, TILE_EDGE, TILE_PADDING, TILE_TEXT } from './layout'
@@ -44,7 +44,11 @@ export const Tile = memo(function Tile({ item, preferred, onFocus, onPress }: Pr
   // decided as it is made, never after (TvButton's rule: a flag turned on later is a requestFocus)
   const [pref] = useState(preferred)
   const id = `${item.exchange}-${item.symbol}`
+  // the edge, a mark, is trade's (3:1); the change, 16 sp text, the day text colour (4.5:1), the
+  // depth panel's for the same rise (final review (d))
   const tone = m.dir > 0 ? trade.profit : m.dir < 0 ? trade.loss : null
+  const words =
+    m.dir > 0 ? dayText[scheme].profit : m.dir < 0 ? dayText[scheme].loss : c.mutedForeground
   return (
     <Focusable
       testID={`wl-tile-${id}`}
@@ -85,7 +89,7 @@ export const Tile = memo(function Tile({ item, preferred, onFocus, onPress }: Pr
         testID={`wl-change-${id}`}
         variant="caption"
         numberOfLines={1}
-        style={[styles.change, { color: tone ?? c.mutedForeground }]}
+        style={[styles.change, { color: words }]}
       >
         {m.change}
       </Text>

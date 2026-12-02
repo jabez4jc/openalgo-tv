@@ -33,7 +33,7 @@
 import { useRouter } from 'expo-router'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BackHandler, StyleSheet, View } from 'react-native'
-import { createQuoteTicker, type QuoteTicker } from '~/core/realtime/ticker'
+import { createScreenTicker } from '~/core/realtime/ticker'
 import { LIVE_EVERY_MS } from '~/core/realtime/useLive'
 import { QuoteTickerContext } from '~/core/realtime/useQuote'
 import { useScreenActive } from '~/core/realtime/useScreenActive'
@@ -92,29 +92,6 @@ type Ask =
 
 const listId = (l: WebList) => l.id
 
-/**
- * The screen's ticker, alive while the effect that owns it is set up: `dispose` ends the ticker it
- * holds, and `revive` (the setup) makes a new one in the same place, so the hooks that schedule on
- * it keep working after a cleanup and a setup again on the same screen.
- */
-function screenTicker(everyMs: number): QuoteTicker & { revive(): void } {
-  let inner = createQuoteTicker(everyMs)
-  let gone = false
-  return {
-    schedule: (notify) => inner.schedule(notify),
-    cancel: (notify) => inner.cancel(notify),
-    dispose() {
-      gone = true
-      inner.dispose()
-    },
-    revive() {
-      if (!gone) return
-      gone = false
-      inner = createQuoteTicker(everyMs)
-    },
-  }
-}
-
 const shownOf = (view: WatchlistsView, shown: string | null): WebList | null => {
   if (view.kind !== 'lists') return null
   // the controller gives one empty list for an account with none; never a screen with no tab
@@ -148,7 +125,7 @@ export function WatchlistScreen() {
   const w = useWatchlists()
   const active = useScreenActive()
   useKeepAwake(WATCHLIST_KEEP_AWAKE_TAG, active)
-  const [ticker] = useState(() => screenTicker(LIVE_EVERY_MS))
+  const [ticker] = useState(() => createScreenTicker(LIVE_EVERY_MS))
   useEffect(() => {
     ticker.revive()
     return () => ticker.dispose()

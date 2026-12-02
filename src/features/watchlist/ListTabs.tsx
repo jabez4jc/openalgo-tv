@@ -96,6 +96,10 @@ export const ListTabs = memo(function ListTabs({
     <TVFocusGuideView
       testID="wl-tabs"
       destinations={shownTab === null ? undefined : [shownTab]}
+      // Right on the last tab (Left on the first) stays on the row: Android's search would leave by
+      // the whole screen, to a tile (final review); Up and Down stay free
+      trapFocusLeft
+      trapFocusRight
       style={styles.row}
     >
       <ScrollView

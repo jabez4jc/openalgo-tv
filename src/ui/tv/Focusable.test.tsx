@@ -216,3 +216,22 @@ test('skip takes it out of the focus engine; without it the control is focusable
   )
   expect(screen.getByTestId('g').props.focusable).not.toBe(false)
 })
+
+test('array children of the same shape keep the view and its ref steady across renders (a ticking tile; final review (l))', async () => {
+  const ref = jest.fn()
+  const at = (price: string) => (
+    <Focusable testID="f" ref={ref} onPress={() => {}}>
+      <Text>NIFTY</Text>
+      <Text>{price}</Text>
+    </Focusable>
+  )
+  const { rerender } = await render(at('100'))
+  const view = screen.getByTestId('f')
+  await rerender(at('101'))
+  await rerender(at('102'))
+  // one call with the view: an array child keyed the animated props by identity, so every render
+  // made a new node and set the ref again (null, then the view)
+  expect(ref.mock.calls.map(([v]) => v === null)).toEqual([false])
+  expect(screen.getByTestId('f')).toBe(view)
+  expect(screen.getByText('102')).toBeTruthy()
+})

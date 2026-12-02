@@ -41,7 +41,15 @@ export const ExpiryRow = memo(function ExpiryRow({
   const destinations = useMemo(() => (dest === null ? [] : [dest]), [dest])
   const now = Date.now()
   return (
-    <TVFocusGuideView testID="oc-expiries" destinations={destinations} style={styles.row}>
+    <TVFocusGuideView
+      testID="oc-expiries"
+      destinations={destinations}
+      // Right on the last expiry (Left on the first) stays on the row: Android's search would leave
+      // by the whole screen, to the header's View (final review); Up and Down stay free
+      trapFocusLeft
+      trapFocusRight
+      style={styles.row}
+    >
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}

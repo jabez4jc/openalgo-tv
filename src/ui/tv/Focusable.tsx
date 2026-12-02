@@ -26,6 +26,8 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
  * `skip` takes it out of the focus engine's moves (a control that cannot act yet, task 9a).
  * `held` keeps the ring and the grow while the focus is in something the control holds (a framed
  * field's TextInput, typing; Milestone 3, task 6b): the control still has the focus to the eye.
+ * Its children reach the animated Pressable as one Fragment, so array children (a ticking tile)
+ * keep the same animated node and ref across renders (final review (l)).
  */
 export function Focusable({
   onPress,
@@ -116,7 +118,8 @@ export function Focusable({
         },
       ]}
     >
-      {children}
+      {/* biome-ignore lint/complexity/noUselessFragments: one Fragment, never an array: the animated props key an array child by identity, so array children (a ticking tile) made a new node and set the ref again on every render (final review (l)) */}
+      <>{children}</>
     </AnimatedPressable>
   )
 }

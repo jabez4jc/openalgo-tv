@@ -33,6 +33,10 @@ export const DEPTH_COPY = {
   updated: (ms: number) => `Updated ${istTime(ms)}`,
   buy: 'Buy',
   sell: 'Sell',
+  /** The head over the levels (the owner's sketch, design 5.2): 'Qty  Bid | Ask  Qty'. */
+  qty: 'Qty',
+  bid: 'Bid',
+  ask: 'Ask',
   open: 'Open',
   high: 'High',
   low: 'Low',

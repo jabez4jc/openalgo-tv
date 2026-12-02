@@ -79,7 +79,7 @@ client: it asks for `read:market read:charts` only, never `read:account` or `wri
 | `src/core/services/connection.test.ts` | `77b8a83` | `src/core/services/connection.test.ts` | Unchanged. |
 | `src/core/realtime/handshake.ts` | `77b8a83` | `src/core/realtime/handshake.ts` | Unchanged. |
 | `src/core/realtime/handshake.test.ts` | `77b8a83` | `src/core/realtime/handshake.test.ts` | Unchanged. |
-| `src/core/realtime/protocol.ts` | `77b8a83` | `src/core/realtime/protocol.ts` | Milestone 2, task 4: the order stream's subscribe builder (`subscribeOrdersMsg`), its ack's parse case and the `orders_ack` inbound kind are removed (the TV never asks for the order stream; `scripts/no-orders.test.mjs` scans this folder). An `order_update` frame still parses, and the feed drops it. |
+| `src/core/realtime/protocol.ts` | `77b8a83` | `src/core/realtime/protocol.ts` | Milestone 2, task 4: the order stream's subscribe builder (`subscribeOrdersMsg`), its ack's parse case and the `orders_ack` inbound kind are removed (the TV never asks for the order stream; `scripts/no-orders.test.mjs` scans this folder). An `order_update` frame still parses, and the feed drops it. Milestone 3 final review: `depthRestToPatch` and `multiquoteToPatch` take `{ closed }`; closed, a 0 total, volume or OI is dropped field by field (the phone needs the same change). |
 | `src/core/realtime/protocol.test.ts` | `77b8a83` | `src/core/realtime/protocol.test.ts` | Milestone 2, task 4: the order subscribe's builder and ack cases left with that code. |
 | `src/core/realtime/types.ts` | `77b8a83` | `src/core/realtime/types.ts` | Unchanged. |
 | `src/core/chartsync/contract.ts` | `77b8a83` | `src/core/chartsync/contract.ts` | Milestone 1 kept constants and state types only. Milestone 2, task 3 made it the TV's whole contract (see that section). |
@@ -189,7 +189,7 @@ stream and holds no `read:account`.
 | `src/core/realtime/subscriptions.test.ts` | `77b8a83` | `src/core/realtime/subscriptions.test.ts` | Unchanged. |
 | `src/core/realtime/tickStore.ts` | `77b8a83` | `src/core/realtime/tickStore.ts` | Unchanged. |
 | `src/core/realtime/tickStore.test.ts` | `77b8a83` | `src/core/realtime/tickStore.test.ts` | Unchanged. |
-| `src/core/realtime/polling.ts` | `77b8a83` | `src/core/realtime/polling.ts` | Unchanged. |
+| `src/core/realtime/polling.ts` | `77b8a83` | `src/core/realtime/polling.ts` | Milestone 3 final review: the quotes and depth polls tell `multiquoteToPatch` and `depthRestToPatch` whether the symbol's market is closed (`closed`), so a 0 total, volume or OI after the close never replaces the day's value. The phone needs the same change. |
 | `src/core/realtime/polling.test.ts` | `77b8a83` | `src/core/realtime/polling.test.ts` | Unchanged. |
 | `src/core/realtime/marketHours.ts` | `77b8a83` | `src/core/realtime/marketHours.ts` | Unchanged. |
 | `src/core/realtime/marketHours.test.ts` | `77b8a83` | `src/core/realtime/marketHours.test.ts` | Unchanged. |

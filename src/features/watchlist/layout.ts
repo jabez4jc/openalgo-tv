@@ -59,23 +59,29 @@ export const DEPTH_ROWS = {
   quote: lineOf(DEPTH_PRICE_TEXT),
   /** The sentence on the left, the time of the last update on the right. */
   status: DEPTH_LINE,
-  /** The ladder's head: Buy and its total over the bids, Sell and its total over the asks. */
-  totals: DEPTH_LINE,
-  /** Buy's share of the two totals, under them. */
-  ratio: 6,
+  /** The ladder's head (the owner's sketch): 'Qty  Bid' over the bids, 'Ask  Qty' over the asks. */
+  head: DEPTH_LINE,
   /** A level: its line, with its quantity bar 1 dp in from its top and bottom. */
-  level: DEPTH_LINE + 2,
+  level: DEPTH_LINE,
+  /** Under the levels, one line: Buy and its total, the ratio bar, Sell and its total. */
+  totals: DEPTH_LINE,
+  /** The ratio bar's height, on the totals line between the two totals. */
+  ratio: 6,
   /** A row of two stats cells, each a label over its value. */
   stats: 2 * DEPTH_LINE,
   circuit: DEPTH_LINE,
 } as const
-/** Between the panel's blocks, and inside the ladder between its head, its ratio bar and levels. */
+/** Between the panel's blocks (the ladder's head, levels and totals line have none between them). */
 export const DEPTH_GAP = 2
 /** The levels; a sentence that replaces them (index, no depth, read failed) takes this place. */
 export const LEVELS_HEIGHT = DEPTH_LEVELS * DEPTH_ROWS.level
-/** The ladder: Buy and Sell with their totals, the ratio bar under them, then the levels. */
-export const LADDER_HEIGHT =
-  DEPTH_ROWS.totals + DEPTH_GAP + DEPTH_ROWS.ratio + DEPTH_GAP + LEVELS_HEIGHT
+/**
+ * The ladder, as the owner's sketch draws it (design 5.2): the head, the levels, then Buy, the
+ * ratio bar and Sell on one line under them (final review (a)).
+ */
+export const LADDER_HEIGHT = DEPTH_ROWS.head + LEVELS_HEIGHT + DEPTH_ROWS.totals
+/** The ratio bar's room on the totals line at the widest totals (the layout test checks it). */
+export const RATIO_MIN = 80
 /** Between a level's quantity and its price, at least. */
 export const DEPTH_COLUMN_GAP = spacing.xs
 /** Between the bid half and the ask half of a level: the bid price and the ask price, apart. */

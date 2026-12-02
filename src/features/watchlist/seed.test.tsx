@@ -61,7 +61,18 @@ async function setup(first: WatchItem[], active = true, strict = false) {
         o?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
       }),
   }
-  const store = { seed: (key: string) => seeded.push(key) }
+  // what the tick store holds: a seed's quote, until `evict` lets it go (a tile gone 60 s)
+  const held = new Set<string>()
+  const store = {
+    seed: (key: string) => {
+      seeded.push(key)
+      held.add(key)
+    },
+    get: (key: string) => (held.has(key) ? {} : undefined),
+  }
+  const evict = (keys: string[]) => {
+    for (const k of keys) held.delete(k)
+  }
   const services = { api, store } as unknown as Services
   const wrapper = ({ children }: { children: ReactNode }) => (
     <ServicesProvider value={services}>{children}</ServicesProvider>
@@ -80,14 +91,14 @@ async function setup(first: WatchItem[], active = true, strict = false) {
     )
     const r = await render(tree(first, active))
     const show = (items: WatchItem[], on = true) => r.rerender(tree(items, on))
-    return { unmount: r.unmount, calls, seeded, pass, show }
+    return { unmount: r.unmount, calls, seeded, pass, show, evict }
   }
   const h = await renderHook(
     ({ items, on }: { items: WatchItem[]; on: boolean }) => useSeedMounted(items, on),
     { initialProps: { items: first, on: active }, wrapper },
   )
   const show = (items: WatchItem[], on = true) => h.rerender({ items, on })
-  return { ...h, calls, seeded, pass, show }
+  return { ...h, calls, seeded, pass, show, evict }
 }
 
 test('the first rows read at once; moves under 200 ms apart wait for the rest and read once, for the rows the window rests on; a move after a rest reads at once', async () => {
@@ -194,4 +205,38 @@ test('a cleanup and a setup again on the same screen (StrictMode, or a hidden an
   await s.show(rows(1, 5))
   await s.pass(1_000)
   expect(s.calls.at(-1)?.keys).toEqual(keysOf(row(4)))
+})
+
+// The tick store lets a key's quote go 60 s after its last tile unmounts. With the feed live and no
+// tick on subscribe (18:00 IST, a quiet symbol), a row that comes back must be read again, or its
+// tiles show '--' (final review, finding 1).
+test('rows that come back after the store let their quotes go are read again, once; rows whose quotes it still holds are not', async () => {
+  const s = await setup(rows(0, 4))
+  s.calls[0]?.answer()
+  await s.pass(1_000)
+  // the focus goes to row 6: rows 3 to 7 mount, rows 0 to 2 go
+  await s.show(rows(3, 8))
+  expect(s.calls).toHaveLength(2)
+  expect(s.calls[1]?.keys).toEqual(keysOf(rows(4, 8)))
+  s.calls[1]?.answer()
+  await s.pass(61_000)
+  // the store let rows 0 to 2 go (their tiles were gone for 60 s)
+  s.evict(keysOf(rows(0, 3)))
+  // back to row 0: exactly one read, for the rows whose quotes went
+  await s.show(rows(0, 4))
+  expect(s.calls).toHaveLength(3)
+  expect(s.calls[2]?.keys).toEqual(keysOf(rows(0, 3)))
+  s.calls[2]?.answer()
+  await s.pass(1_000)
+  expect(s.seeded.filter((k) => k === 'NSE:S000')).toHaveLength(2)
+  // a read still out is not sent again by a move that keeps its rows
+  s.evict(keysOf(row(0)))
+  await s.show(rows(3, 8))
+  await s.pass(1_000)
+  await s.show(rows(0, 4))
+  expect(s.calls).toHaveLength(4)
+  expect(s.calls[3]?.keys).toEqual(keysOf(row(0)))
+  await s.show(rows(0, 5))
+  await s.pass(1_000)
+  expect(s.calls).toHaveLength(4)
 })

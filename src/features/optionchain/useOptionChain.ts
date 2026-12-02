@@ -27,6 +27,8 @@
 // once the shown expiry's cut-off has passed; a list without the shown expiry replaces it only once
 // that cut-off has passed (the server's day change), whether or not its chain still reads. The
 // trader's own Try again takes a list that has expiries as the server gives it.
+// Final review (k): a list held back for dropping the shown expiry shows once that expiry's chain
+// has failed 3 reads in a row, so a chain that no longer reads is not polled and failing for days.
 //
 // Written for the TV: it stands for the phone's hooks/useOptionChain.ts, hooks/useChainFeed.ts and
 // market/options/data.ts (openalgo-mobile 77b8a83), which read through TanStack Query.
@@ -117,6 +119,10 @@ type ChainReads = {
   out: Map<string, number>
   /** The key whose refresh is failing: its first failure and its recovery are logged, once. */
   failing: { key: string | null }
+  /** The key whose reads fail, and how many in a row (final review (k)). */
+  fails: { key: string | null; n: number }
+  /** Hears each failed read of `key`, with the number in a row. */
+  failedInRow: (key: string, n: number) => void
 }
 
 /**
@@ -153,6 +159,7 @@ async function readChain(
       d.failing.key = null
       log.info(TAG, 'chain refresh recovered')
     }
+    if (d.fails.key === key) d.fails.n = 0
     d.set({ key, value: { kind: 'ready', chain, at: Date.now(), refreshFailedAt: null } })
   } catch (e) {
     if (!current() || n < d.seq.shown || isAbort(e)) return
@@ -170,6 +177,12 @@ async function readChain(
         ? { key, value: { ...p.value, refreshFailedAt: at } }
         : { key, value: { kind: 'failed', message: messageOf(e) } },
     )
+    if (d.fails.key === key) d.fails.n += 1
+    else {
+      d.fails.key = key
+      d.fails.n = 1
+    }
+    d.failedInRow(key, d.fails.n)
   } finally {
     const left = (d.out.get(key) ?? 1) - 1
     if (left > 0) d.out.set(key, left)
@@ -198,6 +211,9 @@ function heldBack(
   return until !== null && until > now
 }
 
+/** Failed chain reads in a row after which an expiry the latest list dropped is let go. */
+export const DROPPED_EXPIRY_FAILS = 3
+
 /**
  * The chain of `target` at the expiry `asked` (DD-MMM-YY or DDMMMYY; null for the nearest). The
  * expiries are read per underlying and again whenever the list goes stale while the screen is
@@ -224,6 +240,26 @@ export function useOptionChain(target: ChainTarget, asked: string | null): Optio
   const onScreen = useRef<{ expiry: string | null }>({ expiry: null })
   /** The next read of the list is the trader's Try again. */
   const byTrader = useRef(false)
+  /**
+   * The latest list held back because it drops the expiry shown while that is still to come: it
+   * shows once the shown expiry's chain has failed DROPPED_EXPIRY_FAILS reads in a row (final
+   * review (k)).
+   */
+  const dropped = useRef<{ key: string; list: string[] } | null>(null)
+  /** The shown chain's failed reads in a row, as readChain counts them. */
+  const fails = useRef<{ key: string | null; n: number }>({ key: null, n: 0 }).current
+  const letDroppedGo = useCallback(() => {
+    const d = dropped.current
+    if (d === null) return
+    dropped.current = null
+    fails.key = null
+    fails.n = 0
+    setEx({
+      key: d.key,
+      value: { kind: 'ready', list: d.list },
+      staleAt: expiriesStaleAt(d.list, Date.now()),
+    })
+  }, [fails])
   // biome-ignore lint/correctness/useExhaustiveDependencies: `expiryReads` is a read again
   useEffect(() => {
     let current = true
@@ -246,9 +282,19 @@ export function useOptionChain(target: ChainTarget, asked: string | null): Optio
           heldBack(list, shown.expiry, optionsExchange, now, asked)
         ) {
           // the server's morning rebuild: the list on screen stays, and is read again soon
+          if (list.length > 0) {
+            // ... unless the shown expiry's chain already fails: then the nearest listed one
+            dropped.current = { key, list }
+            const code = toDdmmmyy(shown.expiry)
+            if (fails.key === `${key}:${code}` && fails.n >= DROPPED_EXPIRY_FAILS) {
+              letDroppedGo()
+              return
+            }
+          }
           setEx({ key, value: kept, staleAt: now + EXPIRY_EMPTY_RECHECK_MS })
           return
         }
+        dropped.current = null
         const staleAt = expiriesStaleAt(list, now)
         setEx((was) =>
           was?.key === key && was.value.kind === 'ready' && sameList(was.value.list, list)
@@ -315,8 +361,23 @@ export function useOptionChain(target: ChainTarget, asked: string | null): Optio
   const out = useRef(new Map<string, number>()).current
   const failing = useRef<{ key: string | null }>({ key: null }).current
   const reads = useMemo<ChainReads>(
-    () => ({ api: s.api, set: setCh, shown: () => held.current, seq, out, failing }),
-    [s, seq, out, failing],
+    () => ({
+      api: s.api,
+      set: setCh,
+      shown: () => held.current,
+      seq,
+      out,
+      failing,
+      fails,
+      failedInRow: (key, n) => {
+        const d = dropped.current
+        if (n < DROPPED_EXPIRY_FAILS || d === null || !key.startsWith(`${d.key}:`)) return
+        const code = key.slice(d.key.length + 1)
+        if (d.list.some((e) => toDdmmmyy(e) === code)) return
+        letDroppedGo()
+      },
+    }),
+    [s, seq, out, failing, fails, letDroppedGo],
   )
   /** The key shown now, and the mount: a reply lands while its key shows on a mounted screen. */
   const keyNow = useRef(chainKey)

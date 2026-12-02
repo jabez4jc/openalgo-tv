@@ -72,3 +72,27 @@ export function createQuoteTicker(everyMs: number, now: () => number = monotonic
     },
   }
 }
+
+/**
+ * A screen's ticker, alive while the effect that owns it is set up: `dispose` ends the ticker it
+ * holds, and `revive` (the setup) makes a new one in the same place, so the hooks that schedule on
+ * it keep working after a cleanup and a setup again on the same screen (StrictMode, an Activity
+ * hidden and shown). The watchlist's and the option chain's (final review: one per screen).
+ */
+export function createScreenTicker(everyMs: number): QuoteTicker & { revive(): void } {
+  let inner = createQuoteTicker(everyMs)
+  let gone = false
+  return {
+    schedule: (notify) => inner.schedule(notify),
+    cancel: (notify) => inner.cancel(notify),
+    dispose() {
+      gone = true
+      inner.dispose()
+    },
+    revive() {
+      if (!gone) return
+      gone = false
+      inner = createQuoteTicker(everyMs)
+    },
+  }
+}

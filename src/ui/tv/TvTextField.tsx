@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { StyleSheet, TextInput, type TextInputInstance, View } from 'react-native'
 import { Text } from '../Text'
 import { useTheme } from '../theme'
@@ -32,6 +32,11 @@ import { Focusable } from './Focusable'
  * gives the focus to the first focusable on screen (View.clearFocus), which is outside a panel such
  * as the pane menu. So Done also makes the box again (a new key) as the preferred view, which takes
  * the focus back as it is made (task 11c fix round 1, findings 2 and 3).
+ * OK holds the ring and the grow across the hand-off: the box's blur comes before the TextInput's
+ * focus, so the box would shrink and show its edge for a moment (final review (f)). `onTyping`
+ * tells the caller when a framed field's TextInput has the focus, which is when the TV keyboard is
+ * up: Down moves among its keys and Back closes it, so the screen's hint says so (final review
+ * (g)). A plain field's TextInput takes the D-pad focus itself, so it reports nothing.
  */
 export function TvTextField({
   value,
@@ -43,6 +48,7 @@ export function TvTextField({
   capitals = false,
   framed = false,
   onFocus,
+  onTyping,
 }: {
   value: string
   onChangeText: (text: string) => void
@@ -58,6 +64,8 @@ export function TvTextField({
   /** The box takes the focus, and OK in it types (task 11c). */
   framed?: boolean
   onFocus?: () => void
+  /** A framed field's TextInput took (true) or let go of (false) the focus: the TV keyboard. */
+  onTyping?: (typing: boolean) => void
 }) {
   const t = useTheme()
   /** The TextInput has the focus: what the remote does types. */
@@ -67,7 +75,25 @@ export function TvTextField({
   const [pref] = useState(preferred)
   /** A framed box made again by Done, as the preferred view, this many times. */
   const [again, setAgain] = useState(0)
+  /** OK pressed in the box: the focus is on its way to the TextInput (the box blurs first). */
+  const [handing, setHanding] = useState(false)
   const input = useRef<TextInputInstance>(null)
+  const typed = useRef(onTyping)
+  typed.current = onTyping
+  const said = useRef(false)
+  const sayTyping = (now: boolean) => {
+    setTyping(now)
+    if (now) setHanding(false)
+    if (!framed || said.current === now) return
+    said.current = now
+    typed.current?.(now)
+  }
+  // a hand-off the TextInput never took (the keyboard did not open) lets go of the hold
+  useEffect(() => {
+    if (!handing) return
+    const t = setTimeout(() => setHanding(false), HAND_OFF_MS)
+    return () => clearTimeout(t)
+  }, [handing])
   const field = (
     <TextInput
       ref={input}
@@ -80,17 +106,17 @@ export function TvTextField({
           ? () => {
               onSubmit()
               // Done's blur reaches a TextInput that is made again with its box: it may never come
-              setTyping(false)
+              sayTyping(false)
               setAgain((n) => n + 1)
             }
           : onSubmit
       }
       submitBehavior={framed ? 'blurAndSubmit' : undefined}
       onFocus={() => {
-        setTyping(true)
+        sayTyping(true)
         onFocus?.()
       }}
-      onBlur={() => setTyping(false)}
+      onBlur={() => sayTyping(false)}
       // a framed field's box is the preferred view; a plain field's TextInput ignores the flag on
       // Android TV (see above)
       hasTVPreferredFocus={framed ? undefined : preferred}
@@ -123,17 +149,22 @@ export function TvTextField({
           testID={testID}
           // made again by Done: preferred as it is made, so it takes the focus back
           preferred={again > 0 || pref}
-          // typing, the field still has the focus: the ring and the grow stay on the box
-          held={typing}
+          // typing, or OK handing the focus to the TextInput, the field still has the focus: the
+          // ring and the grow stay on the box
+          held={typing || handing}
           onFocus={() => {
             setBoxed(true)
+            setHanding(false)
             onFocus?.()
           }}
           onBlur={() => setBoxed(false)}
-          onPress={() => input.current?.focus()}
+          onPress={() => {
+            setHanding(true)
+            input.current?.focus()
+          }}
           style={{ backgroundColor: t.c.card }}
         >
-          {boxed || typing ? null : (
+          {boxed || typing || handing ? null : (
             <View
               testID={`${testID}-edge`}
               pointerEvents="none"
@@ -148,6 +179,9 @@ export function TvTextField({
     </View>
   )
 }
+
+/** How long OK's hand-off holds the box's ring if the TextInput never takes the focus. */
+const HAND_OFF_MS = 1000
 
 const styles = StyleSheet.create({
   label: { marginBottom: spacing.xs },

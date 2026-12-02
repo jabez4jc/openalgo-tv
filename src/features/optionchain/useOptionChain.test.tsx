@@ -856,18 +856,14 @@ describe('a re-read never replaces a good list with an empty one, nor before the
     expect(h.result.current.expiry).toBe('09-DEC-26')
   })
 
-  test('a re-read without the shown expiry while it is still to come keeps the list even while its chain fails; once its cut-off passes, the list without it shows', async () => {
-    expectLog('info', /\[optionchain\] chain refresh failed: Server$/)
+  test('a re-read without the shown expiry while it is still to come keeps the list while its chain still reads; once its cut-off passes, the list without it shows', async () => {
     const h = await setup()
     await settle()
     expect(h.result.current.expiry).toBe('02-DEC-26')
     const first = h.result.current.expiries
-    // the server's rebuild: the shown expiry's chain no longer reads, and the list leaves it out
-    h.server.o.gone = ['02DEC26']
+    // the server's rebuild: the list leaves the shown expiry out, and its chain still reads
     h.server.expiries.NIFTY = ['09-DEC-26', '30-DEC-26']
-    await advance(30_000)
-    expect(shown(h.result.current).refreshFailedAt).toBe(NOW + 30_000)
-    await advance(EXPIRY_FRESH_MS - 30_000)
+    await advance(EXPIRY_FRESH_MS)
     await settle()
     expect(h.server.of('expiry')).toHaveLength(2)
     expect(h.result.current.expiries).toBe(first)
@@ -880,6 +876,32 @@ describe('a re-read never replaces a good list with an empty one, nor before the
     // 02 Dec 15:31 IST, a minute past its cut-off: the next re-read's list shows
     jest.setSystemTime(Date.UTC(2026, 11, 2, 10, 1))
     await advance(EXPIRY_EMPTY_RECHECK_MS)
+    await settle()
+    expect(h.result.current.expiries).toEqual({ kind: 'ready', list: ['09-DEC-26', '30-DEC-26'] })
+    expect(h.result.current.expiry).toBe('09-DEC-26')
+  })
+
+  // A kept expiry whose chain keeps failing would poll and say 'Couldn't refresh' for days: after
+  // 3 failed reads in a row of an expiry the latest list no longer has, the nearest listed one
+  // shows (final review (k)).
+  test('a dropped expiry still to come whose chain fails 3 reads in a row gives way to the nearest listed one', async () => {
+    expectLog('info', /\[optionchain\] chain refresh failed: Server$/)
+    const h = await setup()
+    await settle()
+    const first = h.result.current.expiries
+    h.server.expiries.NIFTY = ['09-DEC-26', '30-DEC-26']
+    await advance(EXPIRY_FRESH_MS)
+    await settle()
+    expect(h.result.current.expiries).toBe(first)
+    // its chain stops reading: two failures keep it
+    h.server.o.gone = ['02DEC26']
+    await advance(30_000)
+    await advance(30_000)
+    await settle()
+    expect(shown(h.result.current).refreshFailedAt).not.toBeNull()
+    expect(h.result.current.expiry).toBe('02-DEC-26')
+    // the third in a row lets it go: the latest list, and its nearest expiry
+    await advance(30_000)
     await settle()
     expect(h.result.current.expiries).toEqual({ kind: 'ready', list: ['09-DEC-26', '30-DEC-26'] })
     expect(h.result.current.expiry).toBe('09-DEC-26')

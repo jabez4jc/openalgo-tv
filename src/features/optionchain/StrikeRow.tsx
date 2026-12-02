@@ -175,54 +175,71 @@ const Half = memo(function Half({
       restBorderColor="transparent"
       style={[styles.half, { backgroundColor: itm ? ladder[scheme].itm : c.card }]}
     >
-      <LegCells id={id} leg={shown} side={side} view={view} />
+      <LegCells id={id} leg={shown} shows={showsOf(shown, view)} side={side} view={view} />
     </Focusable>
   )
 })
 
 /**
+ * The values a leg's cells show in `view`, as one string: the cells render again only when it
+ * changes. `mergeLeg` makes a new leg each tick, and in the Greeks view a tick changes the LTP,
+ * which no cell shows (final review (m)).
+ */
+function showsOf(leg: ChainLeg, view: LadderView): string {
+  return view === 'greeks'
+    ? `${leg.vega}|${leg.theta}|${leg.gamma}|${leg.delta}`
+    : `${leg.oi}|${leg.implied_volatility}|${leg.ltp}|${leg.prev_close}|${leg.ltpMissing}`
+}
+
+/**
  * A half's four cells in `view`, outer to inner on the call's side and mirrored on the put's: one
  * element under the focusable half, never an array (see the header). A change reads in the
- * ladder's rise or fall shade, the rest in the card's words.
+ * ladder's rise or fall shade, the rest in the card's words. Memo'd on the values it shows
+ * (`shows`), not the leg object.
  */
-const LegCells = memo(function LegCells({
-  id,
-  leg,
-  side,
-  view,
-}: {
-  id: string
-  leg: ChainLeg
-  side: Side
-  view: LadderView
-}) {
-  const { c, scheme } = useTheme()
-  const tone = ladder[scheme]
-  const cells = legCells(leg, view)
-  const ordered = side === 'ce' ? cells : [...cells].reverse()
-  const widths = side === 'ce' ? OUTER_TO_INNER : INNER_TO_OUTER
-  return (
-    <>
-      {ordered.map((cell, i) => (
-        <Text
-          key={cell.key}
-          testID={`${id}-${cell.key}`}
-          numberOfLines={1}
-          style={[
-            styles.cell,
-            {
-              width: widths[i],
-              textAlign: side === 'ce' ? 'right' : 'left',
-              color: cell.dir > 0 ? tone.profit : cell.dir < 0 ? tone.loss : c.cardForeground,
-            },
-          ]}
-        >
-          {cell.text}
-        </Text>
-      ))}
-    </>
-  )
-})
+const LegCells = memo(
+  function LegCells({
+    id,
+    leg,
+    side,
+    view,
+  }: {
+    id: string
+    leg: ChainLeg
+    /** `showsOf(leg, view)`: what the cells show; the memo compares it in place of `leg`. */
+    shows: string
+    side: Side
+    view: LadderView
+  }) {
+    const { c, scheme } = useTheme()
+    const tone = ladder[scheme]
+    const cells = legCells(leg, view)
+    const ordered = side === 'ce' ? cells : [...cells].reverse()
+    const widths = side === 'ce' ? OUTER_TO_INNER : INNER_TO_OUTER
+    return (
+      <>
+        {ordered.map((cell, i) => (
+          <Text
+            key={cell.key}
+            testID={`${id}-${cell.key}`}
+            numberOfLines={1}
+            style={[
+              styles.cell,
+              {
+                width: widths[i],
+                textAlign: side === 'ce' ? 'right' : 'left',
+                color: cell.dir > 0 ? tone.profit : cell.dir < 0 ? tone.loss : c.cardForeground,
+              },
+            ]}
+          >
+            {cell.text}
+          </Text>
+        ))}
+      </>
+    )
+  },
+  (a, b) => a.shows === b.shows && a.id === b.id && a.side === b.side && a.view === b.view,
+)
 
 /** The spot's own row between the strikes around it: the chain's last read of the underlying. */
 export function SpotRow({ words }: { words: string }) {

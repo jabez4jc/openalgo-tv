@@ -5,7 +5,7 @@
 // Milestone 3, task 6: the fullest depth panel fits the panel's inside. Task 6b: with the live price
 // and the change under the header, the two prices of a level 16 dp apart, and the widest quantity
 // the ladder can show, computed.
-import { fmtPct, fmtPrice, fmtQty, fmtSigned } from '~/ui/format'
+import { fmtPct, fmtPrice, fmtSigned } from '~/ui/format'
 import { focus, spacing, type } from '~/ui/tokens'
 import { CONTENT, lineOf } from '~/ui/tv/box'
 import { windowInset } from '~/ui/tv/WindowedRows'
@@ -25,6 +25,7 @@ import {
   PANEL_GAP,
   QUOTE_GAP,
   RANGE_BAR_HEIGHT,
+  RATIO_MIN,
   STATS_GAP,
   STATS_ROWS,
   statsCell,
@@ -196,13 +197,27 @@ test('the fullest panel fits', () => {
     width,
   )
 
-  // the ladder's head: Buy and its total over the bids, Sell and its total over the asks
-  const most = fmtQty(123_456_789)
-  expect(most).toBe('12,34,56,789')
-  const buy = `${DEPTH_COPY.buy} ${most}`
-  const sell = `${DEPTH_COPY.sell} ${most}`
-  expect([buy, sell]).toEqual(['Buy 12,34,56,789', 'Sell 12,34,56,789'])
-  fits(`${buy} | ${sell}`, textWidth(buy, size) + TOTALS_GAP + textWidth(sell, size), width)
+  // under the levels (the owner's sketch, design 5.2): 'Buy <total> [ratio bar] Sell <total>' on
+  // one line, the totals in the levels' short units, so the bar keeps room at the fullest
+  const most = levelQty(123_456_789)
+  expect(most).toBe('12Cr')
+  const fullest = allLevelQuantities().reduce((a, b) =>
+    textWidth(b, size) > textWidth(a, size) ? b : a,
+  )
+  const buy = `${DEPTH_COPY.buy} ${fullest}`
+  const sell = `${DEPTH_COPY.sell} ${fullest}`
+  expect(RATIO_MIN).toBeGreaterThanOrEqual(80)
+  fits(
+    `${buy} [ratio] ${sell}`,
+    textWidth(buy, size) + TOTALS_GAP + RATIO_MIN + TOTALS_GAP + textWidth(sell, size),
+    width,
+  )
+  // the head over the levels: 'Qty  Bid' over the bids, 'Ask  Qty' over the asks
+  fits(
+    `head half: ${DEPTH_COPY.qty} ${DEPTH_COPY.bid}`,
+    textWidth(DEPTH_COPY.qty, size) + DEPTH_COLUMN_GAP + textWidth(DEPTH_COPY.bid, size),
+    depthHalf(width),
+  )
 
   // a level row: the bid half (quantity, then price) and the ask half (price, then quantity), at
   // least 16 dp apart in the middle, so the two prices never read as one run of digits from 3 m
@@ -233,17 +248,18 @@ test('the fullest panel fits', () => {
   fits(circuit, textWidth(circuit, size), width)
 
   // the lines' heights, top to bottom, 2 dp between the blocks: the header, the price and change,
-  // the status line, the ladder (Buy and Sell over the ratio bar, then 5 levels), three rows of
-  // stats, the circuit
+  // the status line, the ladder (the head, 5 levels, then Buy, the ratio bar and Sell on one
+  // line, with no gaps inside it), three rows of stats, the circuit
   const line = lineOf(size)
   expect(DEPTH_ROWS.header).toBe(line)
   expect(DEPTH_ROWS.quote).toBe(lineOf(DEPTH_PRICE_TEXT))
-  expect(DEPTH_ROWS.level).toBeGreaterThanOrEqual(line)
+  expect(DEPTH_ROWS.head).toBe(line)
+  expect(DEPTH_ROWS.level).toBe(line)
+  expect(DEPTH_ROWS.totals).toBe(line)
+  expect(DEPTH_ROWS.ratio).toBeLessThan(line)
   expect(DEPTH_LEVELS).toBe(5)
   expect(LEVELS_HEIGHT).toBe(DEPTH_LEVELS * DEPTH_ROWS.level)
-  expect(LADDER_HEIGHT).toBe(
-    DEPTH_ROWS.totals + DEPTH_GAP + DEPTH_ROWS.ratio + DEPTH_GAP + LEVELS_HEIGHT,
-  )
+  expect(LADDER_HEIGHT).toBe(DEPTH_ROWS.head + LEVELS_HEIGHT + DEPTH_ROWS.totals)
   expect(STATS_ROWS).toBe(3)
   const blocks = [
     DEPTH_ROWS.header,

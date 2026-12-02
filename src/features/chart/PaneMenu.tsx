@@ -262,6 +262,8 @@ export function PaneMenu({
   /** Add indicator's field: what is typed, and whether it has the focus (task 11b). */
   const [find, setFind] = useState('')
   const [onFind, setOnFind] = useState(false)
+  /** Type to find's TV keyboard is up (final review (g)). */
+  const [findTyping, setFindTyping] = useState(false)
   /** The row of a list that has the focus, by id, for Page Up and Page Down. */
   const listRow = useRef<string | null>(null)
   /** Page Up and Page Down made the panel's rows again this many times. */
@@ -289,6 +291,7 @@ export function PaneMenu({
     }
     if (gone?.kind === 'add') setFind('')
     setOnFind(false)
+    setFindTyping(false)
     listRow.current = null
     stackRef.current = s.slice(0, -1)
     setStack(stackRef.current)
@@ -318,6 +321,7 @@ export function PaneMenu({
     setRow(null)
     if (next.kind === 'add') setFind('')
     setOnFind(false)
+    setFindTyping(false)
     listRow.current = null
   }
 
@@ -450,11 +454,13 @@ export function PaneMenu({
           .sort((a, b) => a.name.localeCompare(b.name))
   const hint =
     panel.kind === 'add' && onFind
-      ? words === ''
-        ? HINT_COPY.findGroups
-        : found.length > 0
-          ? HINT_COPY.find
-          : HINT_COPY.findEmpty
+      ? findTyping
+        ? HINT_COPY.findTyping
+        : words === ''
+          ? HINT_COPY.findGroups
+          : found.length > 0
+            ? HINT_COPY.find
+            : HINT_COPY.findEmpty
       : panel.kind === 'root'
         ? HINT_COPY.menu
         : panel.kind !== 'settings'
@@ -700,6 +706,7 @@ export function PaneMenu({
   const onListRow = (id: string) => {
     listRow.current = id
     setOnFind(false)
+    setFindTyping(false)
   }
 
   return (
@@ -762,6 +769,7 @@ export function PaneMenu({
                       listRow.current = null
                       setOnFind(true)
                     }}
+                    onTyping={setFindTyping}
                     onChangeText={setFind}
                     // Done: the field gives the focus back to its box (TvTextField's framed)
                     onSubmit={() => {}}

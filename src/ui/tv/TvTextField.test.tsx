@@ -284,3 +284,63 @@ describe.each(['dark', 'light'] as const)('framed, %s', (scheme) => {
     }
   })
 })
+
+test('framed: OK holds the ring and the grow across the box-to-keyboard hand-off: no dip, no edge, between the box blur and the TextInput focus (final review (f))', async () => {
+  const grows = jest.spyOn(Animated, 'timing')
+  try {
+    await render(
+      <ThemeProvider>
+        <TvTextField
+          testID="find"
+          label="L"
+          value=""
+          framed
+          onChangeText={() => {}}
+          onSubmit={() => {}}
+        />
+      </ThemeProvider>,
+    )
+    await fireEvent(screen.getByTestId('find'), 'focus')
+    // OK: the box's blur comes before the TextInput's focus
+    await fireEvent.press(screen.getByTestId('find'))
+    await fireEvent(screen.getByTestId('find'), 'blur')
+    expect(flat(screen.getByTestId('find')).borderColor).toBe(tokens.dark.primary)
+    expect(screen.queryByTestId('find-edge')).toBeNull()
+    await fireEvent(screen.getByTestId('find-input'), 'focus')
+    expect(flat(screen.getByTestId('find')).borderColor).toBe(tokens.dark.primary)
+    // one grow, never a shrink and a grow again
+    expect(grows.mock.calls.map(([, to]) => to.toValue)).toEqual([focus.scale])
+  } finally {
+    grows.mockRestore()
+  }
+})
+
+test('framed: onTyping tells the caller when the TV keyboard types (a true hint while typing; final review (g))', async () => {
+  const onTyping = jest.fn()
+  await render(
+    <TvTextField
+      testID="find"
+      label="L"
+      value=""
+      framed
+      onTyping={onTyping}
+      onChangeText={() => {}}
+      onSubmit={() => {}}
+    />,
+  )
+  await fireEvent(screen.getByTestId('find'), 'focus')
+  expect(onTyping).not.toHaveBeenCalledWith(true)
+  await fireEvent.press(screen.getByTestId('find'))
+  await fireEvent(screen.getByTestId('find'), 'blur')
+  await fireEvent(screen.getByTestId('find-input'), 'focus')
+  expect(onTyping).toHaveBeenLastCalledWith(true)
+  // Done closes the keyboard
+  await fireEvent(screen.getByTestId('find-input'), 'submitEditing')
+  expect(onTyping).toHaveBeenLastCalledWith(false)
+  // OK again, then Back closes the keyboard (the TextInput's blur)
+  await fireEvent.press(screen.getByTestId('find'))
+  await fireEvent(screen.getByTestId('find-input'), 'focus')
+  expect(onTyping).toHaveBeenLastCalledWith(true)
+  await fireEvent(screen.getByTestId('find-input'), 'blur')
+  expect(onTyping).toHaveBeenLastCalledWith(false)
+})

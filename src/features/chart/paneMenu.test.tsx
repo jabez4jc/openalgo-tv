@@ -1164,6 +1164,13 @@ test('words that find nothing say so, and the groups come back once the field is
   expect(text('pane-menu-find-none')).toBe('No indicators match zzz')
   expect(lastHint()).toBe(HINT_COPY.findEmpty)
   expect(HINT_COPY.findEmpty).toBe('OK: type · Back: go back')
+  // the TV keyboard up: Down moves among its keys and Back closes it, so the hint says so
+  // (final review (g)); it closes: the box's hint again
+  await fireEvent(screen.getByTestId('pane-menu-find-input'), 'focus')
+  expect(lastHint()).toBe(HINT_COPY.findTyping)
+  expect(HINT_COPY.findTyping).toBe('Back: close the keyboard')
+  await fireEvent(screen.getByTestId('pane-menu-find-input'), 'blur')
+  expect(lastHint()).toBe(HINT_COPY.findEmpty)
   await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), '')
   await flush()
   expect(items('pane-menu-category-')).toHaveLength(4)
@@ -1338,10 +1345,11 @@ test('OK on Type to find opens the TV keyboard: the box gives the focus to its T
   await fireEvent(screen.getByTestId('pane-menu-find'), 'blur')
   await focus('pane-menu-find-input')
   expect(look('pane-menu-find').borderColor).toBe(ringColour)
-  expect(lastHint()).toBe(HINT_COPY.findGroups)
+  // the TV keyboard is up: Down moves among its keys, Back closes it (final review (g))
+  expect(lastHint()).toBe(HINT_COPY.findTyping)
   await type('super')
   expect(items('pane-menu-study-')).toEqual(['pane-menu-study-supertrend'])
-  expect(lastHint()).toBe(HINT_COPY.find)
+  expect(lastHint()).toBe(HINT_COPY.findTyping)
   // only the box, made as the preferred one as the panel opened; no row the words made
   expect(takesFocus()).toEqual(['pane-menu-find'])
   await type('trend')
@@ -1438,7 +1446,7 @@ test("Done on the TV keyboard closes it and gives the focus back to Type to find
   await focus('pane-menu-find-input')
   await type('super')
   expect(items('pane-menu-study-')).toEqual(['pane-menu-study-supertrend'])
-  expect(lastHint()).toBe(HINT_COPY.find)
+  expect(lastHint()).toBe(HINT_COPY.findTyping)
   // Done: the field blurs as it submits (the TV keyboard closes) ...
   expect(screen.getByTestId('pane-menu-find-input').props.submitBehavior).toBe('blurAndSubmit')
   await fireEvent(screen.getByTestId('pane-menu-find-input'), 'submitEditing')

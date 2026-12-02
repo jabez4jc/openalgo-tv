@@ -190,16 +190,20 @@ chart does not show it.
   - A repeated `EXCHANGE:SYMBOL` within a list is shown once, the first time.
   - When rows mount, one batched `multiquotes` read seeds the newly mounted tiles (the phone's snapshot), so a price
     shows before the first tick and after the close. A newer tick wins. The seeded set starts again each time the
-    screen comes to the front.
+    screen comes to the front. A key counts as seeded only while the tick store still holds its quote or a read for
+    it is out: the store lets a quote go 60 s after its last tile unmounts, and a row that comes back after that is
+    read again (final review: after the close no tick would fill it).
 - **Depth panel.**
   - The panel switches 300 ms after the focus stops. It is not focusable.
-  - Inside its 8 dp padding, top to bottom: the header (the name and contract, `type.caption` bold), the live price
-    (`type.body` bold) with the day's change and its percentage beside it, as the tile words them, the status line
-    (the sentence on the left, `Updated 10:42:13` on the right), the ladder (Buy and Sell with the day's totals over
-    the ratio bar, then 5 level rows), the stats as three rows of two label-over-value cells (Open, High, Low, Prev
-    close, Volume, ATP), and the circuit line, with 2 dp between blocks. All at `type.caption` but the price. When a
-    sentence replaces the levels (index, no depth, read failed), it takes up to two lines. (Task 6b: the price row
-    needed the room of the old Qty, Bid and Ask head; Buy and Sell over the sides say the same in plain words.)
+  - Inside its 8 dp padding, top to bottom, in the sketch's order: the header (the name and contract, `type.caption`
+    bold), the live price (`type.body` bold) with the day's change and its percentage beside it, as the tile words
+    them (the change gives way with an ellipsis at the fullest; the price keeps its width), the status line (the
+    sentence on the left, `Updated 10:42:13` on the right), the level head (`Qty  Bid | Ask  Qty`), 5 level rows, the
+    totals with the ratio bar on one line under them (`Buy 1.2L [ratio bar] Sell 90K`, the totals in the levels'
+    units), the stats as three rows of two label-over-value cells (Open, High, Low, Prev close, Volume, ATP), and the
+    circuit line, with 2 dp between blocks and none inside the ladder (its head, levels and totals line are one line
+    each). All at `type.caption` but the price. When a sentence replaces the levels (index, no depth, read failed),
+    it takes up to two lines; an index has no head or totals, and its sentence takes the ladder's place.
   - A level row is two halves 16 dp apart, so the bid and ask prices never read as one run of digits from 3 m: the
     bid's quantity at its outer edge and its price at the middle, the ask's the other way round. A level's quantity
     is exact below 1,000, else two figures and the Indian unit (`1.2K`, `46K`, `1.2L`, `13L`, `1.5Cr`), carried to
@@ -225,7 +229,12 @@ chart does not show it.
     on the dark card as 16 sp text); the change is `dayText`, the day's colour at 4.5:1 or more (light's rise is the
     palette's green-700).
   - Totals of 0 on both sides from a REST depth read or a poll are not sent, as a 0 price is not (some brokers answer
-    all zeros after the close): the day's last totals stay. One side at 0 is an answer (a stock locked at a circuit).
+    all zeros after the close): the day's last totals stay. In session one side at 0 is an answer (a stock locked at a
+    circuit). While the symbol's market is closed, a 0 total, volume or OI from a depth read, a depth poll or a quotes
+    poll is dropped field by field, so one side's 0 never replaces that side's last total and the panel's Volume never
+    reads 0 after the close.
+  - Change text (the tile's, the panel's and the option chain header's) is `dayText` in both themes; the trade colours
+    are for edges, marks and bars.
   - With no symbol to follow, the panel says "Move to a symbol to see its market depth" while the shown list has
     symbols (the focus on the tabs), and "Add symbols to this list on OpenAlgo web" when the shown list is empty.
   - While the lists load, the tile area shows 3 x 3 empty tile frames and the panel an empty frame.
@@ -377,7 +386,9 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
       typed with the TV keyboard, it finds studies by name in every group, whatever the case, in the groups'
       place, Down goes into them and OK adds one, words that find nothing say "No indicators match <words>", and Back
       closes the keyboard, then the panel; its hint "OK: type · Down: results" (with nothing typed "OK: type · Down:
-      groups", with nothing found "OK: type · Back: go back": nothing types until OK, task 6b); in any of the menu's lists Page Up and Page Down, the channel keys where
+      groups", with nothing found "OK: type · Back: go back": nothing types until OK, task 6b; while the TV keyboard is
+      up, "Back: close the keyboard", since Down then moves among its keys; OK holds the box's ring and grow while the
+      focus passes from the box to the keyboard, final review); in any of the menu's lists Page Up and Page Down, the channel keys where
       the remote has them, move the focus seven rows; Remove
       indicator: the pane's studies; Indicator settings: a study, then its settings as native rows built from its
       input descriptor, a number stepped with Left and Right by its step within its bounds, a switch turned with OK,
@@ -563,18 +574,26 @@ bottom row (ruling M3-R1, section 5.3).
   on the view "OK: show Greeks" (or "show prices") with the same moves. Down is named only for what it reaches now
   (task 8b): "Down: expiries" while the expiries' pills show, "Down: strikes" while the ladder shows a leg; else the
   problem's button below ("Down: try again", "Down: change underlying"); else, while the reads are out, no Down. In
-  the picker "Type an underlying · Down: results · Back: close" (with no row, "Type an underlying · Back: close"), on
-  a row "OK: show its option chain · Back: close", on Retry "OK: try again · Back: close"; on Try again and Change
-  underlying, what OK does there and "Back: return to chart".
+  the picker's field, a framed box where nothing types until OK, "OK: type · Down: underlyings · Back: close" (with no
+  row, "OK: type · Back: close"), and while the TV keyboard is up "Done: search · Back: close the keyboard" (final
+  review); on a row "OK: show its option chain · Back: close", on Retry "OK: try again · Back: close"; on Try again
+  and Change underlying, what OK does there and "Back: return to chart". Left and Right at either end of the expiry
+  row stay on it, as at either end of the watchlist's tabs: Android's search would leave by the whole screen (final
+  review).
 - **The reads at the screen's pace** (task 8, from task 7's review). A chain read that is out when the poll's rate
   changes still shows; reads of an expiry or an underlying no longer shown, and every read when the screen goes, are
   aborted; a refresh that keeps failing logs its first failure and its recovery; the poll registered again (the screen
   shown again, the market's open) reads at once when its last read is older than its interval. A re-read of the
   expiries that lists none never replaces a list that has expiries, even after the shown expiry's cut-off (task 8b);
-  one that drops the expiry shown replaces the list only once that expiry's cut-off has passed (the server's day
-  change), whether or not its chain still reads, or when the trader pressed Try again. Until then the list stays on
-  screen and is read again 30 s later. A live tick renders the half that holds its quote, never the screen or another
-  row (task 8b, for the 32-bit TV); each focus guide is sent its destination only when it changes.
+  one that drops the expiry shown replaces the list once that expiry's cut-off has passed (the server's day change),
+  once its chain has failed 3 reads in a row (final review: a chain that no longer reads is not polled for days), or
+  when the trader pressed Try again. Until then the list stays on screen and is read again 30 s later. A live tick
+  renders the half that holds its quote, never the screen or another row (task 8b, for the 32-bit TV), and in the
+  Greeks view, whose cells show no LTP, not even its cells; the legs and the header's spot tick under one ticker for
+  the screen, one commit per 250 ms window, as the watchlist's tiles do; each focus guide is sent its destination only
+  when it changes. A new chain's ATM leg, and a problem's button, take the focus only while the remote has not moved
+  since the chain was asked for; a key after which the focus did not change (Up on Underlying) is no move (final
+  review).
 
 ### 5.5 Settings
 

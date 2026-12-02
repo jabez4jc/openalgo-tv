@@ -17,7 +17,8 @@
 //   (its row scrolled back) never pulls the focus from where the remote left it. While the picker
 //   is open nothing behind it asks for the focus: a chain that lands then asks no leg for it.
 // - A new chain's ATM leg asks for the focus only while the remote has not moved since the chain
-//   was asked for (task 8b): a move of the D-pad anywhere on the screen spends the ask, and the
+//   was asked for (task 8b): a move of the D-pad anywhere on the screen (a key after which the
+//   focus changed; a key that moves nothing is none, final review (h)) spends the ask, and the
 //   chain that lands then keeps the focus where the remote put it; its ATM leg is still the
 //   ladder's destination, so Down from the expiries lands on it. OK is not a move. The ATM leg is
 //   its call, or its put when the strike lists no call.
@@ -27,7 +28,8 @@
 //   hint's 'Left/Right: call or put'), and Up and Down leave it.
 // - Loading shows the screen's layout (the header, empty pills, empty rows), never a spinner. A
 //   problem is one sentence and one button: no expiries, Change underlying; a failed read or no
-//   strikes, Try again. A refresh that fails keeps the rows and the footer says so.
+//   strikes, Try again; the button takes the focus by the ATM leg's rule (final review (i)). A
+//   refresh that fails keeps the rows and the footer says so.
 // - The hint line says only what is true (task 8b): Down from the header names the expiries while
 //   their pills show, Down from an expiry the strikes while the ladder shows, else the problem's
 //   one button below, else nothing of Down.
@@ -48,7 +50,9 @@ import {
   useTVEventHandler,
   View,
 } from 'react-native'
+import { createScreenTicker } from '~/core/realtime/ticker'
 import { LIVE_EVERY_MS, useLiveQuote } from '~/core/realtime/useLive'
+import { QuoteTickerContext } from '~/core/realtime/useQuote'
 import { useScreenActive } from '~/core/realtime/useScreenActive'
 import { useWatchlists, type WatchlistsState, type WebList } from '~/core/watchlists/contract'
 import type { Inst } from '~/dom/bridge/protocol'
@@ -64,7 +68,8 @@ import {
 } from '~/market/options/target'
 import { fmtPct, fmtPrice, fmtSigned, signOf } from '~/ui/format'
 import { Text } from '~/ui/Text'
-import { focus, spacing } from '~/ui/tokens'
+import { useTheme } from '~/ui/theme'
+import { dayText, focus, spacing } from '~/ui/tokens'
 import { centredFirstRow, firstShownAround } from '~/ui/tv/rowWindow'
 import { Screen } from '~/ui/tv/Screen'
 import { TvButton } from '~/ui/tv/TvButton'
@@ -172,6 +177,13 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   const router = useRouter()
   const active = useScreenActive()
   const watchlists = useWatchlists()
+  // one ticker for the screen: the legs and the header's spot are told of their ticks together, one
+  // commit per window, not each on its own trailing timer (final review; the watchlist's way)
+  const [ticker] = useState(() => createScreenTicker(LIVE_EVERY_MS))
+  useEffect(() => {
+    ticker.revive()
+    return () => ticker.dispose()
+  }, [ticker])
 
   const [target, setTarget] = useState<ChainTarget>(
     () => (from && chainTargetOf(from.exchange, from.symbol)) ?? DEFAULT_TARGET,
@@ -219,9 +231,16 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   }, [ask])
   /** Every ask up to this `n` is spent: an element of it made from now on is not preferred. */
   const [spent, setSpent] = useState(0)
+  /** A D-pad key went down and no focus has arrived since: a move, if the focus now changes. */
+  const movePending = useRef(false)
+  /** The ATM leg (and a problem's button) may still take the focus: the remote has not moved. */
+  const atmFocus = useRef(true)
+  /** A focus arrived on one of the screen's elements: it changed, so a pending key was a move. */
   const spend = useCallback(() => {
     const n = made.current
     setSpent((s) => Math.max(s, n))
+    if (movePending.current) atmFocus.current = false
+    movePending.current = false
   }, [])
   const open = ask.n > spent
   const [spot, setSpot] = useState<Spot>('underlying')
@@ -258,16 +277,18 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
    * retry), and `atmFocus`: that leg asks for the focus too, until the remote moves.
    */
   const atmNext = useRef(true)
-  const atmFocus = useRef(true)
   const askAtm = useCallback(() => {
     atmNext.current = true
     atmFocus.current = true
+    movePending.current = false
   }, [])
   // A move of the remote while the screen is in front: an ATM leg not yet made asks for nothing.
+  // A key is a move only once the focus changes after it (the next focus to arrive): Up on
+  // Underlying with nothing above it moves nothing and spends nothing (final review (h)).
   const activeNow = useRef(active)
   activeNow.current = active
   const onRemote = useCallback((e: TVRemoteEvent) => {
-    if (activeNow.current && isMove(e)) atmFocus.current = false
+    if (activeNow.current && isMove(e)) movePending.current = true
   }, [])
   useTVEventHandler(onRemote)
 
@@ -348,10 +369,12 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
     if (!chainShown && spotRef.current === 'leg') askAtm()
   }, [chainShown, askAtm])
 
-  // A problem's one button takes the focus as it comes.
+  // A problem's one button takes the focus as it comes, as the ATM leg would: only while the remote
+  // has not moved since the chain was asked for (final review (i)).
   const problemKey = problem === null ? null : `${problem.button}:${problem.message}`
   useEffect(() => {
     if (problemKey === null) return
+    if (!atmFocus.current) return
     setAsk((a) => ({ kind: 'problem', n: a.n + 1 }))
   }, [problemKey])
 
@@ -541,122 +564,126 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   const problemAsked = ask.kind === 'problem'
 
   return (
-    <Screen>
-      <View testID="oc-screen" style={styles.column}>
-        <View testID="oc-header" style={styles.header}>
-          <TvButton
-            key={underlyingAsked ? `underlying#${ask.n}` : 'underlying'}
-            testID="oc-underlying"
-            label={CHAIN_COPY.underlying(underlying)}
-            shrink
-            preferred={underlyingAsked && open && !picker}
-            onFocus={() => {
-              spend()
-              setSpot('underlying')
-            }}
-            onPress={() => setPicker(true)}
-          />
-          <HeaderSpot target={target} chain={chain} />
-          <View style={styles.space} />
-          <TvButton
-            testID="oc-view"
-            label={CHAIN_COPY.view[view]}
-            onFocus={() => {
-              spend()
-              setSpot('view')
-            }}
-            onPress={() => setView((w) => (w === 'price' ? 'greeks' : 'price'))}
-          />
-        </View>
-        <ExpiryRow
-          loading={expiriesLoading}
-          expiries={expiryList}
-          shown={v.expiry}
-          onFocus={onExpiryFocus}
-          onPress={onExpiryPress}
-        />
-        <ColumnHead view={view} />
-        <View style={styles.ladder}>
-          {problem !== null ? (
-            <View style={styles.problem}>
-              <Text
-                testID="oc-error"
-                accessibilityRole="alert"
-                numberOfLines={2}
-                style={styles.sentence}
-              >
-                {problem.message}
-              </Text>
-              <TvButton
-                key={problemAsked ? `problem#${ask.n}` : 'problem'}
-                testID={problem.button === 'retry' ? 'oc-retry' : 'oc-change-underlying'}
-                label={problem.button === 'retry' ? CHAIN_COPY.retry : CHAIN_COPY.changeUnderlying}
-                preferred={problemAsked && open && !picker}
-                onFocus={() => {
-                  spend()
-                  setSpot(problem.button)
-                }}
-                onPress={problem.button === 'retry' ? onRetry : () => setPicker(true)}
-              />
-            </View>
-          ) : ladder === null ? (
-            <View style={styles.frames}>
-              {FRAMES.map((i) => (
-                <View key={i} style={styles.frameRow}>
-                  <RowFrame testID={`oc-frame-${i}`} />
-                </View>
-              ))}
-            </View>
-          ) : (
-            <TVFocusGuideView
-              testID="oc-ladder-guide"
-              destinations={ladderDestinations}
-              trapFocusLeft
-              trapFocusRight
-              style={styles.guide}
-            >
-              <WindowedRows
-                testID="oc-ladder"
-                rowCount={items.length}
-                rowsShown={LADDER_ROWS_SHOWN}
-                firstRow={firstRow}
-                rowHeight={LADDER_ROW_H}
-                itemWidth={LAYOUT.half.width}
-                gap={LADDER_ROW_GAP}
-                rowKey={rowKey}
-                renderRow={renderRow}
-              />
-            </TVFocusGuideView>
-          )}
-        </View>
-        <View style={styles.footerRow}>
-          <Text
-            testID="oc-footer"
-            variant="caption"
-            tone="muted"
-            numberOfLines={1}
-            style={styles.footer}
-          >
-            {footer}
-          </Text>
-        </View>
-        <View style={styles.hintRow}>
-          <Text testID="oc-hint" variant="caption" tone="muted" numberOfLines={1}>
-            {hint}
-          </Text>
-        </View>
-        {picker ? (
-          <View style={styles.pickerPlace}>
-            <UnderlyingPicker
-              indices={INDEX_TARGETS}
-              watchlist={watchTargets}
-              onPick={onPick}
-              onHint={setPickerHint}
+    <QuoteTickerContext.Provider value={ticker}>
+      <Screen>
+        <View testID="oc-screen" style={styles.column}>
+          <View testID="oc-header" style={styles.header}>
+            <TvButton
+              key={underlyingAsked ? `underlying#${ask.n}` : 'underlying'}
+              testID="oc-underlying"
+              label={CHAIN_COPY.underlying(underlying)}
+              shrink
+              preferred={underlyingAsked && open && !picker}
+              onFocus={() => {
+                spend()
+                setSpot('underlying')
+              }}
+              onPress={() => setPicker(true)}
+            />
+            <HeaderSpot target={target} chain={chain} />
+            <View style={styles.space} />
+            <TvButton
+              testID="oc-view"
+              label={CHAIN_COPY.view[view]}
+              onFocus={() => {
+                spend()
+                setSpot('view')
+              }}
+              onPress={() => setView((w) => (w === 'price' ? 'greeks' : 'price'))}
             />
           </View>
-        ) : null}
-      </View>
-    </Screen>
+          <ExpiryRow
+            loading={expiriesLoading}
+            expiries={expiryList}
+            shown={v.expiry}
+            onFocus={onExpiryFocus}
+            onPress={onExpiryPress}
+          />
+          <ColumnHead view={view} />
+          <View style={styles.ladder}>
+            {problem !== null ? (
+              <View style={styles.problem}>
+                <Text
+                  testID="oc-error"
+                  accessibilityRole="alert"
+                  numberOfLines={2}
+                  style={styles.sentence}
+                >
+                  {problem.message}
+                </Text>
+                <TvButton
+                  key={problemAsked ? `problem#${ask.n}` : 'problem'}
+                  testID={problem.button === 'retry' ? 'oc-retry' : 'oc-change-underlying'}
+                  label={
+                    problem.button === 'retry' ? CHAIN_COPY.retry : CHAIN_COPY.changeUnderlying
+                  }
+                  preferred={problemAsked && open && !picker}
+                  onFocus={() => {
+                    spend()
+                    setSpot(problem.button)
+                  }}
+                  onPress={problem.button === 'retry' ? onRetry : () => setPicker(true)}
+                />
+              </View>
+            ) : ladder === null ? (
+              <View style={styles.frames}>
+                {FRAMES.map((i) => (
+                  <View key={i} style={styles.frameRow}>
+                    <RowFrame testID={`oc-frame-${i}`} />
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <TVFocusGuideView
+                testID="oc-ladder-guide"
+                destinations={ladderDestinations}
+                trapFocusLeft
+                trapFocusRight
+                style={styles.guide}
+              >
+                <WindowedRows
+                  testID="oc-ladder"
+                  rowCount={items.length}
+                  rowsShown={LADDER_ROWS_SHOWN}
+                  firstRow={firstRow}
+                  rowHeight={LADDER_ROW_H}
+                  itemWidth={LAYOUT.half.width}
+                  gap={LADDER_ROW_GAP}
+                  rowKey={rowKey}
+                  renderRow={renderRow}
+                />
+              </TVFocusGuideView>
+            )}
+          </View>
+          <View style={styles.footerRow}>
+            <Text
+              testID="oc-footer"
+              variant="caption"
+              tone="muted"
+              numberOfLines={1}
+              style={styles.footer}
+            >
+              {footer}
+            </Text>
+          </View>
+          <View style={styles.hintRow}>
+            <Text testID="oc-hint" variant="caption" tone="muted" numberOfLines={1}>
+              {hint}
+            </Text>
+          </View>
+          {picker ? (
+            <View style={styles.pickerPlace}>
+              <UnderlyingPicker
+                indices={INDEX_TARGETS}
+                watchlist={watchTargets}
+                onPick={onPick}
+                onHint={setPickerHint}
+              />
+            </View>
+          ) : null}
+        </View>
+      </Screen>
+    </QuoteTickerContext.Provider>
   )
 }
 
@@ -688,17 +715,17 @@ function SpotWords({ ltp, prev }: { ltp: number | undefined; prev: number | unde
   const change = ltp !== undefined && prev !== undefined && prev > 0 ? ltp - prev : undefined
   const pct = change !== undefined && prev !== undefined ? (change / prev) * 100 : undefined
   const dir = signOf(change)
+  const { c, scheme } = useTheme()
+  // change text is the day text colour (4.5:1 in both themes), one day colour app-wide (final
+  // review (j))
+  const tone = dir > 0 ? dayText[scheme].profit : dir < 0 ? dayText[scheme].loss : c.mutedForeground
   return (
     <View style={styles.spot}>
       <Text testID="oc-spot" numberOfLines={1} style={styles.spotPrice}>
         {fmtPrice(ltp)}
       </Text>
       {change === undefined ? null : (
-        <Text
-          testID="oc-spot-change"
-          numberOfLines={1}
-          tone={dir > 0 ? 'profit' : dir < 0 ? 'loss' : 'muted'}
-        >
+        <Text testID="oc-spot-change" numberOfLines={1} style={{ color: tone }}>
           {`${fmtSigned(change)} (${fmtPct(pct)})`}
         </Text>
       )}

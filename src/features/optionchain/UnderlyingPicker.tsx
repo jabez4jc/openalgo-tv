@@ -77,6 +77,8 @@ export const UnderlyingPicker = memo(function UnderlyingPicker({
   const [query, setQuery] = useState('')
   const search = useSymbolSearch(query)
   const [spot, setSpot] = useState<Spot>('field')
+  /** The field's TV keyboard is up (final review (g)). */
+  const [typing, setTyping] = useState(false)
   const spotRef = useRef(spot)
   spotRef.current = spot
   /** The field made again, to take the focus an answer took away. */
@@ -169,9 +171,11 @@ export const UnderlyingPicker = memo(function UnderlyingPicker({
       ? CHAIN_HINT.picker
       : spot === 'retry'
         ? CHAIN_HINT.pickerRetry
-        : rowCount > 0
-          ? CHAIN_HINT.pickerField
-          : CHAIN_HINT.pickerFieldEmpty
+        : typing
+          ? CHAIN_HINT.pickerTyping
+          : rowCount > 0
+            ? CHAIN_HINT.pickerField
+            : CHAIN_HINT.pickerFieldEmpty
   useEffect(() => onHint(hint), [hint, onHint])
 
   return (
@@ -192,6 +196,7 @@ export const UnderlyingPicker = memo(function UnderlyingPicker({
         framed
         preferred
         onFocus={() => setSpot('field')}
+        onTyping={setTyping}
         onChangeText={setQuery}
         onSubmit={() => submitSearch(search)}
       />
