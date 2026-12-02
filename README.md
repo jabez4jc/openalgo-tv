@@ -22,10 +22,22 @@ and more panes come next. Then watchlists and the option chain (milestone 3). Th
 
 ## Install on your TV
 
+A release APK, `openalgo-tv-<version>.apk`, comes from this repository's
+[GitHub Releases](https://github.com/marketcalls/openalgo-tv/releases). It is signed with the OpenAlgo release key, the
+key that signs OpenAlgo Mobile; its certificate's SHA-256 is in the release notes. Each release's notes say how to
+install it. From a computer on the same network:
+
 1. On the TV, turn on USB debugging: Settings, System, About, press the Android TV OS build seven times; then
    Developer options, USB debugging.
-2. Download the `android-tv-apk` artifact from a CI run.
+2. Download the release's APK (or the `android-tv-apk` artifact from a CI run).
 3. Run `node scripts/install-tv.mjs <tv-ip> <apk>` (needs `adb`), and accept "Allow debugging?" on the TV.
+
+A CI run in this repository signs its APK with the release key too (`openalgo-tv-<version>-<commit>.apk`). A CI
+artifact from a fork's pull request is signed with the debug key (`...-debugkey.apk`), and Android refuses to install
+an APK over one signed with another key. So a TV with a debug build installed (every build before release signing)
+must uninstall it before installing a release (on the TV: Settings, Apps, OpenAlgo TV, Uninstall; or
+`adb uninstall in.openalgo.tv`), and then signs in again with a code. How a release is cut is in
+[design section 12](docs/superpowers/specs/2026-11-30-openalgo-tv-design.md#12-release).
 
 ## Requirements
 

@@ -48,6 +48,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     './plugins/withGwpAsanNever',
     // The remote's key downs reach JS, not only its key ups (plugins/keyDownEvents.js)
     './plugins/withKeyDownEvents',
+    // The OpenAlgo release key when CI gives a keystore, else the debug key (design section 12)
+    './plugins/withReleaseSigning',
     // Plain HTTP to an OpenAlgo server on the LAN (design 3); the URL rule in app code gates the rest.
     ['expo-build-properties', { android: { usesCleartextTraffic: true } }],
   ],
