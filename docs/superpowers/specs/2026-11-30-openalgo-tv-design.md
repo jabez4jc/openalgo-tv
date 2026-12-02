@@ -1073,8 +1073,8 @@ owner's TV recorded in sections 5.0 to 5.4 and 6.3.
    `dist-release/` and `docs/releases/`). The notes in `docs/releases/v<version>.md` hold no SHA-256, since the APK is
    built from the commit that holds them: they say it is on the release page, and `gh release create` puts it there,
    as the release body's last line, `APK SHA-256: <hex>`, read from release-check's `.sha256`
-   (`scripts/release-docs.test.mjs` runs these lines). Set `VERSION` and the merge commit first; `<(...)` needs bash
-   or zsh.
+   (`scripts/release-docs.test.mjs` runs the block's `SHA=` line and the release body's commands on a release-check
+   `.sha256`). Set `VERSION` and the merge commit first; `<(...)` needs bash or zsh.
 
    ```sh
    VERSION=0.1.0
