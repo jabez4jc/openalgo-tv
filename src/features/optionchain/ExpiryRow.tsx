@@ -7,6 +7,9 @@
 // - Task 8b: the destination is one array while the shown pill's view stays, so Android is sent it
 //   only when it changes (each new array is a native setDestinations), and an empty one while no
 //   pill is shown, which clears Android's rather than keep a view that has left.
+// - Task 9b (ruling M3-R3): `ask` makes the shown pill again, preferred while the ask is open, so
+//   the Menu key gives it the focus from anywhere on the screen; a spent ask keeps its key, so the
+//   pill is not made again by it.
 import { memo, useMemo, useState } from 'react'
 import { type HostInstance, ScrollView, StyleSheet, TVFocusGuideView, View } from 'react-native'
 import { toDdmmmyy } from '~/market/options/expiry'
@@ -25,6 +28,7 @@ export const ExpiryRow = memo(function ExpiryRow({
   loading,
   expiries,
   shown,
+  ask = null,
   onFocus,
   onPress,
 }: {
@@ -33,6 +37,8 @@ export const ExpiryRow = memo(function ExpiryRow({
   expiries: readonly string[]
   /** The expiry shown, in the list's form; null for none. */
   shown: string | null
+  /** The shown pill takes the focus: made again for each `n`, preferred while `open`. */
+  ask?: { n: number; open: boolean } | null
   onFocus: (expiry: string) => void
   onPress: (expiry: string) => void
 }) {
@@ -69,12 +75,13 @@ export const ExpiryRow = memo(function ExpiryRow({
               const selected = shown !== null && expiryCode(shown) === code
               return (
                 <TvButton
-                  key={code}
+                  key={selected && ask !== null ? `${code}#${ask.n}` : code}
                   ref={selected ? setDest : undefined}
                   testID={`oc-expiry-${code}`}
                   label={expiryChip(e, now)}
                   dense
                   selected={selected}
+                  preferred={selected && ask?.open === true}
                   onFocus={() => onFocus(e)}
                   onPress={() => onPress(e)}
                 />

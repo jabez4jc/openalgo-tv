@@ -30,9 +30,11 @@
 //   through the `openalgo-tv` link), leaving replaces the route with the chart instead of being
 //   swallowed for good, and a leave that did not take the screen away (it came back to the front)
 //   lets Back and OK leave again.
+// - The Menu key reaches the screen's header (ruling M3-R3, Claude's, task 9b), as it reaches the
+//   top bar on the chart: the shown list's tab takes the focus, from any tile or Try again.
 import { useRouter } from 'expo-router'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BackHandler, StyleSheet, View } from 'react-native'
+import { BackHandler, StyleSheet, type TVRemoteEvent, useTVEventHandler, View } from 'react-native'
 import { createScreenTicker } from '~/core/realtime/ticker'
 import { LIVE_EVERY_MS } from '~/core/realtime/useLive'
 import { QuoteTickerContext } from '~/core/realtime/useQuote'
@@ -258,6 +260,21 @@ export function WatchlistScreen() {
     })
     return () => sub.remove()
   }, [active, leave])
+
+  // Menu: the screen's header, the shown list's tab (ruling M3-R3); nothing while the lists load.
+  const menuTab = useRef({ active, shown })
+  menuTab.current = { active, shown }
+  const onMenu = useCallback(
+    (e: TVRemoteEvent) => {
+      if (e.eventType !== 'menu') return
+      if (e.eventKeyAction !== undefined && Number(e.eventKeyAction) === 1) return
+      const m = menuTab.current
+      if (!m.active || m.shown === null) return
+      focusTab(m.shown)
+    },
+    [focusTab],
+  )
+  useTVEventHandler(onMenu)
 
   // The shown list follows the tab the focus rested on.
   const rested = useRested(tab, DEPTH_REST_MS, listId)

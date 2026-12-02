@@ -38,10 +38,13 @@ export function usePaneProblem(): { pane: PaneInfo; line: string } | null {
 export function PaneNotice({
   onLeave,
   onFocus,
+  onBlur,
   takeFocus = true,
 }: {
   onLeave?: () => void
   onFocus?: () => void
+  /** Reload lost the focus (task 9b: the screen's focus asks keep each report with its blur). */
+  onBlur?: () => void
   /** Reload may take the focus as the notice comes. */
   takeFocus?: boolean
 }) {
@@ -53,6 +56,7 @@ export function PaneNotice({
       line={problem.line}
       onLeave={onLeave}
       onFocus={onFocus}
+      onBlur={onBlur}
       takeFocus={takeFocus}
     />
   )
@@ -63,12 +67,14 @@ function Notice({
   line,
   onLeave,
   onFocus,
+  onBlur,
   takeFocus,
 }: {
   pane: string
   line: string
   onLeave?: () => void
   onFocus?: () => void
+  onBlur?: () => void
   takeFocus: boolean
 }) {
   const controls = useGridControls()
@@ -105,6 +111,7 @@ function Notice({
         }}
         onBlur={() => {
           focused.current = false
+          onBlur?.()
         }}
         onPress={() => controls?.redraw(pane)}
       />

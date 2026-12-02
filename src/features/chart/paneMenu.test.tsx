@@ -13,7 +13,7 @@ import { focus as FOCUS, outline, spacing, type as textSize } from '~/ui/tokens'
 import { CONTENT } from '~/ui/tv/box'
 import { type FakeChartSync, fakeChartSync } from '../../../test/helpers/fakeChartSync'
 import { fakeKeyboard } from '../../../test/helpers/fakeKeyboard'
-import { textWidthAtMost } from '../../../test/helpers/textWidth'
+import { flexRow, textWidth, textWidthAtMost } from '../../../test/helpers/textWidth'
 import { type GridControls, GridControlsContext } from './controls'
 import { HINT_COPY, intervalName, MENU_COPY, NAMED_COLOURS } from './copy'
 import { EMPTY_GRID, useGridStore } from './gridStore'
@@ -1040,7 +1040,7 @@ test("a change the page refuses says so on one line, 'Could not change the inter
 
 // ── task 10: carried from task 9b's review (design 5.0) ─────────────────────────────────────
 
-test('an option or a future never looks like another: the Symbol value and the title keep its strike, side and expiry, and may take two lines (task 10, C2)', async () => {
+test('an option or a future never looks like another: the title keeps its strike, side and expiry whole on up to two lines (task 10, C2)', async () => {
   seed({
     panes: {
       p0: pane({ id: 'p0' }),
@@ -1049,13 +1049,72 @@ test('an option or a future never looks like another: the Symbol value and the t
   })
   await open()
   expect(text('pane-menu-symbol')).toBe('SymbolBANKNIFTY 56000 CE 30 Dec')
-  const value = screen.getByTestId('pane-menu-symbol-value')
-  expect(value.props.numberOfLines).toBe(2)
-  expect(Object.assign({}, ...[value.props.style].flat(9)).maxWidth ?? Infinity).toBeGreaterThan(
-    160,
-  )
   expect(text('pane-menu-title')).toBe('BANKNIFTY 56000 CE 30 Dec · 15m · Line')
   expect(screen.getByTestId('pane-menu-title').props.numberOfLines).toBe(2)
+})
+
+// Task 9b, from the owner's TV (08ffe70): with NATURALGAS 325 CE 23 Dec the Symbol row's label read
+// "Sym..." and its value took two lines. A row's label is never cut; its value gives way, on one
+// line, its words ending in an ellipsis (the title above names the contract whole).
+test('measured in Roboto, a row with a value keeps its label whole beside the longest options the app can show; the value takes one line and ends in an ellipsis (task 9b, from the owner’s TV)', async () => {
+  const LONG = [
+    ['MIDCPNIFTY30DEC2613250PE', 'NFO', 'MIDCPNIFTY 13250 PE 30 Dec'],
+    ['NIFTYNXT5030DEC2672500CE', 'NFO', 'NIFTYNXT50 72500 CE 30 Dec'],
+    ['NATURALGAS23DEC26325CE', 'MCX', 'NATURALGAS 325 CE 23 Dec'],
+  ] as const
+  for (const [symbol, exchange, label] of LONG) {
+    await cleanup()
+    seed({ panes: { p0: pane({ id: 'p0' }), p1: { ...P1, symbol, exchange } } })
+    await open()
+    expect(text('pane-menu-symbol-value')).toBe(label)
+    const value = screen.getByTestId('pane-menu-symbol-value')
+    expect([symbol, value.props.numberOfLines]).toEqual([symbol, 1])
+    expect(value.props.ellipsizeMode ?? 'tail').toBe('tail')
+    const words = screen.getByText(MENU_COPY.symbol)
+    expect(words.props.numberOfLines).toBe(1)
+    // the row's room: the panel less its padding and edge, the list's inset, the ring, the row's
+    // padding and the gap between the label and the value
+    const panel = look('pane-menu')
+    const row = Object.assign(
+      {},
+      ...[screen.getByTestId('pane-menu-symbol').children[0]]
+        .map((c) => (c as { props: { style?: unknown } }).props.style)
+        .flat(9),
+    ) as Record<string, number>
+    const room =
+      PANE_MENU_WIDTH -
+      2 * Number(panel.padding) -
+      Number(panel.borderLeftWidth ?? 0) -
+      2 * ROW_INSET -
+      2 * FOCUS.ringWidth -
+      2 * Number(row.paddingHorizontal) -
+      Number(row.gap)
+    const styleOf = (n: { props: { style?: unknown } }) =>
+      Object.assign({}, ...[n.props.style].flat(9)) as Record<string, unknown>
+    const labelStyle = styleOf(words)
+    const valueStyle = styleOf(value)
+    const widths = flexRow(
+      [
+        {
+          basis: textWidth(MENU_COPY.symbol, textSize.body),
+          shrink: Number(labelStyle.flexShrink ?? (labelStyle.flex === undefined ? 0 : 1)),
+          min: Number(labelStyle.minWidth ?? 0),
+        },
+        {
+          basis: textWidth(label, textSize.body),
+          shrink: Number(valueStyle.flexShrink ?? (valueStyle.flex === undefined ? 0 : 1)),
+          min: Number(valueStyle.minWidth ?? 0),
+        },
+      ],
+      room,
+    )
+    // the label whole; it never shrinks, so words wider than Roboto's (the TV's) cut only the value
+    expect([symbol, (widths[0] ?? 0) >= textWidth(MENU_COPY.symbol, textSize.body) - 0.01]).toEqual(
+      [symbol, true],
+    )
+    expect([symbol, Number(labelStyle.flexShrink ?? 1)]).toEqual([symbol, 0])
+    expect([symbol, (widths[0] ?? 0) + (widths[1] ?? 0) <= room + 0.01]).toEqual([symbol, true])
+  }
 })
 
 test('an inactive setting dims what it says, never its focus ring (task 10, C4)', async () => {

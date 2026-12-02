@@ -79,7 +79,7 @@ client: it asks for `read:market read:charts` only, never `read:account` or `wri
 | `src/core/services/connection.test.ts` | `77b8a83` | `src/core/services/connection.test.ts` | Unchanged. |
 | `src/core/realtime/handshake.ts` | `77b8a83` | `src/core/realtime/handshake.ts` | Unchanged. |
 | `src/core/realtime/handshake.test.ts` | `77b8a83` | `src/core/realtime/handshake.test.ts` | Unchanged. |
-| `src/core/realtime/protocol.ts` | `77b8a83` | `src/core/realtime/protocol.ts` | Milestone 2, task 4: the order stream's subscribe builder (`subscribeOrdersMsg`), its ack's parse case and the `orders_ack` inbound kind are removed (the TV never asks for the order stream; `scripts/no-orders.test.mjs` scans this folder). An `order_update` frame still parses, and the feed drops it. Milestone 3 final review: `depthRestToPatch` and `multiquoteToPatch` take `{ closed }`; closed, a 0 total, volume or OI is dropped field by field (the phone needs the same change). |
+| `src/core/realtime/protocol.ts` | `77b8a83` | `src/core/realtime/protocol.ts` | Milestone 2, task 4: the order stream's subscribe builder (`subscribeOrdersMsg`), its ack's parse case and the `orders_ack` inbound kind are removed (the TV never asks for the order stream; `scripts/no-orders.test.mjs` scans this folder). An `order_update` frame still parses, and the feed drops it. Milestone 3, task 6b (`5e2f0ff`): `depthRestToPatch` drops totals of 0 on both sides (some brokers answer a REST depth read with all zeros after the close), as it drops a 0 price; one side at 0 stays (a stock locked at a circuit); the phone needs the same change. Milestone 3 final review: `depthRestToPatch` and `multiquoteToPatch` take `{ closed }`; closed, a 0 total, volume or OI is dropped field by field (the phone needs the same change). |
 | `src/core/realtime/protocol.test.ts` | `77b8a83` | `src/core/realtime/protocol.test.ts` | Milestone 2, task 4: the order subscribe's builder and ack cases left with that code. Milestone 3, task 6b: new case for the all-zero depth reply. Milestone 3 final review (`08ffe70`): new case for `{ closed }` (see that section). |
 | `src/core/realtime/types.ts` | `77b8a83` | `src/core/realtime/types.ts` | Unchanged. |
 | `src/core/chartsync/contract.ts` | `77b8a83` | `src/core/chartsync/contract.ts` | Milestone 1 kept constants and state types only. Milestone 2, task 3 made it the TV's whole contract (see that section). |
@@ -991,3 +991,20 @@ name both of Back's steps, true until then: `HINT_COPY.findTyping` and `SEARCH_H
 `src/features/chart/copy.ts` (a file that also holds sentences from the phone's `useChartSetupNote.ts`; these hints
 are the TV's own, and the phone needs none of it) and `CHAIN_HINT.pickerTyping` in `src/features/optionchain/copy.ts`;
 `test/helpers/textWidth.ts` gained `textWidthAtMost` to measure them against the hint line.
+
+## The owner's-TV check of `08ffe70` (milestone 3, task 9b)
+
+Nothing was copied from the phone, and no shared file changed in code. The ledger's `protocol.ts` row in the first table
+now names task 6b's `depthRestToPatch` change, which its test row already named (from task 9a's review).
+
+Written for the TV (not a copy): `src/ui/tv/focusAsk.ts` (a focus ask made again every 100 ms until the view it asks
+reports the focus, up to 1.5 s) and `src/ui/tv/requestTVFocus.ts` (react-native-tvos's `requestTVFocus` on a mounted
+view); `src/features/chart/ChartScreen.tsx` (back to the chart the place is asked as it is, never made again, with the
+safety net and a hint line that names no place until a focus report; the file's page lifecycle from the phone's
+ChartScreen is unchanged), `TopBar.tsx` (the symbol gives up width first; blur and view reports), `ChartToolbar.tsx`,
+`PaneOverlay.tsx`, `PaneNotice.tsx` and `SyncNote.tsx` (blur and view reports), `PaneMenu.tsx` (a row's label is never
+cut, its value one line), `copy.ts` (`HINT_COPY.none`; the search field's hints name OK: TV-only sentences in a file
+that also holds the phone's chart sync sentences); `src/features/optionchain/OptionChainScreen.tsx` and `ExpiryRow.tsx`
+(Menu gives the shown expiry's pill the focus; the focus-then-key window starts once the focus is drawn) and
+`src/features/watchlist/WatchlistScreen.tsx` (Menu gives the shown list's tab the focus). The phone needs none of it:
+it has no remote focus, no top bar of pills and no Menu key.

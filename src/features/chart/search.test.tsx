@@ -292,12 +292,12 @@ test('the field has the first focus and its hint; there is no microphone, and a 
   expect(preferred('search-field')).toBe(true)
   // nothing found yet: Down goes nowhere, so the hint does not offer it (task 10, C11)
   expect(hint()).toBe(SEARCH_HINT.field)
-  expect(SEARCH_HINT.field).toBe('Type a symbol · Back: return to chart')
+  expect(SEARCH_HINT.field).toBe('OK: type · Back: return to chart')
   await type('reli')
   await pass(SEARCH_DEBOUNCE_MS)
   await answered()
   expect(hint()).toBe(SEARCH_HINT.fieldResults)
-  expect(SEARCH_HINT.fieldResults).toBe('Type a symbol · Down: results')
+  expect(SEARCH_HINT.fieldResults).toBe('OK: type · Down: results')
   await type('zzz')
   await pass(SEARCH_DEBOUNCE_MS)
   await answered()
@@ -367,7 +367,7 @@ test("while the TV keyboard is up the hint says 'Done: search · Back: hide the 
 // keyboardDidShow and keyboardDidHide never come, and the keyboard takes the first Back. Until the
 // next D-pad key or OK the typing hint stays up, so it names both of Back's steps: true with the
 // keyboard up and after Back has hidden it (task 9a fix round 1).
-test('with no keyboardDidHide (the owner\'s TV), the hint after the Back that hid the keyboard is still true: "Done: search · Back: hide the keyboard then return to chart", and the next Back is the screen\'s', async () => {
+test('with no keyboardDidHide (the owner\'s TV), the hint after the Back that hid the keyboard is still true: "Done: search · Back: hide the keyboard then return to chart", and the next Back is the navigator\'s (no screen handler takes it), back to the chart', async () => {
   fakeKeyboard()
   const keys: Array<(e: { eventType: string; eventKeyAction?: number }) => void> = []
   jest.spyOn(TVEventHandler, 'addListener').mockImplementation((cb) => {
@@ -547,7 +547,7 @@ describe('the watchlist in the search (Milestone 3, task 5; TV design 5.3)', () 
   })
   const heading = () => screen.queryByTestId('search-watchlist')
 
-  test("with the field empty, the shown list's symbols are rows under 'From your watchlist: Banks', and the field's hint is 'Type a symbol · Down: your watchlist'", async () => {
+  test("with the field empty, the shown list's symbols are rows under 'From your watchlist: Banks', and the field's hint is 'OK: type · Down: your watchlist'", async () => {
     await open({ watchlists: fakeWatchlists(web([NIFTY50, BANKS]), 'banks') })
     expect(text('search-watchlist')).toBe('From your watchlist: Banks')
     expect(SEARCH_COPY.fromWatchlist('Banks')).toBe('From your watchlist: Banks')
@@ -563,7 +563,7 @@ describe('the watchlist in the search (Milestone 3, task 5; TV design 5.3)', () 
     expect(preferred('search-field')).toBe(true)
     expect(rows().filter(preferred)).toEqual([])
     expect(hint()).toBe(SEARCH_HINT.fieldWatchlist)
-    expect(SEARCH_HINT.fieldWatchlist).toBe('Type a symbol · Down: your watchlist')
+    expect(SEARCH_HINT.fieldWatchlist).toBe('OK: type · Down: your watchlist')
     // on a row: the list's hint
     await focus('search-row-NSE-SBIN')
     expect(hint()).toBe(SEARCH_HINT.list)
@@ -588,12 +588,12 @@ describe('the watchlist in the search (Milestone 3, task 5; TV design 5.3)', () 
     expect(text('search-watchlist')).toBe('From your watchlist: Banks')
   })
 
-  test("with the shown list empty: no 'From your watchlist' heading, and the hint is 'Type a symbol · Back: return to chart'", async () => {
+  test("with the shown list empty: no 'From your watchlist' heading, and the hint is 'OK: type · Back: return to chart'", async () => {
     await open({ watchlists: fakeWatchlists(web([NIFTY50, LATER]), 'later') })
     expect(heading()).toBeNull()
     expect(rows()).toEqual([])
     expect(hint()).toBe(SEARCH_HINT.field)
-    expect(SEARCH_HINT.field).toBe('Type a symbol · Back: return to chart')
+    expect(SEARCH_HINT.field).toBe('OK: type · Back: return to chart')
   })
 
   test('a 250-symbol list offers its first 50 rows, and no more are mounted', async () => {

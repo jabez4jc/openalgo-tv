@@ -11,19 +11,23 @@
 //   underlying, strike and side (or FUT), then its expiry (symbolLabel, task 9b; compact since
 //   task 10, `2 Dec`), so no two contracts look the same; any other symbol ends in an ellipsis
 //   past SYMBOL_CHARS.
-// - The symbol never gives up width (task 9b fix round 1): a cut there could make two contracts
-//   look the same. Nor does Indicators, a fixed word (task 10, C5). In a full row (a monthly
-//   BANKNIFTY option is about 302 dp) the chart type gives up width instead, its words ending in an
-//   ellipsis: the chart shows its type and the pane menu names it. Measured in Roboto, the longest
-//   option and any chart type the library has leave Indicators, Layout and Settings whole on the
-//   screen (screen.test.tsx).
+// - In a full row the symbol gives up width first, its words ending in an ellipsis; no other button
+//   ever does (Milestone 3, task 9b, from the owner's TV: beside NATURALGAS 325 CE 23 Dec the chart
+//   type read "Can...", although Roboto's widths said the row fit, so the TV's words are wider). The
+//   pane menu's title names the contract whole. Until task 9b the symbol kept its width and the
+//   chart type gave it up (task 9b fix round 1, task 10, C5). Measured in Roboto, and with words a
+//   tenth wider, the longest options and any chart type the library has leave every other button
+//   whole on the screen (screen.test.tsx).
 // - `focus` makes one button the preferred view again (a new `n`), so it takes the focus: the
 //   Layout menu or a pane menu panel closed, or the remote's Menu key asked for the top bar. The
 //   flag is decided as the button is made (TvButton, fix round 1): a value button dimmed while the
 //   chart is built again and enabled at ready never takes the focus back out of the chart.
 // - `onFocus` names the button that took the focus, so the hint line is true for it (Milestone 3,
 //   task 5): the value buttons change what the pane shows, Layout and Settings open something.
-import { StyleSheet, View } from 'react-native'
+//   `onBlur` names the one that lost it, and `onView` hands each button's view to the screen, which
+//   asks it for the focus as it is when the chart comes back (task 9b).
+import { useMemo } from 'react'
+import { type HostInstance, StyleSheet, View } from 'react-native'
 import { spacing } from '~/ui/tokens'
 import { TvButton } from '~/ui/tv/TvButton'
 import { CHART_COPY, symbolLabel, TOP_COPY } from './copy'
@@ -35,6 +39,15 @@ export const TOP_BAR_HEIGHT = 44
 /** The top bar's buttons, left to right. */
 export type TopItem = 'symbol' | 'interval' | 'chartType' | 'indicators' | 'layout' | 'settings'
 
+const ITEMS: readonly TopItem[] = [
+  'symbol',
+  'interval',
+  'chartType',
+  'indicators',
+  'layout',
+  'settings',
+]
+
 /** The pane menu panels the top bar's buttons open. */
 export type TopPanel = 'interval' | 'chartType' | 'indicators'
 
@@ -42,6 +55,8 @@ export function TopBar({
   ready,
   focus = { item: 'layout', n: 0 },
   onFocus,
+  onBlur,
+  onView,
   onSymbol,
   onPanel,
   onLayout,
@@ -53,6 +68,10 @@ export function TopBar({
   focus?: { item: TopItem; n: number }
   /** A button of the top bar took the focus. */
   onFocus?: (item: TopItem) => void
+  /** A button of the top bar lost the focus. */
+  onBlur?: (item: TopItem) => void
+  /** A button's view came (or went: null), for the screen's focus asks. */
+  onView?: (item: TopItem, view: HostInstance | null) => void
   /** The symbol, for this pane. */
   onSymbol: (pane: string) => void
   /** The interval, chart type or Indicators, for this pane, opened at that panel. */
@@ -68,6 +87,15 @@ export function TopBar({
       : (s.catalog?.chartTypes.find((t) => t.id === pane.chartType)?.name ?? pane.chartType),
   )
   const off = !ready || pane === null
+  /** Each button's view to the screen, one stable ref each. */
+  const refs = useMemo(
+    () =>
+      Object.fromEntries(
+        ITEMS.map((item) => [item, (view: HostInstance | null) => onView?.(item, view)]),
+      ) as Record<TopItem, (view: HostInstance | null) => void>,
+    [onView],
+  )
+  const blur = (item: TopItem) => () => onBlur?.(item)
   /** Each button is made again, preferred, when the focus is asked for it. */
   const key = (item: TopItem) => `${item}:${focus.item === item ? focus.n : 0}`
   const preferred = (item: TopItem) => focus.n > 0 && focus.item === item
@@ -78,58 +106,70 @@ export function TopBar({
     <View testID="chart-top-bar" style={styles.bar}>
       <TvButton
         key={key('symbol')}
+        ref={refs.symbol}
         preferred={preferred('symbol')}
         testID="topbar-symbol"
         label={pane === null ? TOP_COPY.symbol : symbolLabel(pane.symbol)}
         disabled={off}
+        shrink
         onFocus={() => onFocus?.('symbol')}
+        onBlur={blur('symbol')}
         onPress={() => {
           if (!off && id !== null) onSymbol(id)
         }}
       />
       <TvButton
         key={key('interval')}
+        ref={refs.interval}
         preferred={preferred('interval')}
         testID="topbar-interval"
         label={pane === null ? TOP_COPY.interval : pane.interval}
         disabled={off}
         onFocus={() => onFocus?.('interval')}
+        onBlur={blur('interval')}
         onPress={panel('interval', 'interval')}
       />
       <TvButton
         key={key('chartType')}
+        ref={refs.chartType}
         preferred={preferred('chartType')}
         testID="topbar-charttype"
         label={chartType ?? TOP_COPY.chartType}
         disabled={off}
-        shrink
         onFocus={() => onFocus?.('chartType')}
+        onBlur={blur('chartType')}
         onPress={panel('chartType', 'chartType')}
       />
       <TvButton
         key={key('indicators')}
+        ref={refs.indicators}
         preferred={preferred('indicators')}
         testID="topbar-indicators"
         label={TOP_COPY.indicators}
         disabled={off}
         onFocus={() => onFocus?.('indicators')}
+        onBlur={blur('indicators')}
         onPress={panel('indicators', 'indicators')}
       />
       <View style={styles.space} />
       <TvButton
         key={key('layout')}
+        ref={refs.layout}
         preferred={preferred('layout')}
         testID="top-layout"
         label={CHART_COPY.layout}
         onFocus={() => onFocus?.('layout')}
+        onBlur={blur('layout')}
         onPress={onLayout}
       />
       <TvButton
         key={key('settings')}
+        ref={refs.settings}
         preferred={preferred('settings')}
         testID="top-settings"
         label={CHART_COPY.settings}
         onFocus={() => onFocus?.('settings')}
+        onBlur={blur('settings')}
         onPress={onSettings}
       />
     </View>

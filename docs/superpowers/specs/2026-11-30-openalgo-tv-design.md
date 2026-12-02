@@ -165,7 +165,9 @@ chart does not show it.
   update. An index reads "Indices have no market depth" and shows open, high, low and close. A broker that gives no
   depth for a symbol: one line, "Your broker sends no depth for this symbol", and the quote's values.
 - **Remote:** the arrows move between tiles; Up from the top row reaches the list tabs, where Left and Right switch
-  lists; OK opens that symbol's chart (where it opens: section 5.3); Back returns to the chart. Nothing on this
+  lists; the Menu key gives the shown list's tab the focus from anywhere on the screen, as Menu reaches the top bar on
+  the chart (ruling M3-R3, Claude's, task 9b); OK opens that symbol's chart (where it opens: section 5.3); Back returns
+  to the chart. Nothing on this
   screen places an order (2, anti-goal).
 - **Data and cost:** live quotes only for the tiles on screen and one row either side; market depth for one symbol
   at a time, switched once focus has rested on a tile for about 300 ms, so scrolling does not churn the broker's
@@ -283,12 +285,16 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   and Back gives the focus back to the button. The buttons follow the active pane (the one the focus was last on) as
   it changes. An option or a future shows what a trader needs first: its underlying, strike and CE or PE (or FUT),
   then a compact expiry (task 10: `NIFTY 26000 CE 2 Dec` for NIFTY02DEC2626000CE, with the year only when the expiry is
-  not within the next twelve months, `NIFTY 26000 CE 2 Dec 2027`), and two contracts never look the same anywhere (the
-  top bar, the pane menu's title and its Symbol, which may take two lines); any other symbol ends in an ellipsis at 16
-  characters. The symbol button never gives up width (task 9b fix round 1), and nor does Indicators, a fixed word (task
-  10): in a full row (a monthly BANKNIFTY option, about 302 dp of the 864) the chart type gives up width instead, its
-  word ending in an ellipsis; measured in Roboto, the longest option beside any of the library's chart types still
-  leaves Indicators, Layout and Settings whole on the screen. The interval is the short code the web shows (`15m`), the menu names it in words. While
+  not within the next twelve months, `NIFTY 26000 CE 2 Dec 2027`), and two contracts never look the same where they are
+  named whole (the pane menu's title, which may take two lines; the top bar and the menu's Symbol row while they have
+  room, which in a full row end in an ellipsis, below and in the pane menu); any other symbol ends in an ellipsis at 16
+  characters. In a full row the symbol button gives up width first, its words ending in an ellipsis, and no other
+  button ever does (Milestone 3, task 9b, from the owner's TV: beside `NATURALGAS 325 CE 23 Dec` the chart type read
+  "Can...", although Roboto's widths said the row fit, so the TV's words are wider; until then the symbol kept its width
+  and the chart type gave it up, task 9b fix round 1 and task 10); the pane menu's title names the contract whole.
+  Measured in Roboto, and with words a tenth wider, the longest options (`MIDCPNIFTY 13250 PE 30 Dec`, `NIFTYNXT50 72500
+  CE 30 Dec`) beside any of the library's chart types leave the interval, the chart type, Indicators, Layout and
+  Settings whole on the screen. The interval is the short code the web shows (`15m`), the menu names it in words. While
   the chart loads or cannot be shown, the value buttons are dimmed and the focus passes them by (so are the chart
   tools); Layout and Settings work all the time, as the bottom row's Watchlist does. Its hint: "OK: change ·
   Left/Right: move · Down: chart"; on Layout and Settings "OK: open · Left/Right: move · Down: chart" (Claude's call,
@@ -306,7 +312,7 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   bottom-row pane enters the row at Watchlist, its first and most used button (task 5; section 5.0, "the most used
   first"). Option chain (task 8) opens `/optionchain?exchange=<EX>&symbol=<SYM>` for the active pane's instrument
   (each part encoded; `/optionchain` before the chart is ready), once on a quick double press. Back from the
-  watchlist or the option chain with no pick returns the focus to its own button. Measured in Roboto, the fullest row
+  watchlist or the option chain with no pick returns the focus to its own button (how: "Back to the chart", below). Measured in Roboto, the fullest row
   (Watchlist, Option chain, Zoom in, Zoom out, Reset view, Grid lines: Off, with their padding, ring, the focus grow
   and the gaps) fits in 864 dp. The TV check confirms the bottom row's words read from 3 m (Milestone 3, task 9).
 - **Chart sync's line** (task 9a): chart sync is no longer said in the top bar. Only when it applies, one line across
@@ -359,7 +365,7 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   pane shows already only gives the pane the focus, and is no change, task 10). Back from the search with no pick
   gives the focus back to the top bar's symbol, or to the pane whose menu opened it. After Retry (or an answer that
   takes away what had the focus) the focus goes to the first row found, or to the field when nothing is found (task
-  10). Hints: in the field "Type a symbol · Down: results" while there are rows and "Type a symbol · Back: return to
+  10). Hints: in the field "OK: type · Down: results" while there are rows and "OK: type · Back: return to
   chart" while there are none, while the TV keyboard is up over the field "Done: search · Back: hide the keyboard
   then return to chart" (task 9a: the field takes the first focus with the keyboard down, OK raises it, Back hides it
   and leaves the focus in the field, and the next Back returns to the chart; the field's own hint comes back at the
@@ -367,8 +373,8 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   Back: return to chart", on Retry
   "OK: try again · Back: return to chart". The remote's search and microphone keys open the TV's own Assistant, not the app's search (section
   5.6). **The watchlist in the search** (Claude's call, Milestone 3 plan): before anything is typed, the search lists
-  the shown watchlist's first 50 symbols under "From your watchlist: <name>", and the field's hint is "Type a symbol ·
-  Down: your watchlist". With the shown list empty there is no heading, and the hint stays "Type a symbol · Back:
+  the shown watchlist's first 50 symbols under "From your watchlist: <name>", and the field's hint is "OK: type ·
+  Down: your watchlist". With the shown list empty there is no heading, and the hint stays "OK: type · Back:
   return to chart".
 - **What the page refuses** (task 9b): a change the page cannot make (an interval it lacks, a study it refuses, a
   setting out of range, a symbol it cannot load as asked) is one line over the chart's bottom edge for 4 s, "Could not
@@ -382,7 +388,9 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
     - Up and Down zoom.
     - Select (or Menu) opens **the pane menu** (rulings M2-R14, M2-R16, M2-R18), a side panel the focus stays in,
       with seven items: Symbol (the symbol search, which lists the shown watchlist's first 50 symbols before
-      anything is typed); Interval (the web's favourites first,
+      anything is typed); a row's label is never cut, and its value (the pane's symbol, interval, chart type) gives
+      way on one line, its words ending in an ellipsis (task 9b, from the owner's TV: "Sym..." beside `NATURALGAS 325 CE
+      23 Dec` on two lines); Interval (the web's favourites first,
       then the server's list, in plain words: "15 minutes"); Chart type (every chart type the widget offers, by
       name: 17 in openalgo-charts 2.7.5 with the indicator and transform tiers); Indicators (Add indicator: a group,
       then a study, the built-ins and the trader's OpenScript studies, never a custom JavaScript indicator; at its top
@@ -450,7 +458,23 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   grid's one pane); on the tools
   "OK: apply · Left/Right: move · Up: back to the chart"; on Watchlist and Option chain "OK: open · Left/Right: move ·
   Up: back to the chart" (ruling M3-R1, Milestone 3 task 5); in the pane menu what OK, Left/Right and Back do there. A
-  pane the remote is inside has a thicker ring in an accent blue, so entering it shows.
+  pane the remote is inside has a thicker ring in an accent blue, so entering it shows. The line follows the focus as
+  the TV reports it, never an ask: from the moment a screen the chart opened covers it until a view of the chart reports
+  the focus again, it names no place, one blank caption line of the same height (Milestone 3, task 9b, from the owner's
+  TV: back from the watchlist it named Watchlist with no view focused).
+- **Back to the chart** (Milestone 3, task 9b, from the owner's TV, build 08ffe70: every return to the chart, from the
+  watchlist, the option chain, the search and Settings, and a search pick from the pane menu, left no view focused, so
+  the remote's first key went to Android's default, the top bar's symbol; and a leg pick left the focus on Option
+  chain, not the pane). The place the focus goes back to (the button the screen was opened from, the pane a pick went
+  into, the pane whose menu opened the search, Reload over a page that cannot be shown) is asked for the focus as it
+  is, never made again: `requestTVFocus` on its view, at once and again every 100 ms until it reports the focus, for
+  up to 1.5 s (`focusAsk.ts`). The reason is Android TV's: a pushed screen takes the chart's views out of the window,
+  and on Back the navigation state changes before the native stack puts them back; a view made preferred in between
+  took a focus Android cleared as it put the chart back, and Android then restored the view it had saved when the
+  chart was covered, which the remake had taken away (or, after a leg pick, the Option chain button). A remote key
+  after the place had the focus, Back, or any other ask on the chart ends the ask. With no focus at the place by 1.5 s
+  and no view of the chart focused, the active pane's overlay is asked (Reload over a page that cannot be shown), so
+  the window is never left with no view focused.
 - Changes made on the TV stay on the TV across app opens until Sync now (rulings M2-R12, M2-R13, task 11b; section
   5.3.1). The phone differs: its changes last until the app is opened again.
 - **Where a picked symbol opens** (Claude's call; ruling M2-R22, task 11c; ruling M3-R2, Claude's, Milestone 3 tasks 5
@@ -560,7 +584,9 @@ bottom row (ruling M3-R1, section 5.3).
   focus search would otherwise leave for Underlying or the view pill in the header), so the leg hint's "Left/Right:
   call or put" is true; Up and Down leave it. Down from the expiries lands on the focused leg, or on the nearest
   strike's same side when a refresh dropped its strike; when that side lists no contract, on the leg Android finds
-  nearest.
+  nearest. The Menu key gives the shown expiry's pill the focus from anywhere on the screen (Underlying while no pill
+  shows; nothing while the picker is open), as Menu reaches the top bar on the chart (ruling M3-R3, Claude's, task 9b,
+  from the owner's TV: 11 presses of Up from the ATM leg to the expiries of a 20-strike chain).
 - **Where it opens.** On the active pane's underlying (`chainTargetOf`, which accepts only underlyings matching the
   phone's `/^[A-Z0-9&-]{1,40}$/`), else NIFTY on NFO. The first focus is the ATM call (its put when the strike lists
   no call), unless the remote moved first.

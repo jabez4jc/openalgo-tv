@@ -54,7 +54,10 @@
 //
 // Task 10 (carried from task 9b's review, design 5.0):
 // - C2: an option or a future never looks like another: the title and the Symbol value say it as
-//   the top bar does (symbolLabel: strike, side and a compact expiry), and both may take two lines.
+//   the top bar does (symbolLabel: strike, side and a compact expiry); the title may take two lines.
+//   Milestone 3, task 9b (the owner's TV: with NATURALGAS 325 CE 23 Dec the Symbol row read
+//   "Sym..." with its value on two lines): a row's label is never cut, and its value gives way, on
+//   one line, its words ending in an ellipsis; the title names the contract whole.
 // - C3: the hint on a number or a choice offers "OK: apply" only once something on the panel
 //   changed; until then OK does nothing there.
 // - C4: a setting its study turns off dims what it says, never its focus ring.
@@ -498,8 +501,6 @@ export function PaneMenu({
           id: 'pane-menu-symbol',
           label: MENU_COPY.symbol,
           value: symbolLabel(info.symbol),
-          // an option's strike, side and expiry stay whole: two lines when one is too few (C2)
-          wrap: true,
           onPress: () => {
             onClose()
             if (onSearch !== undefined) onSearch(pane)
@@ -814,8 +815,6 @@ type MenuItem = {
   prefer?: boolean
   /** A colour's own colour, beside its name. */
   swatch?: string
-  /** Its value may take two lines rather than be cut (the Symbol, C2). */
-  wrap?: boolean
   onPress: () => void
 }
 
@@ -840,8 +839,9 @@ function MenuRow({
     <Text
       testID={`${item.id}-value`}
       tone="muted"
-      numberOfLines={item.wrap ? 2 : 1}
-      style={[styles.value, item.wrap ? styles.wide : null]}
+      numberOfLines={1}
+      ellipsizeMode="tail"
+      style={styles.rowValue}
     >
       {item.value}
     </Text>
@@ -864,7 +864,11 @@ function MenuRow({
             ]}
           />
         )}
-        <Text numberOfLines={1} style={styles.label}>
+        {/* beside a value the label is never cut: the value gives way (task 9b) */}
+        <Text
+          numberOfLines={1}
+          style={item.value !== undefined && !item.current ? styles.labelWhole : styles.label}
+        >
           {item.label}
         </Text>
         {right}
@@ -1077,9 +1081,11 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
   },
   label: { flex: 1 },
+  // a row's label beside its value: its own width, and the room left over (task 9b)
+  labelWhole: { flexGrow: 1, flexShrink: 0 },
   value: { flexShrink: 1, maxWidth: 160, textAlign: 'right' },
-  // the Symbol's value: room for an option's label, on two lines at most (C2)
-  wide: { maxWidth: 220 },
+  // a row's value (the Symbol's, an interval's name): it gives way on one line, never the label
+  rowValue: { flexShrink: 1, minWidth: 0, textAlign: 'right' },
   // an outline in the muted foreground reads at 3 m around Black and White in both themes (C7)
   swatch: { width: 20, height: 20, borderRadius: 10, borderWidth: 2 },
   // across the panel, its buttons inset as the rows are (final review, finding 1)

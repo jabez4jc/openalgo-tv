@@ -9,7 +9,7 @@
 // panel's "Market closed") and the depth read.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native'
 import { type ComponentProps, Profiler, type ReactElement, StrictMode } from 'react'
-import { AppState, BackHandler, StyleSheet } from 'react-native'
+import { AppState, BackHandler, StyleSheet, TVEventHandler } from 'react-native'
 import { z } from 'zod'
 import WatchlistRoute from '~/app/(app)/watchlist'
 import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
@@ -40,7 +40,7 @@ import type { Route, ScriptedReply, ScriptedRequest } from '../../../test/helper
 import { AUTH_OK, type FakeSocket } from '../../../test/helpers/fakeSocket'
 import { type FakeWatchlists, fakeWatchlists } from '../../../test/helpers/fakeWatchlists'
 import { seedSignedIn } from '../../../test/helpers/signedIn'
-import { DEPTH_COPY, WATCHLIST_COPY, WATCHLIST_HINT } from './copy'
+import { DEPTH_COPY, tabsHint, WATCHLIST_COPY, WATCHLIST_HINT } from './copy'
 import { DEPTH_MIDDLE, depthHalf, watchlistLayout } from './layout'
 import * as model from './model'
 import * as depthHook from './useDepthPanel'
@@ -1089,6 +1089,46 @@ describe('the tabs', () => {
     // the rest that follows changes nothing
     await pass(300)
     expect(tiles()).toEqual(BANKS.items.map(keyOf))
+  })
+
+  // Ruling M3-R3 (Claude's, task 9b, from the owner's TV): the Menu key reaches the screen's header,
+  // as it reaches the top bar on the chart: here, the shown list's tab, from any row of tiles.
+  test("Menu gives the shown list's tab the focus from any tile, and changes nothing else (ruling M3-R3)", async () => {
+    const keys: Array<(e: { eventType: string; eventKeyAction?: number }) => void> = []
+    jest.spyOn(TVEventHandler, 'addListener').mockImplementation((cb) => {
+      const key = cb as (typeof keys)[number]
+      keys.push(key)
+      return {
+        remove: () => {
+          const at = keys.indexOf(key)
+          if (at !== -1) keys.splice(at, 1)
+        },
+      } as ReturnType<typeof TVEventHandler.addListener>
+    })
+    const menu = () =>
+      act(() => {
+        for (const action of [0, 1])
+          for (const k of [...keys]) k({ eventType: 'menu', eventKeyAction: action })
+      })
+    await open({ view: web([NIFTY50, BANKS, FNO]), shown: 'banks' })
+    await focusOn(tileId(SBIN))
+    await focusOn(tileId(KOTAKBANK))
+    const before = new Set(preferredIds())
+    await menu()
+    await pass(20)
+    expect(preferredIds().filter((id) => !before.has(id))).toEqual(['wl-tab-banks'])
+    await focusOn('wl-tab-banks')
+    expect(hint()).toBe(tabsHint({ lists: 3, empty: false, retry: false }))
+    // the list shown stays; no pick, no leave
+    expect(tiles()).toEqual(BANKS.items.map(keyOf))
+    expect(mockRouter.back).not.toHaveBeenCalled()
+    // Menu's key up alone asks for nothing
+    const again = new Set(preferredIds())
+    await act(() => {
+      for (const k of [...keys]) k({ eventType: 'menu', eventKeyAction: 1 })
+    })
+    await pass(20)
+    expect(preferredIds().filter((id) => !again.has(id))).toEqual([])
   })
 
   test("Up from the top row reaches the shown list's tab: the tabs row is a focus guide whose one destination is that tab", async () => {

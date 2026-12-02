@@ -27,6 +27,7 @@ import { AccountProvider, SignedInProvider, useSignedInState } from '~/features/
 import { SETTINGS_COPY, SETTINGS_HINT, SETTINGS_SIGNING_OUT } from '~/features/account/copy'
 import { EMPTY_GRID, useGridStore } from '~/features/chart/gridStore'
 import { TV_DESK_NAME } from '~/features/chart/tvDesk'
+import * as focusRequest from '~/ui/tv/requestTVFocus'
 import server2039 from './fixtures/openalgo-2.0.3.9/server.json'
 import { chainReply } from './helpers/chains'
 import { expectLog, keepExpectedLogs } from './helpers/consoleLogs'
@@ -345,12 +346,17 @@ describe('the chart (the landing screen)', () => {
         },
       }
     })
+    // the views asked for the focus as they are (task 9b), by testID
+    const asks = jest.spyOn(focusRequest, 'requestTVFocus')
+    const asked = () =>
+      asks.mock.calls.map(([v]) => String((v as { props?: { testID?: string } })?.props?.testID))
     try {
       const s = await seedSignedIn()
       await inAppGroup(s, () => <ChartStack />)
       expect(screen.getByTestId('chart-screen')).toBeTruthy()
       // the bottom row's first button (ruling M3-R1), there while the chart loads
-      await fireEvent.press(screen.getByTestId('tool-watchlist'))
+      const button = screen.getByTestId('tool-watchlist')
+      await fireEvent.press(button)
       expect(mockPush).toHaveBeenCalledTimes(1)
       expect(mockPush).toHaveBeenCalledWith('/watchlist')
       expect(await screen.findByTestId('watchlist-screen')).toBeTruthy()
@@ -367,9 +373,12 @@ describe('the chart (the landing screen)', () => {
       expect(handled).toBe(true)
       expect(mockBack).toHaveBeenCalledTimes(1)
       await waitFor(() => expect(screen.queryByTestId('watchlist-screen')).toBeNull())
-      // the chart again, its Watchlist button made to take the focus back
+      // the chart again, its Watchlist button asked for the focus back as it is, never made again
+      // (task 9b, from the owner's TV)
       expect(screen.getByTestId('chart-screen')).toBeTruthy()
-      expect(screen.getByTestId('tool-watchlist').props.hasTVPreferredFocus).toBe(true)
+      expect(screen.getByTestId('tool-watchlist')).toBe(button)
+      expect(asked()).toContain('tool-watchlist')
+      expect(button.props.hasTVPreferredFocus).toBeFalsy()
       expect(mockReplace).not.toHaveBeenCalled()
       expect(useGridStore.getState().pick).toBeNull()
     } finally {

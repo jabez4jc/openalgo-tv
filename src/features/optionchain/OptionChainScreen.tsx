@@ -26,6 +26,14 @@
 //   event and the focus through the element's, by different paths, so a key heard within
 //   FOCUS_THEN_KEY_MS after a focus on another element than an open ask's is that focus's key, a
 //   move. A focus the ask's own element takes is no move, nor is a key long after a focus.
+//   The window starts once the focus is drawn (task 9b, from task 9a's review): the first commit
+//   after a focus stamps it again, so a slow render on the TV (its own state changes) cannot push
+//   the key that moved the focus out of it. A commit more than FOCUS_DRAWN_MS after the focus is
+//   not the focus's own, and a key ends the wait for one.
+// - The Menu key reaches the screen's header (ruling M3-R3, Claude's, task 9b, from the owner's TV:
+//   11 presses of Up from the ATM leg to the expiries of a 20-strike chain), as it reaches the top
+//   bar on the chart: the shown expiry's pill takes the focus, or Underlying while no pill shows;
+//   never while the picker is open. It moves the focus, so a chain that lands after it keeps it.
 // - The ladder is a focus guide: its destination is the focused leg's view while that view is on
 //   the tree (none otherwise, so Android's nearest leg), so Down from the expiries lands on it; it
 //   keeps Left and Right in it, so Left on a call and Right on a put stay on the ladder (the leg
@@ -151,6 +159,7 @@ type Ask =
   | { kind: 'leg'; id: string; side: Side; n: number }
   | { kind: 'underlying'; n: number }
   | { kind: 'problem'; n: number }
+  | { kind: 'expiry'; n: number }
 /** The focused leg: its strike and side, and the first row shown when it took the focus. */
 type Anchor = { id: string; strike: number; side: Side; firstRow: number }
 /** A half's key among the views on the tree. */
@@ -166,6 +175,11 @@ const isMove = (e: TVRemoteEvent) =>
  * JS by different paths (the remote's event, the element's), so either may come first (task 9a).
  */
 export const FOCUS_THEN_KEY_MS = 250
+/**
+ * How long after a focus its own render may still be drawn on the 32-bit TV, in ms: the first commit
+ * within it stamps the focus again (task 9b); a later one is another change's.
+ */
+export const FOCUS_DRAWN_MS = 1_000
 /** A leg's half, as an element of the screen. */
 const legElement = (id: string, side: Side) => `leg:${id}:${side}`
 /** The element of the screen an ask makes preferred. */
@@ -256,6 +270,8 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
    * taking the focus it asked for: a move key heard just after it is its key (task 9a).
    */
   const lastFocus = useRef<number | null>(null)
+  /** The last focus waits for its render to be drawn, to be stamped again then (task 9b). */
+  const drawnWait = useRef(false)
   /**
    * A focus arrived on one of the screen's elements (`el`, as `askedElement` names it): it changed,
    * so a pending key was a move.
@@ -269,7 +285,17 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
     if (movePending.current) atmFocus.current = false
     movePending.current = false
     lastFocus.current = asked ? null : monotonicNow()
+    drawnWait.current = !asked
   }, [])
+  // The first commit after a focus: the window starts again once its render is drawn (task 9b).
+  useLayoutEffect(() => {
+    if (!drawnWait.current) return
+    drawnWait.current = false
+    const at = lastFocus.current
+    if (at === null) return
+    const now = monotonicNow()
+    if (now - at <= FOCUS_DRAWN_MS) lastFocus.current = now
+  })
   const open = ask.n > spent
   const [spot, setSpot] = useState<Spot>('underlying')
   const spotRef = useRef(spot)
@@ -319,6 +345,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   activeNow.current = active
   const onRemote = useCallback((e: TVRemoteEvent) => {
     if (!activeNow.current || !isMove(e)) return
+    drawnWait.current = false
     const at = lastFocus.current
     if (at !== null && monotonicNow() - at <= FOCUS_THEN_KEY_MS) {
       // the focus this key moved was heard first: a move (task 9a)
@@ -367,6 +394,9 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   )
   const focusUnderlying = useCallback(() => {
     setAsk((a) => ({ kind: 'underlying', n: a.n + 1 }))
+  }, [])
+  const focusExpiry = useCallback(() => {
+    setAsk((a) => ({ kind: 'expiry', n: a.n + 1 }))
   }, [])
 
   // Each chain read: a new chain's ATM call takes the focus; a refresh keeps the focused leg, or
@@ -451,6 +481,25 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
     })
     return () => sub.remove()
   }, [active, leave, closePicker])
+
+  // Menu: the screen's header (ruling M3-R3), the shown expiry's pill, or Underlying while no pill
+  // shows; nothing while the picker is open. A move of the focus, as a D-pad key's.
+  const pillShown = v.expiries.kind === 'ready' && v.expiries.list.length > 0 && v.expiry !== null
+  const pillNow = useRef(pillShown)
+  pillNow.current = pillShown
+  const onMenu = useCallback(
+    (e: TVRemoteEvent) => {
+      if (!activeNow.current || e.eventType !== 'menu') return
+      if (e.eventKeyAction !== undefined && Number(e.eventKeyAction) === 1) return
+      if (pickerRef.current) return
+      atmFocus.current = false
+      movePending.current = false
+      if (pillNow.current) focusExpiry()
+      else focusUnderlying()
+    },
+    [focusExpiry, focusUnderlying],
+  )
+  useTVEventHandler(onMenu)
 
   // ── the handlers ──
   const onLegFocus = useCallback<LegFocus>(
@@ -601,6 +650,10 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
               : CHAIN_HINT.underlying(headerDown)
   const underlyingAsked = ask.kind === 'underlying'
   const problemAsked = ask.kind === 'problem'
+  const expiryAsk = useMemo(
+    () => (ask.kind === 'expiry' ? { n: ask.n, open: ask.n > spent && !picker } : null),
+    [ask, spent, picker],
+  )
 
   return (
     <QuoteTickerContext.Provider value={ticker}>
@@ -635,6 +688,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
             loading={expiriesLoading}
             expiries={expiryList}
             shown={v.expiry}
+            ask={expiryAsk}
             onFocus={onExpiryFocus}
             onPress={onExpiryPress}
           />

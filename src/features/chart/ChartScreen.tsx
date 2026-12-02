@@ -64,8 +64,8 @@
 // - The bottom row starts with Watchlist (ChartToolbar's `opens`; task 8 adds Option chain beside
 //   it). It opens `/watchlist` over the chart through `openAway`, which every screen the chart
 //   opens goes through, with the search's double press guard (SEARCH_OPEN_GUARD_MS). Back from it
-//   with no pick gives the focus back to Watchlist (`focusTool`), as Back from the search gives it
-//   to the symbol or the pane.
+//   with no pick gives the focus back to Watchlist (asked as it is since task 9b, below), as Back
+//   from the search gives it to the symbol or the pane.
 // - A symbol picked on the watchlist (`pickForChart`, no pane named) goes into the active pane by
 //   the search's own path: the grid stays as it was, the focus on that pane, and it is the TV's
 //   change once shown (ruling M3-R2, as ruling M2-R22 for the search).
@@ -82,6 +82,21 @@
 // - The row's hint offers Left/Right only while another button in the row can take the focus (the
 //   tools are passed by while the chart loads); the grid's says Down reaches Watchlist and the
 //   tools; inside a pane the hint is in the app's own form (from the owner's TV).
+//
+// Milestone 3, task 9b (the owner's TV, build 08ffe70: every return to the chart left no view
+// focused, and a leg pick left it on Option chain):
+// - Back to the chart, the place asked for (the button the screen was opened from, the pane a pick
+//   went into, Reload over a page that cannot be shown) is asked as it is, never made again:
+//   `requestTVFocus` on its view, at once and again every FOCUS_ASK_EVERY_MS until it reports the
+//   focus (focusAsk.ts says why once is not enough there). The view keeps its place, so Android's
+//   own restore finds it too. A remote key after the place had the focus, or Back (or any other
+//   ask on the chart), ends the ask: the remote moves on from there.
+// - With no focus at the place by FOCUS_ASK_BOUND_MS and no view of the chart focused, the active
+//   pane's overlay is asked (Reload over a page that cannot be shown): never no view focused.
+// - The hint line follows the focus reports, not the asks: from the moment a screen covers the
+//   chart until a view of the chart reports the focus again, it names no place.
+// - Each focus report is kept with its blur (`focused`): a focus Android clears as it puts the
+//   chart back is a blur with no focus after it, which is no focus.
 import { type Href, useRouter } from 'expo-router'
 import { type JSX, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -89,6 +104,8 @@ import {
   type HostInstance,
   type LayoutChangeEvent,
   StyleSheet,
+  type TVRemoteEvent,
+  useTVEventHandler,
   View,
 } from 'react-native'
 import { useChartSync } from '~/core/chartsync/contract'
@@ -97,7 +114,9 @@ import { DomHost } from '~/dom/bridge/DomHost'
 import type { GridDomProps } from '~/dom/bridge/protocol'
 import { Text } from '~/ui/Text'
 import { useTheme } from '~/ui/theme'
-import { spacing } from '~/ui/tokens'
+import { spacing, type as textSize } from '~/ui/tokens'
+import { startFocusAsk } from '~/ui/tv/focusAsk'
+import { requestTVFocus } from '~/ui/tv/requestTVFocus'
 import { Screen } from '~/ui/tv/Screen'
 import { TvButton } from '~/ui/tv/TvButton'
 import { optionChainHref, settingsHref, watchlistHref } from './away'
@@ -111,7 +130,7 @@ import { LayoutMenu } from './LayoutMenu'
 import { PaneMenu, type PanePanel } from './PaneMenu'
 import { PANE_NOTICE_HEIGHT, PaneNotice, usePaneProblem } from './PaneNotice'
 import { PaneOverlay, type PaneViewListener } from './PaneOverlay'
-import type { RemoteEffect } from './remote'
+import { keyOf, type RemoteEffect } from './remote'
 import { searchHref } from './SearchScreen'
 import { SyncNote, useSyncLine } from './SyncNote'
 import { TopBar, type TopItem } from './TopBar'
@@ -168,6 +187,26 @@ type AwayFrom = 'symbol' | 'pane' | 'settings' | ToolOpen
  */
 type Spot = 'cover' | 'reload' | 'syncNow' | 'failedReload' | 'open' | null
 
+/**
+ * A place of the chart that takes the focus, as the focus reports and the asks name it: a top bar
+ * button (`top:symbol`), a bottom row button (`tool:watchlist`), a pane's overlay (`pane:p1`), the
+ * loading cover, the Reload of a page that cannot be shown, the notice's Reload, Sync now.
+ */
+type Place =
+  | `top:${TopItem}`
+  | `tool:${ToolItem}`
+  | `pane:${string}`
+  | 'cover'
+  | 'reload'
+  | 'noticeReload'
+  | 'syncNow'
+
+/** A focus ask running for `place`: it held the focus once (`held`), and a key came since (`moved`). */
+type Asking = { place: Place; held: boolean; moved: boolean; stop: () => void }
+
+/** The hint line's height in dp: one caption line (design 5.0, `ceil(1.2 x size)`), with or without words. */
+export const HINT_LINE = Math.ceil(1.2 * textSize.caption)
+
 /** The top bar's buttons that open a menu or a screen, rather than change what the pane shows. */
 const TOP_OPENS: ReadonlySet<TopItem> = new Set<TopItem>(['layout', 'settings'])
 /** The bottom row's buttons that open a screen over the chart. */
@@ -199,24 +238,54 @@ export function ChartScreen(): JSX.Element {
   const opened = useRef(0)
   /** What the pane menu says the keys do where the focus is in it. */
   const [menuHint, setMenuHint] = useState<string | null>(null)
+  // ── the focus asks back to the chart (task 9b) ──
+  /** The place that has the focus as the reports say (a focus, and no blur since), else null. */
+  const focused = useRef<Place | null>(null)
+  /** The focus ask running back to the chart, if any. */
+  const asking = useRef<Asking | null>(null)
+  /** Any other ask on the chart, or the remote's Back, ends a focus ask: it moves on from there. */
+  const stopAsk = useCallback(() => {
+    asking.current?.stop()
+    asking.current = null
+  }, [])
+  /** Each place's view on screen (the panes' are `paneViews`): what a focus ask asks. */
+  const views = useRef(new Map<Place, HostInstance>())
+  const setView = useCallback((place: Place, view: HostInstance | null) => {
+    if (view !== null) {
+      views.current.set(place, view)
+      return
+    }
+    views.current.delete(place)
+    // a view that went with the focus reports no blur: it has the focus no more
+    if (focused.current === place) focused.current = null
+  }, [])
+  /**
+   * The hint line names a place: false from the moment a screen of the chart's covers it until a
+   * view of the chart reports the focus again (the hint follows the reports, not the asks).
+   */
+  const [placed, setPlaced] = useState(true)
+
   /** A top bar button takes the focus (a menu closed, or Menu asked for the top bar). */
   const [topFocus, setTopFocus] = useState<{ item: TopItem; n: number }>({
     item: 'layout',
     n: 0,
   })
-  const focusTop = useCallback((item: TopItem) => setTopFocus((f) => ({ item, n: f.n + 1 })), [])
-  /** A bottom row button that opens a screen takes the focus (back from its screen, no pick). */
-  const [toolFocus, setToolFocus] = useState<{ item: ToolOpen; n: number }>({
-    item: 'watchlist',
-    n: 0,
-  })
-  const focusTool = useCallback((item: ToolOpen) => setToolFocus((f) => ({ item, n: f.n + 1 })), [])
+  const focusTop = useCallback(
+    (item: TopItem) => {
+      stopAsk()
+      setTopFocus((f) => ({ item, n: f.n + 1 }))
+    },
+    [stopAsk],
+  )
   /**
    * The pane notice went while its Reload had the focus, or Up or Back from the top bar or the
    * chart tools, or the pane menu closed: the active pane (or the entered one) takes it back.
    */
   const [paneFocus, setPaneFocus] = useState(0)
-  const paneFocusBack = useCallback(() => setPaneFocus((n) => n + 1), [])
+  const paneFocusBack = useCallback(() => {
+    stopAsk()
+    setPaneFocus((n) => n + 1)
+  }, [stopAsk])
   /** Back from the top bar over a page that cannot be shown: Reload takes the focus. */
   const [reloadFocus, setReloadFocus] = useState(0)
   const [spot, setSpot] = useState<Spot>(null)
@@ -224,16 +293,22 @@ export function ChartScreen(): JSX.Element {
   spotRef.current = spot
   /** Each pane overlay's view on screen, by pane: the chart tools name the home pane's as Up. */
   const [paneViews, setPaneViews] = useState<Readonly<Record<string, HostInstance>>>({})
-  const onPaneView = useCallback<PaneViewListener>(
-    (pane, view, mounted) =>
-      setPaneViews((v) => {
-        if (mounted) return v[pane] === view ? v : { ...v, [pane]: view }
-        if (v[pane] !== view) return v
-        const { [pane]: _gone, ...rest } = v
-        return rest
-      }),
-    [],
-  )
+  /** The same, as the asks read it at their next look. */
+  const paneViewsNow = useRef(new Map<string, HostInstance>())
+  const onPaneView = useCallback<PaneViewListener>((pane, view, mounted) => {
+    const now = paneViewsNow.current
+    if (mounted) now.set(pane, view)
+    else if (now.get(pane) === view) {
+      now.delete(pane)
+      if (focused.current === `pane:${pane}`) focused.current = null
+    }
+    setPaneViews((v) => {
+      if (mounted) return v[pane] === view ? v : { ...v, [pane]: view }
+      if (v[pane] !== view) return v
+      const { [pane]: _gone, ...rest } = v
+      return rest
+    })
+  }, [])
   const home = useGridStore(homePane)
   const ready = page.phase === 'ready'
   /** The active pane's notice shows: the pane overlays start under it. */
@@ -252,6 +327,68 @@ export function ChartScreen(): JSX.Element {
   // while a chart shows: over a page that cannot be shown the screensaver and sleep may come
   // (final review, task 10 carry).
   useChartKeepAwake(active && shown)
+
+  /** A place's view now: a pane's overlay, or the loading cover while it stands for the panes. */
+  const viewOf = useCallback((place: Place): HostInstance | undefined => {
+    if (!place.startsWith('pane:')) return views.current.get(place)
+    return paneViewsNow.current.get(place.slice('pane:'.length)) ?? views.current.get('cover')
+  }, [])
+  /** The place holds the focus now; a pane's while the cover stands for it and has it too. */
+  const holds = useCallback((place: Place): boolean => {
+    const at = focused.current
+    if (at === place) return true
+    return place.startsWith('pane:') && at === 'cover' && views.current.has('cover')
+  }, [])
+  /**
+   * Asks `place` for the focus, as it is, until it reports it (task 9b). With no focus at it by the
+   * bound and no view of the chart focused (and no menu open), the safety net (`net`) asks the
+   * active pane's overlay, or Reload over a page that cannot be shown.
+   */
+  const askFocus = useCallback(
+    function ask(place: Place, net = true) {
+      asking.current?.stop()
+      const run: Asking = { place, held: false, moved: false, stop: () => {} }
+      asking.current = run
+      run.stop = startFocusAsk({
+        ask: () => {
+          requestTVFocus(viewOf(place))
+        },
+        holds: () => holds(place),
+        done: () => run.held && run.moved,
+        onBound: () => {
+          if (asking.current === run) asking.current = null
+          if (!net || focused.current !== null || menuRef.current !== null) return
+          const home = homePane(useGridStore.getState())
+          ask(!shownRef.current ? 'reload' : home !== null ? `pane:${home}` : 'cover', false)
+        },
+      })
+    },
+    [viewOf, holds],
+  )
+  /** A focus report: the place has it; a running ask's place took what it asked for. */
+  const reportFocus = useCallback(
+    (place: Place) => {
+      focused.current = place
+      const run = asking.current
+      if (run !== null && holds(run.place)) run.held = true
+      setPlaced(true)
+    },
+    [holds],
+  )
+  /** A blur report: the place has the focus no more (unless another has reported it since). */
+  const reportBlur = useCallback((place: Place) => {
+    if (focused.current === place) focused.current = null
+  }, [])
+  // A key of the remote after the asked place had the focus: the remote moves on from there.
+  const activeNow = useRef(active)
+  activeNow.current = active
+  const onAnyKey = useCallback((e: TVRemoteEvent) => {
+    if (!activeNow.current || keyOf(e) === null) return
+    const run = asking.current
+    if (run?.held) run.moved = true
+  }, [])
+  useTVEventHandler(onAnyKey)
+  useEffect(() => stopAsk, [stopAsk])
 
   /** The pane the remote is inside, as the screen last drew it (the pane menu's pane). */
   const enteredRef = useRef<string | null>(null)
@@ -317,10 +454,17 @@ export function ChartScreen(): JSX.Element {
     },
     [router],
   )
-  // a screen in front: the next press opens one again once the chart is back
+  // A screen in front: the next press opens one again once the chart is back. While a screen the
+  // chart opened covers it, no place of the chart has the focus, and the hint names none until one
+  // reports it again (task 9b).
   useEffect(() => {
-    if (!active) awayAsked.current = Number.NEGATIVE_INFINITY
-  }, [active])
+    if (active) return
+    awayAsked.current = Number.NEGATIVE_INFINITY
+    if (awayFrom.current === null) return
+    stopAsk()
+    focused.current = null
+    setPlaced(false)
+  }, [active, stopAsk])
   /** The bottom row's buttons that open a screen, left to right (ruling M3-R1). */
   const opens = useMemo<readonly OpenButton[]>(
     () => [
@@ -369,12 +513,14 @@ export function ChartScreen(): JSX.Element {
     const already = s.panes[pane] !== undefined && shows(s.panes[pane])
     if (!already) post({ op: 'symbol', pane, inst })
     if (!already) whenShown(pane, shows, markTvChange, REFUSED_COPY.symbol)
-    // the grid as it was, the focus on that pane (ruling M2-R22)
+    // the grid as it was, the focus on that pane (ruling M2-R22), asked as it is (task 9b: not
+    // the button the screen was opened from, which Android would put back)
     leavePane()
-    paneFocusBack()
-  }, [pick, active, ready, post, markTvChange, leavePane, paneFocusBack])
-  // Back from a screen with no pick: the focus where it was opened from. The row's buttons are
-  // there while a chart shows; over a page that cannot be shown, Reload takes it.
+    askFocus(`pane:${pane}`)
+  }, [pick, active, ready, post, markTvChange, leavePane, askFocus])
+  // Back from a screen with no pick: the focus where it was opened from, asked as it is (task 9b).
+  // The row's buttons are there while a chart shows; over a page that cannot be shown, Reload. A
+  // pick that waits for the chart (not ready yet) asks its pane, or the cover standing for it.
   const wasActive = useRef(active)
   useEffect(() => {
     const was = wasActive.current
@@ -382,13 +528,16 @@ export function ChartScreen(): JSX.Element {
     if (was || !active) return
     const from = awayFrom.current
     awayFrom.current = null
-    if (from === null || useGridStore.getState().pick !== null) return
-    if (from === 'symbol') focusTop('symbol')
-    else if (from === 'settings') focusTop('settings')
-    else if (from === 'pane') paneFocusBack()
-    else if (shownRef.current) focusTool(from)
-    else setReloadFocus((n) => n + 1)
-  }, [active, focusTop, paneFocusBack, focusTool])
+    if (from === null) return
+    const s = useGridStore.getState()
+    const paneAsk = (pane: string | null): Place => (pane === null ? 'cover' : `pane:${pane}`)
+    if (s.pick !== null) {
+      const p = s.pick.pane
+      askFocus(paneAsk(p !== null && s.order.includes(p) ? p : targetPane(s)))
+    } else if (from === 'symbol' || from === 'settings') askFocus(`top:${from}`)
+    else if (from === 'pane') askFocus(paneAsk(enteredRef.current ?? homePane(s)))
+    else askFocus(shownRef.current ? `tool:${from}` : 'reload')
+  }, [active, askFocus])
   const said = useGridStore((s) => s.said)
 
   // A page that cannot be shown: Back from the top bar returns to Reload; from Reload it is the
@@ -397,11 +546,12 @@ export function ChartScreen(): JSX.Element {
     if (shown || !active) return
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (spotRef.current === 'failedReload') return false
+      stopAsk()
       setReloadFocus((n) => n + 1)
       return true
     })
     return () => sub.remove()
-  }, [shown, active])
+  }, [shown, active, stopAsk])
 
   // Reload takes the focus only for a problem that came on the pane already active: not one the
   // remote moved onto (the page's `active` and the pane's notice arrive together then).
@@ -478,38 +628,61 @@ export function ChartScreen(): JSX.Element {
     setMenu(null)
     return true
   }, [])
-  // Where the focus went: the remote's mode, and the spot the hint line names.
+  // Where the focus went: the remote's mode, and the spot the hint line names. Every report is
+  // kept, menu or not, for the focus asks (task 9b).
   const { topBarFocus, paneFocus: onPaneFocus, toolbarFocus, coverFocus } = remote
   const onTopFocus = useCallback(
     (item: TopItem) => {
+      reportFocus(`top:${item}`)
       if (!outside()) return
       setSpot(TOP_OPENS.has(item) ? 'open' : null)
       topBarFocus()
     },
-    [outside, topBarFocus],
+    [reportFocus, outside, topBarFocus],
+  )
+  const onTopBlur = useCallback((item: TopItem) => reportBlur(`top:${item}`), [reportBlur])
+  const onTopView = useCallback(
+    (item: TopItem, view: HostInstance | null) => setView(`top:${item}`, view),
+    [setView],
   )
   const onPaneFocused = useCallback(
     (pane: string) => {
+      reportFocus(`pane:${pane}`)
       if (!outside()) return
       setSpot(null)
       onPaneFocus(pane)
     },
-    [outside, onPaneFocus],
+    [reportFocus, outside, onPaneFocus],
   )
+  const onPaneBlur = useCallback((pane: string) => reportBlur(`pane:${pane}`), [reportBlur])
   const onToolbarFocus = useCallback(
     (item: ToolItem) => {
+      reportFocus(`tool:${item}`)
       if (!outside()) return
       setSpot(TOOL_OPENS.has(item) ? 'open' : null)
       toolbarFocus()
     },
-    [outside, toolbarFocus],
+    [reportFocus, outside, toolbarFocus],
+  )
+  const onToolbarBlur = useCallback((item: ToolItem) => reportBlur(`tool:${item}`), [reportBlur])
+  const onOpenView = useCallback(
+    (item: ToolOpen, view: HostInstance | null) => setView(`tool:${item}`, view),
+    [setView],
   )
   const onCoverFocus = useCallback(() => {
+    reportFocus('cover')
     if (!outside()) return
     setSpot('cover')
     coverFocus()
-  }, [outside, coverFocus])
+  }, [reportFocus, outside, coverFocus])
+  const onCoverBlur = useCallback(() => reportBlur('cover'), [reportBlur])
+  const onCoverView = useCallback((view: HostInstance | null) => setView('cover', view), [setView])
+  const onReloadView = useCallback(
+    (view: HostInstance | null) => setView('reload', view),
+    [setView],
+  )
   const onAboveFocus = (which: 'reload' | 'syncNow') => () => {
+    reportFocus(which === 'reload' ? 'noticeReload' : 'syncNow')
     if (!outside()) return
     setSpot(which)
     topBarFocus()
@@ -521,6 +694,8 @@ export function ChartScreen(): JSX.Element {
   const hint = (() => {
     if (menu?.kind === 'pane' && !menu.closing) return menuHint ?? HINT_COPY.menu
     if (menu?.kind === 'layout') return HINT_COPY.menu
+    // back from a screen over the chart, until a place reports the focus: no place (task 9b)
+    if (!placed) return HINT_COPY.none
     // a page that cannot be shown: Reload, or the top bar over it
     if (!shown) {
       return spot !== 'failedReload' && mode.kind === 'topBar'
@@ -547,6 +722,8 @@ export function ChartScreen(): JSX.Element {
             ready={ready}
             focus={topFocus}
             onFocus={onTopFocus}
+            onBlur={onTopBlur}
+            onView={onTopView}
             onSymbol={(pane) => openAway(searchHref(pane), 'symbol')}
             onPanel={(pane, start, from) =>
               setMenu({ kind: 'pane', pane, start, from, n: ++opened.current })
@@ -582,13 +759,17 @@ export function ChartScreen(): JSX.Element {
                   onEnter={remote.enter}
                   onEnteredPress={() => remote.press('select')}
                   onPaneFocus={onPaneFocused}
+                  onPaneBlur={onPaneBlur}
                   onPaneView={onPaneView}
                   onCoverFocus={onCoverFocus}
+                  onCoverBlur={onCoverBlur}
+                  onCoverView={onCoverView}
                 />
                 {notice ? (
                   <PaneNotice
                     onLeave={paneFocusBack}
                     onFocus={onAboveFocus('reload')}
+                    onBlur={() => reportBlur('noticeReload')}
                     takeFocus={active && menu === null && mode.kind === 'grid' && !movedOnto}
                   />
                 ) : null}
@@ -601,16 +782,26 @@ export function ChartScreen(): JSX.Element {
                 {/* a pill, as every button is (final review, finding 2); made again to take the focus */}
                 <TvButton
                   key={`reload:${reloadFocus}`}
+                  ref={onReloadView}
                   testID="chart-reload"
                   label={CHART_COPY.reload}
                   preferred
-                  onFocus={() => setSpot('failedReload')}
+                  onFocus={() => {
+                    reportFocus('reload')
+                    setSpot('failedReload')
+                  }}
+                  onBlur={() => reportBlur('reload')}
                   onPress={page.reload}
                 />
               </View>
             )}
             {lineShown ? (
-              <SyncNote line={syncLine} onFocus={onAboveFocus('syncNow')} onLeave={paneFocusBack} />
+              <SyncNote
+                line={syncLine}
+                onFocus={onAboveFocus('syncNow')}
+                onBlur={() => reportBlur('syncNow')}
+                onLeave={paneFocusBack}
+              />
             ) : null}
             {menu?.kind === 'layout' ? <LayoutMenu onClose={closeLayout} /> : null}
             {menu?.kind === 'pane' ? (
@@ -629,8 +820,9 @@ export function ChartScreen(): JSX.Element {
           {shown ? (
             <ChartToolbar
               opens={opens}
-              focus={toolFocus}
               onFocus={onToolbarFocus}
+              onBlur={onToolbarBlur}
+              onOpenView={onOpenView}
               up={home === null ? null : (paneViews[home] ?? null)}
             />
           ) : null}
@@ -698,5 +890,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   failed: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg },
-  hint: { marginTop: spacing.xs },
+  // one caption line, as tall with no words (back from a screen, task 9b): the chart never moves
+  hint: { marginTop: spacing.xs, height: HINT_LINE, lineHeight: HINT_LINE },
 })

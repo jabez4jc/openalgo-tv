@@ -75,6 +75,11 @@ export function gridHint(row: { top: boolean; bottom: boolean }): string {
  * says "OK: open" (design 5.3), where its value buttons say "OK: change".
  */
 export const HINT_COPY = {
+  /**
+   * Back from a screen over the chart, until a place of the chart reports the focus: the line names
+   * no place (task 9b, from the owner's TV: it named one with no view focused).
+   */
+  none: '',
   grid: gridHint({ top: true, bottom: true }),
   pane: PANE_HINT,
   toolbar: 'OK: apply · Left/Right: move · Up: back to the chart',
@@ -242,13 +247,17 @@ export const SEARCH_COPY = {
   fromWatchlist: (name: string) => `From your watchlist: ${name}`,
 } as const
 
-/** The symbol search's hint line, true for where the focus is (ruling M2-R16 item 2). */
+/**
+ * The symbol search's hint line, true for where the focus is (ruling M2-R16 item 2). The field at
+ * rest (its first focus, and after Back hid the keyboard) names OK, the key that raises the TV
+ * keyboard, as the framed fields do (task 9b, from task 9a's review).
+ */
 export const SEARCH_HINT = {
   /** The field with nothing found below it: Down goes nowhere (task 10, C11). */
-  field: 'Type a symbol · Back: return to chart',
-  fieldResults: 'Type a symbol · Down: results',
+  field: 'OK: type · Back: return to chart',
+  fieldResults: 'OK: type · Down: results',
   /** The field with nothing typed, over the shown watchlist's rows (Milestone 3, task 5). */
-  fieldWatchlist: 'Type a symbol · Down: your watchlist',
+  fieldWatchlist: 'OK: type · Down: your watchlist',
   /**
    * The TV keyboard up over the field: Down moves among its keys, Done searches, and Back hides it,
    * then returns to the chart (task 9a, as the underlying picker's field says). Both of Back's steps,

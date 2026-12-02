@@ -13,6 +13,7 @@ import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
 import { ApiError, userMessage } from '~/core/http/errors'
 import type { PollConsumer } from '~/core/realtime/polling'
 import type { SubRequest } from '~/core/realtime/subscriptions'
+import * as ticker from '~/core/realtime/ticker'
 import { useConnection } from '~/core/services/connection'
 import {
   createServices,
@@ -1750,6 +1751,88 @@ describe("the option chain's finishing fixes (task 8b)", () => {
     await answered()
     expect(chainCalls().at(-1)?.body).toMatchObject({ expiry_date: '30DEC26' })
     expect(askedSince(before)).toEqual(['oc-ce-24550'])
+  })
+
+  // Task 9a's review: the window was stamped as the focus handler began, before the render its own
+  // state changes cause; on the TV a slow render pushed the key that moved the focus out of it.
+  // The window starts once that render is drawn.
+  test('a focus heard before its key whose render is slow on the TV: the key just after the render is still its move', async () => {
+    const real = chainHook.useOptionChain
+    /** How much later the clock reads after the next render of the screen: a slow TV. */
+    const slow = { next: 0, offset: 0 }
+    const now = performance.now.bind(performance)
+    jest.spyOn(ticker, 'monotonicNow').mockImplementation(() => now() + slow.offset)
+    jest.spyOn(chainHook, 'useOptionChain').mockImplementation((...a) => {
+      slow.offset += slow.next
+      slow.next = 0
+      return real(...a)
+    })
+    oa.chain = 'hold'
+    await open()
+    await focusOn('oc-underlying')
+    // Right to the view: its focus first, and its render takes longer than the window
+    slow.next = FOCUS_THEN_KEY_MS + 50
+    await act(async () => {
+      fireEvent(screen.getByTestId('oc-view'), 'focus')
+    })
+    await remote('right')
+    const before = new Set(preferredNow())
+    oa.chain = 'ok'
+    for (const release of oa.chainHeld.splice(0)) release()
+    await answered()
+    expect(legs()).toContain('oc-ce-24550')
+    expect(askedSince(before)).toEqual([])
+    expect(legsPreferred()).toEqual([])
+  })
+
+  // Ruling M3-R3 (Claude's, task 9b, from the owner's TV: 11 presses of Up from the ATM leg to the
+  // expiries of a 20-strike chain): the Menu key reaches the screen's header, as on the chart.
+  test("Menu gives the shown expiry's pill the focus from the ladder; with no pills, Underlying; never while the picker is open (ruling M3-R3)", async () => {
+    const menu = () =>
+      act(() => {
+        for (const action of [0, 1])
+          for (const k of [...keys]) k({ eventType: 'menu', eventKeyAction: action })
+      })
+    await open()
+    await focusOn('oc-ce-24550')
+    let before = new Set(preferredNow())
+    await menu()
+    await pass(20)
+    expect(askedSince(before)).toEqual(['oc-expiry-02DEC26'])
+    await focusOn('oc-expiry-02DEC26')
+    expect(hint()).toBe(CHAIN_HINT.expiry('strikes'))
+    // another expiry shown: Menu from its ladder reaches that one
+    await press('oc-expiry-09DEC26')
+    await answered()
+    await focusOn('oc-ce-24550')
+    before = new Set(preferredNow())
+    await menu()
+    await pass(20)
+    expect(askedSince(before)).toEqual(['oc-expiry-09DEC26'])
+    // the picker open: Menu is nothing (the picker keeps the focus)
+    await focusOn('oc-underlying')
+    await press('oc-underlying')
+    expect(screen.getByTestId('oc-picker')).toBeTruthy()
+    before = new Set(preferredNow())
+    await menu()
+    await pass(20)
+    expect(askedSince(before).filter((id) => id.startsWith('oc-expiry-'))).toEqual([])
+  })
+
+  test('Menu with no expiry pill shown (an underlying with no expiries) gives Underlying the focus (ruling M3-R3)', async () => {
+    const menu = () =>
+      act(() => {
+        for (const action of [0, 1])
+          for (const k of [...keys]) k({ eventType: 'menu', eventKeyAction: action })
+      })
+    oa.expiries = { NIFTY: [] }
+    await open()
+    expect(screen.getByTestId('oc-change-underlying')).toBeTruthy()
+    await focusOn('oc-change-underlying')
+    const before = new Set(preferredNow())
+    await menu()
+    await pass(20)
+    expect(askedSince(before)).toEqual(['oc-underlying'])
   })
 
   test('a key long after a focus no key made is a key of its own: one that moves nothing keeps the ask', async () => {
