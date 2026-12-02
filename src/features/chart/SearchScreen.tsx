@@ -32,6 +32,10 @@
 // stays on screen while newer words are searched (the old rows stay until the new ones come).
 // Task 8b: the keyboard's Done searches the words again at once when their last answer failed or
 // they have none yet (`submitSearch`), as it did before task 8.
+// Task 9a: while the TV keyboard is up over the field (TvTextField's `onTyping`: OK on the field
+// raises it, and Back, Done, a key that reaches the app or the field's blur say it went), the hint
+// says what its keys do: "Done: search · Back: close the keyboard". Back hides it and leaves the
+// focus in the field, whose own hint is then true again.
 import { type Href, useRouter } from 'expo-router'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
@@ -98,6 +102,8 @@ export function SearchScreen({ pane }: { pane: string | null }) {
   const [query, setQuery] = useState('')
   const search = useSymbolSearch(query)
   const [spot, setSpot] = useState<Spot>('field')
+  /** The TV keyboard is up over the field. */
+  const [typing, setTyping] = useState(false)
   const spotRef = useRef(spot)
   spotRef.current = spot
   /** The field is made again as the preferred view: an answer took the focus's place away (C1). */
@@ -158,6 +164,7 @@ export function SearchScreen({ pane }: { pane: string | null }) {
           capitals
           preferred
           onFocus={() => setSpot('field')}
+          onTyping={setTyping}
           onChangeText={setQuery}
           onSubmit={() => submitSearch(search)}
         />
@@ -222,7 +229,7 @@ export function SearchScreen({ pane }: { pane: string | null }) {
         ) : null}
       </View>
       <Text testID="search-hint" variant="caption" tone="muted" numberOfLines={1}>
-        {spot === 'field' ? fieldHint : SEARCH_HINT[spot]}
+        {spot !== 'field' ? SEARCH_HINT[spot] : typing ? SEARCH_HINT.fieldTyping : fieldHint}
       </Text>
     </Screen>
   )

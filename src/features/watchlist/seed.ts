@@ -16,9 +16,18 @@
 //   nothing a later read holds.
 // - Final review: a seeded key whose quote the store let go (60 s after its last tile unmounted) and
 //   that no read holds is read again when its row mounts again.
+// - Task 9a: a key that multiquotes answered with no data (its `data` null or left out) gets no
+//   quote in the store, so it looked unread at every move and each move read it again. It counts as
+//   read while its tile is mounted and until it has been off screen as long as the store keeps a
+//   quote whose tiles went (SEED_NO_DATA_MS, the store's 60 s); then, mounted again, it is read
+//   again, in case it has data now. Back at the front, it is read again with every mounted tile.
+// - Task 9a: after the close a volume or OI of 0 is no answer (multiquoteToPatch's `closed`, by the
+//   result's own exchange, as the quotes poll takes it): a screen that comes back to the front after
+//   the close re-seeds its tiles and must not write 0 over the day's Volume.
 import { useEffect, useRef } from 'react'
 import { MultiQuotesSchema } from '~/core/http/schemas'
 import { log } from '~/core/log/logger'
+import { isExchangeOpen } from '~/core/realtime/marketHours'
 import { multiquoteToPatch, quoteKey } from '~/core/realtime/protocol'
 import { monotonicNow } from '~/core/realtime/ticker'
 import { useServices } from '~/core/services/services'
@@ -29,6 +38,12 @@ import type { WatchItem } from '~/core/watchlists/contract'
  * time of the change before. A first change after a rest is read at once.
  */
 export const SEED_REST_MS = 200
+
+/**
+ * How long a key read with no data stays read once its tile is off screen: the tick store's
+ * `evictAfterMs`, the time it keeps a quote whose tiles went.
+ */
+export const SEED_NO_DATA_MS = 60_000
 
 /**
  * A seed read queued or out: its abort, the keys it reads and the seeded set they are in, and
@@ -67,6 +82,13 @@ export function useSeedMounted(items: readonly WatchItem[], active: boolean): vo
   const reads = useRef(new Set<Read>())
   /** When the mounted rows last changed (a monotonic clock: a wall-clock step changes nothing). */
   const movedAt = useRef(Number.NEGATIVE_INFINITY)
+  /**
+   * The keys read with no data, each with when its tile went off screen (a monotonic time), or null
+   * while it is mounted.
+   */
+  const noData = useRef(new Map<string, number | null>())
+  /** The keys mounted now. */
+  const mountedKeys = useRef(new Set<string>())
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -78,10 +100,21 @@ export function useSeedMounted(items: readonly WatchItem[], active: boolean): vo
   const sig = items.map((i) => quoteKey(i.exchange, i.symbol)).join(',')
 
   // A read none of whose rows is mounted now is dropped: queued, it never goes out; out, it is
-  // aborted.
+  // aborted. A key read with no data starts its time off screen as its tile goes, and back on
+  // screen after SEED_NO_DATA_MS it is unread again.
   useEffect(() => {
     const on = new Set(sig.split(','))
+    mountedKeys.current = on
     for (const r of reads.current) if (!r.keys.some((k) => on.has(k))) drop(r)
+    const t = monotonicNow()
+    for (const [k, goneAt] of noData.current) {
+      if (!on.has(k)) {
+        if (goneAt === null) noData.current.set(k, t)
+      } else if (goneAt !== null) {
+        if (t - goneAt >= SEED_NO_DATA_MS) noData.current.delete(k)
+        else noData.current.set(k, null)
+      }
+    }
   }, [sig])
 
   // Off the front, or gone: every read still queued or out is dropped.
@@ -98,15 +131,17 @@ export function useSeedMounted(items: readonly WatchItem[], active: boolean): vo
     if (!active) {
       // off the front: the next time it comes back, every mounted tile is read again, at once
       seeded.current = new Set()
+      noData.current = new Map()
       movedAt.current = Number.NEGATIVE_INFINITY
       return
     }
     // A key is seeded while the store still holds its quote or a read for it is out: the store
     // lets a quote go 60 s after its last tile unmounts, and with no tick on subscribe (after the
     // close) the row that comes back must be read again (final review, finding 1).
+    // A key read with no data is seeded too, until its time off screen is up (task 9a).
     const needs = (set: Set<string>, k: string) => {
       if (!set.has(k)) return true
-      if (store.get(k) !== undefined) return false
+      if (store.get(k) !== undefined || noData.current.has(k)) return false
       for (const r of reads.current) if (r.keys.includes(k)) return false
       return true
     }
@@ -130,8 +165,20 @@ export function useSeedMounted(items: readonly WatchItem[], active: boolean): vo
         .call('multiquotes', { symbols }, MultiQuotesSchema, { signal: read.ctrl.signal })
         .then((results) => {
           if (!mounted.current || seeded.current !== set) return
+          const now = Date.now()
+          const answered = new Set<string>()
           for (const r of results) {
-            if (r.data) store.seed(quoteKey(r.exchange, r.symbol), multiquoteToPatch(r.data), at)
+            if (!r.data) continue
+            const k = quoteKey(r.exchange, r.symbol)
+            answered.add(k)
+            // after the close a 0 volume or OI is no answer (task 9a, as the quotes poll)
+            const closed = !isExchangeOpen(r.exchange, now)
+            store.seed(k, multiquoteToPatch(r.data, { closed }), at)
+          }
+          // read, with no data: not read again at each move (task 9a)
+          const t = monotonicNow()
+          for (const k of keys) {
+            if (!answered.has(k)) noData.current.set(k, mountedKeys.current.has(k) ? null : t)
           }
         })
         .catch((e: unknown) => {

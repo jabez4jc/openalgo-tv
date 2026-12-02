@@ -1,5 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
-import { StyleSheet, TextInput, type TextInputInstance, View } from 'react-native'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Keyboard,
+  StyleSheet,
+  TextInput,
+  type TextInputInstance,
+  type TVRemoteEvent,
+  useTVEventHandler,
+  View,
+} from 'react-native'
 import { Text } from '../Text'
 import { useTheme } from '../theme'
 import { focus, outline, spacing } from '../tokens'
@@ -33,10 +41,28 @@ import { Focusable } from './Focusable'
  * as the pane menu. So Done also makes the box again (a new key) as the preferred view, which takes
  * the focus back as it is made (task 11c fix round 1, findings 2 and 3).
  * OK holds the ring and the grow across the hand-off: the box's blur comes before the TextInput's
- * focus, so the box would shrink and show its edge for a moment (final review (f)). `onTyping`
- * tells the caller when a framed field's TextInput has the focus, which is when the TV keyboard is
- * up: Down moves among its keys and Back closes it, so the screen's hint says so (final review
- * (g)). A plain field's TextInput takes the D-pad focus itself, so it reports nothing.
+ * focus, so the box would shrink and show its edge for a moment (final review (f)).
+ *
+ * `onTyping` tells the caller whether the TV keyboard is up: Down moves among its keys and Back
+ * closes it, so the screen's hint says so (final review (g); task 9a). The TextInput's focus is not
+ * the keyboard. On Android, Back hides the keyboard and leaves the focus in the TextInput: the
+ * keyboard takes Back before the app sees it, and react-native-tvos 0.88.1's ReactEditText.onKeyUp
+ * only flips a private flag, so no blur comes (the field keeps its ring, and Down then reaches the
+ * rows below it). So the keyboard is up:
+ * - from the TextInput's focus, for a framed field (OK in the box focuses it, which opens the
+ *   keyboard; the D-pad never reaches it); and from OK's key up on a TextInput that has the focus,
+ *   for either field (TextView.onKeyUp opens the keyboard after the key up has reached the app: a
+ *   plain field's TextInput takes the D-pad focus with the keyboard down, and a framed one keeps the
+ *   focus after Back); and from Keyboard's keyboardDidShow while the TextInput has the focus;
+ * - until whichever comes first: the TextInput's blur, the keyboard's Done, Keyboard's
+ *   keyboardDidHide, or a D-pad key or OK that reaches the app (useTVEventHandler), since the
+ *   keyboard takes those itself while it is up. keyboardDidShow and keyboardDidHide come from the
+ *   root view's IME insets (ReactRootView.checkForKeyboardEvents), which a TV's keyboard may never
+ *   change, so a key is the one sign every TV gives: until it comes after Back, the hint may still
+ *   say "Back: close the keyboard". A media or channel key can pass the keyboard while it is up, so
+ *   it says nothing.
+ * The field hears the remote and the keyboard only while it is mounted, and a field that goes while
+ * the keyboard is up says it is down.
  */
 export function TvTextField({
   value,
@@ -64,12 +90,13 @@ export function TvTextField({
   /** The box takes the focus, and OK in it types (task 11c). */
   framed?: boolean
   onFocus?: () => void
-  /** A framed field's TextInput took (true) or let go of (false) the focus: the TV keyboard. */
+  /** The TV keyboard came up (true) or went down (false) over this field (see above). */
   onTyping?: (typing: boolean) => void
 }) {
   const t = useTheme()
-  /** The TextInput has the focus: what the remote does types. */
-  const [typing, setTyping] = useState(false)
+  /** The TextInput has the focus (the keyboard up or not): the field's ring. */
+  const [focused, setFocused] = useState(false)
+  const focusedRef = useRef(false)
   /** A framed field's box has the focus. */
   const [boxed, setBoxed] = useState(false)
   const [pref] = useState(preferred)
@@ -80,14 +107,41 @@ export function TvTextField({
   const input = useRef<TextInputInstance>(null)
   const typed = useRef(onTyping)
   typed.current = onTyping
+  /** The TV keyboard is up, as last told to `onTyping`. */
   const said = useRef(false)
-  const sayTyping = (now: boolean) => {
-    setTyping(now)
-    if (now) setHanding(false)
-    if (!framed || said.current === now) return
+  const sayTyping = useCallback((now: boolean) => {
+    if (said.current === now) return
     said.current = now
     typed.current?.(now)
+  }, [])
+  const setFocus = (now: boolean) => {
+    focusedRef.current = now
+    setFocused(now)
   }
+  // A D-pad key or OK that reaches the app: the keyboard is down, since it takes them while it is
+  // up; OK's key up on the focused TextInput then raises it (see above).
+  const onKey = useCallback(
+    (e: TVRemoteEvent) => {
+      if (!KEYBOARD_KEYS.has(e.eventType)) return
+      const up = e.eventKeyAction !== undefined && Number(e.eventKeyAction) === 1
+      if (up && OK_KEYS.has(e.eventType) && focusedRef.current) sayTyping(true)
+      else sayTyping(false)
+    },
+    [sayTyping],
+  )
+  useTVEventHandler(onKey)
+  useEffect(() => {
+    const shown = Keyboard.addListener('keyboardDidShow', () => {
+      if (focusedRef.current) sayTyping(true)
+    })
+    const hidden = Keyboard.addListener('keyboardDidHide', () => sayTyping(false))
+    return () => {
+      shown.remove()
+      hidden.remove()
+      // a field that goes takes its keyboard with it
+      sayTyping(false)
+    }
+  }, [sayTyping])
   // a hand-off the TextInput never took (the keyboard did not open) lets go of the hold
   useEffect(() => {
     if (!handing) return
@@ -101,22 +155,29 @@ export function TvTextField({
       accessibilityLabel={label}
       value={value}
       onChangeText={onChangeText}
-      onSubmitEditing={
-        framed
-          ? () => {
-              onSubmit()
-              // Done's blur reaches a TextInput that is made again with its box: it may never come
-              sayTyping(false)
-              setAgain((n) => n + 1)
-            }
-          : onSubmit
-      }
+      onSubmitEditing={() => {
+        onSubmit()
+        // Done closes the keyboard
+        sayTyping(false)
+        if (!framed) return
+        // Done's blur reaches a TextInput that is made again with its box: it may never come
+        setFocus(false)
+        setAgain((n) => n + 1)
+      }}
       submitBehavior={framed ? 'blurAndSubmit' : undefined}
       onFocus={() => {
-        sayTyping(true)
+        setFocus(true)
+        if (framed) {
+          // OK in the box: the focus has arrived, and the keyboard opens with it
+          setHanding(false)
+          sayTyping(true)
+        }
         onFocus?.()
       }}
-      onBlur={() => sayTyping(false)}
+      onBlur={() => {
+        setFocus(false)
+        sayTyping(false)
+      }}
       // a framed field's box is the preferred view; a plain field's TextInput ignores the flag on
       // Android TV (see above)
       hasTVPreferredFocus={framed ? undefined : preferred}
@@ -132,7 +193,7 @@ export function TvTextField({
               {
                 color: t.c.foreground,
                 backgroundColor: t.c.card,
-                borderColor: typing ? t.focus : t.c.border,
+                borderColor: focused ? t.focus : t.c.border,
               },
             ]
       }
@@ -149,9 +210,9 @@ export function TvTextField({
           testID={testID}
           // made again by Done: preferred as it is made, so it takes the focus back
           preferred={again > 0 || pref}
-          // typing, or OK handing the focus to the TextInput, the field still has the focus: the
-          // ring and the grow stay on the box
-          held={typing || handing}
+          // the TextInput has the focus (the keyboard up or not), or OK hands it the focus: the
+          // field still has the focus, so the ring and the grow stay on the box
+          held={focused || handing}
           onFocus={() => {
             setBoxed(true)
             setHanding(false)
@@ -164,7 +225,7 @@ export function TvTextField({
           }}
           style={{ backgroundColor: t.c.card }}
         >
-          {boxed || typing || handing ? null : (
+          {boxed || focused || handing ? null : (
             <View
               testID={`${testID}-edge`}
               pointerEvents="none"
@@ -182,6 +243,21 @@ export function TvTextField({
 
 /** How long OK's hand-off holds the box's ring if the TextInput never takes the focus. */
 const HAND_OFF_MS = 1000
+
+/** OK, as the app hears it (a long press too). */
+const OK_KEYS: ReadonlySet<string> = new Set(['select', 'longSelect'])
+/** The keys the TV keyboard takes while it is up: the D-pad and OK, held or not. */
+const KEYBOARD_KEYS: ReadonlySet<string> = new Set([
+  ...OK_KEYS,
+  'up',
+  'down',
+  'left',
+  'right',
+  'longUp',
+  'longDown',
+  'longLeft',
+  'longRight',
+])
 
 const styles = StyleSheet.create({
   label: { marginBottom: spacing.xs },

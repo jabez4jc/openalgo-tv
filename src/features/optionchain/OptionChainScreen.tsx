@@ -22,6 +22,10 @@
 //   chain that lands then keeps the focus where the remote put it; its ATM leg is still the
 //   ladder's destination, so Down from the expiries lands on it. OK is not a move. The ATM leg is
 //   its call, or its put when the strike lists no call.
+//   The rule holds whichever the app hears first (task 9a): the key comes through the remote's
+//   event and the focus through the element's, by different paths, so a key heard within
+//   FOCUS_THEN_KEY_MS after a focus on another element than an open ask's is that focus's key, a
+//   move. A focus the ask's own element takes is no move, nor is a key long after a focus.
 // - The ladder is a focus guide: its destination is the focused leg's view while that view is on
 //   the tree (none otherwise, so Android's nearest leg), so Down from the expiries lands on it; it
 //   keeps Left and Right in it, so Left on a call and Right on a put stay on the ladder (the leg
@@ -50,7 +54,7 @@ import {
   useTVEventHandler,
   View,
 } from 'react-native'
-import { createScreenTicker } from '~/core/realtime/ticker'
+import { createScreenTicker, monotonicNow } from '~/core/realtime/ticker'
 import { LIVE_EVERY_MS, useLiveQuote } from '~/core/realtime/useLive'
 import { QuoteTickerContext } from '~/core/realtime/useQuote'
 import { useScreenActive } from '~/core/realtime/useScreenActive'
@@ -157,6 +161,15 @@ type Problem = { message: string; button: 'retry' | 'change' }
 const MOVES = new Set(['up', 'down', 'left', 'right'])
 const isMove = (e: TVRemoteEvent) =>
   MOVES.has(e.eventType) && !(e.eventKeyAction !== undefined && Number(e.eventKeyAction) === 1)
+/**
+ * How soon after a focus a move key may be the one that moved it, in ms: the key and the focus reach
+ * JS by different paths (the remote's event, the element's), so either may come first (task 9a).
+ */
+export const FOCUS_THEN_KEY_MS = 250
+/** A leg's half, as an element of the screen. */
+const legElement = (id: string, side: Side) => `leg:${id}:${side}`
+/** The element of the screen an ask makes preferred. */
+const askedElement = (a: Ask) => (a.kind === 'leg' ? legElement(a.id, a.side) : a.kind)
 
 /** A chain's ATM leg: its call, or its put when the strike lists no call; its row in the middle. */
 function atmLegOf(ladder: { items: readonly LadderItem[]; atmIndex: number }) {
@@ -224,6 +237,8 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
 
   // ── the focus ──
   const [ask, setAsk] = useState<Ask>({ kind: 'underlying', n: 1 })
+  const askRef = useRef(ask)
+  askRef.current = ask
   /** The `n` of the last ask whose element has been made. */
   const made = useRef(0)
   useLayoutEffect(() => {
@@ -231,16 +246,29 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   }, [ask])
   /** Every ask up to this `n` is spent: an element of it made from now on is not preferred. */
   const [spent, setSpent] = useState(0)
+  const spentRef = useRef(0)
   /** A D-pad key went down and no focus has arrived since: a move, if the focus now changes. */
   const movePending = useRef(false)
   /** The ATM leg (and a problem's button) may still take the focus: the remote has not moved. */
   const atmFocus = useRef(true)
-  /** A focus arrived on one of the screen's elements: it changed, so a pending key was a move. */
-  const spend = useCallback(() => {
+  /**
+   * The last focus to arrive, when (a monotonic time), unless it was an open ask's own element
+   * taking the focus it asked for: a move key heard just after it is its key (task 9a).
+   */
+  const lastFocus = useRef<number | null>(null)
+  /**
+   * A focus arrived on one of the screen's elements (`el`, as `askedElement` names it): it changed,
+   * so a pending key was a move.
+   */
+  const spend = useCallback((el: string) => {
     const n = made.current
+    const a = askRef.current
+    const asked = a.n > spentRef.current && el === askedElement(a)
+    spentRef.current = Math.max(spentRef.current, n)
     setSpent((s) => Math.max(s, n))
     if (movePending.current) atmFocus.current = false
     movePending.current = false
+    lastFocus.current = asked ? null : monotonicNow()
   }, [])
   const open = ask.n > spent
   const [spot, setSpot] = useState<Spot>('underlying')
@@ -281,6 +309,8 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
     atmNext.current = true
     atmFocus.current = true
     movePending.current = false
+    // a focus before the ask moved nothing since it
+    lastFocus.current = null
   }, [])
   // A move of the remote while the screen is in front: an ATM leg not yet made asks for nothing.
   // A key is a move only once the focus changes after it (the next focus to arrive): Up on
@@ -288,7 +318,16 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   const activeNow = useRef(active)
   activeNow.current = active
   const onRemote = useCallback((e: TVRemoteEvent) => {
-    if (activeNow.current && isMove(e)) movePending.current = true
+    if (!activeNow.current || !isMove(e)) return
+    const at = lastFocus.current
+    if (at !== null && monotonicNow() - at <= FOCUS_THEN_KEY_MS) {
+      // the focus this key moved was heard first: a move (task 9a)
+      atmFocus.current = false
+      movePending.current = false
+      lastFocus.current = null
+      return
+    }
+    movePending.current = true
   }, [])
   useTVEventHandler(onRemote)
 
@@ -416,7 +455,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   // ── the handlers ──
   const onLegFocus = useCallback<LegFocus>(
     (id, side, strike) => {
-      spend()
+      spend(legElement(id, side))
       const s = now.current
       const at = s.index.get(id)
       setSpot('leg')
@@ -440,7 +479,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
     [leave],
   )
   const onExpiryFocus = useCallback(() => {
-    spend()
+    spend('expiry')
     setSpot('expiry')
   }, [spend])
   const shownCode = v.expiry === null ? null : expiryCode(v.expiry)
@@ -575,7 +614,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
               shrink
               preferred={underlyingAsked && open && !picker}
               onFocus={() => {
-                spend()
+                spend('underlying')
                 setSpot('underlying')
               }}
               onPress={() => setPicker(true)}
@@ -586,7 +625,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
               testID="oc-view"
               label={CHAIN_COPY.view[view]}
               onFocus={() => {
-                spend()
+                spend('view')
                 setSpot('view')
               }}
               onPress={() => setView((w) => (w === 'price' ? 'greeks' : 'price'))}
@@ -619,7 +658,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
                   }
                   preferred={problemAsked && open && !picker}
                   onFocus={() => {
-                    spend()
+                    spend('problem')
                     setSpot(problem.button)
                   }}
                   onPress={problem.button === 'retry' ? onRetry : () => setPicker(true)}

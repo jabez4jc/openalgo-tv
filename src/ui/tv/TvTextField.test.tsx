@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react-native'
-import { Animated, StyleSheet, TextInput } from 'react-native'
+import { act, fireEvent, render, screen } from '@testing-library/react-native'
+import { Animated, StyleSheet, TextInput, TVEventHandler } from 'react-native'
 import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
+import { fakeKeyboard } from '../../../test/helpers/fakeKeyboard'
 import { buildTheme, ThemeProvider } from '../theme'
 import { focus, outline, tokens } from '../tokens'
 import { TvTextField } from './TvTextField'
@@ -315,32 +316,188 @@ test('framed: OK holds the ring and the grow across the box-to-keyboard hand-off
   }
 })
 
-test('framed: onTyping tells the caller when the TV keyboard types (a true hint while typing; final review (g))', async () => {
-  const onTyping = jest.fn()
-  await render(
-    <TvTextField
-      testID="find"
-      label="L"
-      value=""
-      framed
-      onTyping={onTyping}
-      onChangeText={() => {}}
-      onSubmit={() => {}}
-    />,
+// ── onTyping: whether the TV keyboard is up (final review (g); task 9a) ──────────────────────────
+// The hint lines follow it: while the keyboard is up, Down moves among its keys and Back closes it.
+// On Android, Back hides the keyboard but leaves the focus in the TextInput: the keyboard takes Back
+// before the app sees it, and react-native-tvos 0.88.1's ReactEditText.onKeyUp only flips a private
+// flag, so no blur comes. What is heard instead: Keyboard's keyboardDidHide (from the root's IME
+// insets, which a TV may never change), and any D-pad key or OK that reaches the app, since the
+// keyboard takes those while it is up. OK on a TextInput that has the focus with the keyboard down
+// raises it again (TextView.onKeyUp), after its key up has reached the app.
+
+/** Every remote key listener (useTVEventHandler), as Android keeps them. */
+let keys: Array<(e: { eventType: string; eventKeyAction?: number }) => void> = []
+let keyboard: ReturnType<typeof fakeKeyboard>
+beforeEach(() => {
+  keys = []
+  jest.spyOn(TVEventHandler, 'addListener').mockImplementation((cb) => {
+    const key = cb as (typeof keys)[number]
+    keys.push(key)
+    return {
+      remove: () => {
+        const at = keys.indexOf(key)
+        if (at !== -1) keys.splice(at, 1)
+      },
+    } as ReturnType<typeof TVEventHandler.addListener>
+  })
+  keyboard = fakeKeyboard()
+})
+afterEach(() => jest.restoreAllMocks())
+
+/** A remote key as the app hears it: its key down (0), or its key up (1). */
+const remote = (eventType: string, eventKeyAction: 0 | 1) =>
+  act(() => {
+    for (const k of [...keys]) k({ eventType, eventKeyAction })
+  })
+/** A press of a remote key: its key down, then its key up. */
+const pressKey = async (eventType: string) => {
+  await remote(eventType, 0)
+  await remote(eventType, 1)
+}
+const tvKeyboard = (name: 'keyboardDidShow' | 'keyboardDidHide') => act(() => keyboard.emit(name))
+
+const typingField = (framed: boolean, onTyping: (typing: boolean) => void) =>
+  render(
+    <ThemeProvider>
+      <TvTextField
+        testID="find"
+        label="L"
+        value=""
+        framed={framed}
+        onTyping={onTyping}
+        onChangeText={() => {}}
+        onSubmit={() => {}}
+      />
+    </ThemeProvider>,
   )
+/** A framed field: OK in its box gives the focus to its TextInput, which opens the keyboard. */
+const okInBox = async () => {
   await fireEvent(screen.getByTestId('find'), 'focus')
-  expect(onTyping).not.toHaveBeenCalledWith(true)
+  await pressKey('select')
   await fireEvent.press(screen.getByTestId('find'))
   await fireEvent(screen.getByTestId('find'), 'blur')
   await fireEvent(screen.getByTestId('find-input'), 'focus')
+}
+
+test('framed: onTyping says the keyboard is up from OK in the box until Done closes it', async () => {
+  const onTyping = jest.fn()
+  await typingField(true, onTyping)
+  // the box has the focus: nothing types until OK
+  await fireEvent(screen.getByTestId('find'), 'focus')
+  expect(onTyping).not.toHaveBeenCalled()
+  await okInBox()
   expect(onTyping).toHaveBeenLastCalledWith(true)
-  // Done closes the keyboard
   await fireEvent(screen.getByTestId('find-input'), 'submitEditing')
   expect(onTyping).toHaveBeenLastCalledWith(false)
-  // OK again, then Back closes the keyboard (the TextInput's blur)
-  await fireEvent.press(screen.getByTestId('find'))
-  await fireEvent(screen.getByTestId('find-input'), 'focus')
+  expect(onTyping).toHaveBeenCalledTimes(2)
+})
+
+test('framed: Back closes the keyboard and leaves the focus in the TextInput: keyboardDidHide says it is down, the ring stays, and OK raises it again', async () => {
+  const onTyping = jest.fn()
+  await typingField(true, onTyping)
+  await okInBox()
   expect(onTyping).toHaveBeenLastCalledWith(true)
+  // Back: the keyboard hides, and no blur comes
+  await tvKeyboard('keyboardDidHide')
+  expect(onTyping).toHaveBeenLastCalledWith(false)
+  // the field still has the focus: the ring and the grow stay on the box
+  expect(flat(screen.getByTestId('find')).borderColor).toBe(tokens.dark.primary)
+  expect(screen.queryByTestId('find-edge')).toBeNull()
+  // OK on the TextInput raises the keyboard again: its key up reaches the app first
+  await pressKey('select')
+  expect(onTyping).toHaveBeenLastCalledWith(true)
+  // the keyboard says it is up as well: once is enough
+  await tvKeyboard('keyboardDidShow')
+  expect(onTyping).toHaveBeenCalledTimes(3)
+})
+
+test('framed: with no keyboardDidHide (it may never come on the TV), the next D-pad key or OK that reaches the app says the keyboard is down', async () => {
+  const onTyping = jest.fn()
+  await typingField(true, onTyping)
+  await okInBox()
+  expect(onTyping).toHaveBeenLastCalledWith(true)
+  // Back hid the keyboard, unheard; Down then reaches the app, its key down first
+  await remote('down', 0)
+  expect(onTyping).toHaveBeenLastCalledWith(false)
+  // OK raises it again; Back, unheard; Left's key up alone (no key downs) says it is down
+  await pressKey('select')
+  expect(onTyping).toHaveBeenLastCalledWith(true)
+  await remote('left', 1)
+  expect(onTyping).toHaveBeenLastCalledWith(false)
+  // OK again, Back unheard, and OK once more: its key down says down, its key up says up again
+  await pressKey('select')
+  await remote('select', 0)
+  expect(onTyping).toHaveBeenLastCalledWith(false)
+  await remote('select', 1)
+  expect(onTyping).toHaveBeenLastCalledWith(true)
+  // a media or channel key can pass the keyboard while it is up: it says nothing
+  await pressKey('playPause')
+  await pressKey('channelDown')
+  expect(onTyping).toHaveBeenLastCalledWith(true)
+  // Down to the results: the TextInput's blur says it as well
   await fireEvent(screen.getByTestId('find-input'), 'blur')
+  expect(onTyping).toHaveBeenLastCalledWith(false)
+  expect(flat(screen.getByTestId('find')).borderColor).toBe('transparent')
+})
+
+test('keyboardDidShow says the keyboard is up only while the TextInput has the focus; OK in the box before it has it says nothing', async () => {
+  const onTyping = jest.fn()
+  await typingField(true, onTyping)
+  await fireEvent(screen.getByTestId('find'), 'focus')
+  // another field's keyboard, or OK in the box itself: this field types nothing
+  await tvKeyboard('keyboardDidShow')
+  await pressKey('select')
+  expect(onTyping).not.toHaveBeenCalled()
+  await okInBox()
+  await tvKeyboard('keyboardDidHide')
+  expect(onTyping).toHaveBeenLastCalledWith(false)
+  // the keyboard comes up again over the focused TextInput: typing
+  await tvKeyboard('keyboardDidShow')
+  expect(onTyping).toHaveBeenLastCalledWith(true)
+})
+
+test('a plain field: the D-pad focus on its TextInput is not typing; OK on it raises the keyboard; keyboardDidHide, a key, the blur and Done each say it is down', async () => {
+  const onTyping = jest.fn()
+  await typingField(false, onTyping)
+  await fireEvent(screen.getByTestId('find'), 'focus')
+  expect(onTyping).not.toHaveBeenCalled()
+  // the focused TextInput keeps its ring
+  expect(flat(screen.getByTestId('find')).borderColor).toBe(tokens.dark.primary)
+  await pressKey('select')
+  expect(onTyping).toHaveBeenLastCalledWith(true)
+  // Back: hidden, no blur; the ring stays
+  await tvKeyboard('keyboardDidHide')
+  expect(onTyping).toHaveBeenLastCalledWith(false)
+  expect(flat(screen.getByTestId('find')).borderColor).toBe(tokens.dark.primary)
+  await pressKey('select')
+  expect(onTyping).toHaveBeenLastCalledWith(true)
+  await remote('down', 0)
+  expect(onTyping).toHaveBeenLastCalledWith(false)
+  await pressKey('select')
+  await fireEvent(screen.getByTestId('find'), 'submitEditing')
+  expect(onTyping).toHaveBeenLastCalledWith(false)
+  await pressKey('select')
+  expect(onTyping).toHaveBeenLastCalledWith(true)
+  await fireEvent(screen.getByTestId('find'), 'blur')
+  expect(onTyping).toHaveBeenLastCalledWith(false)
+  expect(flat(screen.getByTestId('find')).borderColor).toBe(tokens.dark.border)
+  // OK with the focus elsewhere types nothing
+  await pressKey('select')
+  expect(onTyping).toHaveBeenCalledTimes(8)
+})
+
+test('the field hears the remote and the keyboard only while it is mounted; a field that goes while typing says the keyboard is down', async () => {
+  const onTyping = jest.fn()
+  expect(keys).toHaveLength(0)
+  const view = await typingField(true, onTyping)
+  expect(keys).toHaveLength(1)
+  expect(keyboard.count('keyboardDidShow')).toBe(1)
+  expect(keyboard.count('keyboardDidHide')).toBe(1)
+  await okInBox()
+  expect(onTyping).toHaveBeenLastCalledWith(true)
+  await view.unmount()
+  expect(keys).toHaveLength(0)
+  expect(keyboard.count('keyboardDidShow')).toBe(0)
+  expect(keyboard.count('keyboardDidHide')).toBe(0)
   expect(onTyping).toHaveBeenLastCalledWith(false)
 })

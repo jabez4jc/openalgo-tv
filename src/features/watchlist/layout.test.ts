@@ -5,7 +5,7 @@
 // Milestone 3, task 6: the fullest depth panel fits the panel's inside. Task 6b: with the live price
 // and the change under the header, the two prices of a level 16 dp apart, and the widest quantity
 // the ladder can show, computed.
-import { fmtPct, fmtPrice, fmtSigned } from '~/ui/format'
+import { fmtPct, fmtPrice, fmtQty, fmtSigned } from '~/ui/format'
 import { focus, spacing, type } from '~/ui/tokens'
 import { CONTENT, lineOf } from '~/ui/tv/box'
 import { windowInset } from '~/ui/tv/WindowedRows'
@@ -235,10 +235,13 @@ test('the fullest panel fits', () => {
     half,
   )
 
-  // a stats cell, half the width: a label over its value
+  // a stats cell, half the width: a label over its value. The Volume is written whole (fmtQty, as
+  // DepthPanel shows it), not in the levels' short units (task 9a)
   const cell = statsCell(width)
   expect(2 * cell + STATS_GAP).toBeCloseTo(width, 6)
-  for (const text of [DEPTH_COPY.prevClose, price, DEPTH_COPY.volume, most]) {
+  const volume = fmtQty(123_456_789)
+  expect(volume).toBe('12,34,56,789')
+  for (const text of [DEPTH_COPY.prevClose, price, DEPTH_COPY.volume, volume]) {
     fits(`stats cell: ${text}`, textWidth(text, size), cell)
   }
 

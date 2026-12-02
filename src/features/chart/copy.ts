@@ -247,6 +247,11 @@ export const SEARCH_HINT = {
   fieldResults: 'Type a symbol · Down: results',
   /** The field with nothing typed, over the shown watchlist's rows (Milestone 3, task 5). */
   fieldWatchlist: 'Type a symbol · Down: your watchlist',
+  /**
+   * The TV keyboard up over the field: Down moves among its keys, Done searches and Back closes it
+   * (task 9a, as the underlying picker's field says).
+   */
+  fieldTyping: 'Done: search · Back: close the keyboard',
   list: 'OK: open chart · Back: return to chart',
   retry: 'OK: try again · Back: return to chart',
 } as const

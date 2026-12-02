@@ -11,6 +11,7 @@ import type { GridCommand, PaneInfo, PaneStudy } from '~/dom/bridge/protocol'
 import { buildTheme, ThemeProvider } from '~/ui/theme'
 import { focus as FOCUS, outline, spacing } from '~/ui/tokens'
 import { type FakeChartSync, fakeChartSync } from '../../../test/helpers/fakeChartSync'
+import { fakeKeyboard } from '../../../test/helpers/fakeKeyboard'
 import { type GridControls, GridControlsContext } from './controls'
 import { HINT_COPY, intervalName, MENU_COPY, NAMED_COLOURS } from './copy'
 import { EMPTY_GRID, useGridStore } from './gridStore'
@@ -1179,6 +1180,44 @@ test('words that find nothing say so, and the groups come back once the field is
   expect(screen.getByTestId('pane-menu-add').props.hasTVPreferredFocus).toBe(true)
 })
 
+// Back hides the TV keyboard and leaves the focus in the field's TextInput (no blur on Android): the
+// hint is the box's again once the app hears the keyboard go (keyboardDidHide), or, where that never
+// comes, the next D-pad key or OK that reaches the app; OK there raises the keyboard again (task 9a).
+test("Back that closes the TV keyboard gives Type to find the box's hint again, though the field keeps the focus: from keyboardDidHide, or from the next key", async () => {
+  const keyboard = fakeKeyboard()
+  /** A press of a remote key: its key down, then its key up. */
+  const pressKey = async (eventType: string) => {
+    await act(async () => {
+      for (const action of [0, 1])
+        for (const key of [...keys]) key({ eventType, eventKeyAction: action })
+    })
+    await flush()
+  }
+  await open('indicators')
+  await press('pane-menu-add')
+  await focus('pane-menu-find')
+  await press('pane-menu-find')
+  await fireEvent(screen.getByTestId('pane-menu-find'), 'blur')
+  await focus('pane-menu-find-input')
+  expect(lastHint()).toBe(HINT_COPY.findTyping)
+  // Back: the keyboard goes, the focus stays in the field
+  await act(async () => keyboard.emit('keyboardDidHide'))
+  await flush()
+  expect(lastHint()).toBe(HINT_COPY.findGroups)
+  // OK on the field raises it again
+  await pressKey('select')
+  expect(lastHint()).toBe(HINT_COPY.findTyping)
+  // Back, and no keyboardDidHide: Down reaches the app, so the keyboard is down
+  await tv('down')
+  expect(lastHint()).toBe(HINT_COPY.findGroups)
+  // OK again, then Down into the groups: the blur says it too
+  await pressKey('select')
+  expect(lastHint()).toBe(HINT_COPY.findTyping)
+  await fireEvent(screen.getByTestId('pane-menu-find-input'), 'blur')
+  await flush()
+  expect(lastHint()).toBe(HINT_COPY.findGroups)
+})
+
 test('Page Down and Page Up (the channel keys) jump a page of rows in a long list', async () => {
   seed({ catalog: longCatalog() })
   await open('indicators')
@@ -1301,8 +1340,9 @@ const type = async (words: string) => {
   await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), words)
   await flush()
 }
+// The mocked TextInput's focus is one jest.fn for the whole file: a case counts its own calls only.
 const keyboardFocus = () =>
-  jest.spyOn(TextInput.prototype as unknown as { focus: () => void }, 'focus')
+  jest.spyOn(TextInput.prototype as unknown as { focus: () => void }, 'focus').mockClear()
 
 test('Add indicator opens with the focus in Type to find: its box, a View, is the one view made as the preferred one, and no row is (task 11c)', async () => {
   const keyboard = keyboardFocus()

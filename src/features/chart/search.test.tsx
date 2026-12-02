@@ -8,7 +8,7 @@
 // shown web watchlist's symbols (the screens' fake lists, driven by hand; loading unless a case
 // gives lists).
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native'
-import { BackHandler } from 'react-native'
+import { BackHandler, TVEventHandler } from 'react-native'
 import SearchRoute from '~/app/(app)/search'
 import { ApiError, userMessage } from '~/core/http/errors'
 import { useConnection } from '~/core/services/connection'
@@ -25,6 +25,7 @@ import {
   type WebList,
 } from '~/core/watchlists/contract'
 import type { Route, ScriptedRequest } from '../../../test/helpers/fakeFetch'
+import { fakeKeyboard } from '../../../test/helpers/fakeKeyboard'
 import { type FakeWatchlists, fakeWatchlists } from '../../../test/helpers/fakeWatchlists'
 import { seedSignedIn } from '../../../test/helpers/signedIn'
 import { SEARCH_COPY, SEARCH_HINT } from './copy'
@@ -301,10 +302,67 @@ test('the field has the first focus and its hint; there is no microphone, and a 
   expect(searches()).toEqual([{ query: 'reli' }, { query: 'zzz' }])
 })
 
+// The field is a plain one: its TextInput takes the screen's first focus with the TV keyboard down,
+// and OK raises it (task 11c). While it is up, Down moves among its keys and Back closes it, so the
+// hint says what the keyboard's keys do; Back hides it and leaves the focus in the field (no blur
+// on Android), and the field's own hint is true again once the app hears the keyboard go
+// (keyboardDidHide), or, where that never comes, the next D-pad key or OK (task 9a).
+test("while the TV keyboard is up the hint says 'Done: search · Back: close the keyboard'; once it goes, though the field keeps the focus, the field's hint again", async () => {
+  const keyboard = fakeKeyboard()
+  const keys: Array<(e: { eventType: string; eventKeyAction?: number }) => void> = []
+  jest.spyOn(TVEventHandler, 'addListener').mockImplementation((cb) => {
+    const key = cb as (typeof keys)[number]
+    keys.push(key)
+    return {
+      remove: () => {
+        const at = keys.indexOf(key)
+        if (at !== -1) keys.splice(at, 1)
+      },
+    } as ReturnType<typeof TVEventHandler.addListener>
+  })
+  /** A press of a remote key: its key down, then its key up. */
+  const pressKey = (eventType: string) =>
+    act(() => {
+      for (const action of [0, 1])
+        for (const key of [...keys]) key({ eventType, eventKeyAction: action })
+    })
+  await open()
+  // the first focus: the keyboard is down, so the field's hint
+  await focus('search-field')
+  expect(hint()).toBe(SEARCH_HINT.field)
+  // OK raises the keyboard
+  await pressKey('select')
+  expect(hint()).toBe(SEARCH_HINT.fieldTyping)
+  expect(SEARCH_HINT.fieldTyping).toBe('Done: search · Back: close the keyboard')
+  await type('reli')
+  await pass(SEARCH_DEBOUNCE_MS)
+  await answered()
+  expect(hint()).toBe(SEARCH_HINT.fieldTyping)
+  // Back: the keyboard goes, the focus stays in the field; Down reaches the rows now
+  await act(() => keyboard.emit('keyboardDidHide'))
+  expect(hint()).toBe(SEARCH_HINT.fieldResults)
+  // OK raises it again; Back with no keyboardDidHide, then Down reaches the app: down
+  await pressKey('select')
+  expect(hint()).toBe(SEARCH_HINT.fieldTyping)
+  await pressKey('down')
+  expect(hint()).toBe(SEARCH_HINT.fieldResults)
+  // OK, then Done: it searches, and closes the keyboard
+  await pressKey('select')
+  await fireEvent(screen.getByTestId('search-field'), 'submitEditing')
+  expect(hint()).toBe(SEARCH_HINT.fieldResults)
+  // OK, then Down to the rows: the blur, and the rows' hint
+  await pressKey('select')
+  expect(hint()).toBe(SEARCH_HINT.fieldTyping)
+  await fireEvent(screen.getByTestId('search-field'), 'blur')
+  await focus(rows()[0] as string)
+  expect(hint()).toBe(SEARCH_HINT.list)
+})
+
 test('the search says nothing about speaking: its words and hints are for typing only (ruling M2-R21)', () => {
   expect(Object.keys(SEARCH_HINT).sort()).toEqual([
     'field',
     'fieldResults',
+    'fieldTyping',
     'fieldWatchlist',
     'list',
     'retry',

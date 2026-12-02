@@ -7,13 +7,17 @@ import { type ReactNode, StrictMode } from 'react'
 import { type Services, ServicesProvider } from '~/core/services/services'
 import type { WatchItem } from '~/core/watchlists/contract'
 import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
-import { SEED_REST_MS, useSeedMounted } from './seed'
+import { SEED_NO_DATA_MS, SEED_REST_MS, useSeedMounted } from './seed'
 
 /** One `multiquotes` call: its keys, its signal, and its reply to give. */
 type Call = {
   keys: string[]
   signal: AbortSignal | undefined
   answer: () => void
+  /** A reply whose results for `none` have no data: `null`, or the field left out. */
+  answerWithout: (none: string[]) => void
+  /** A reply with this data for every symbol. */
+  answerWith: (data: Record<string, unknown>) => void
   fail: () => void
 }
 
@@ -52,10 +56,22 @@ async function setup(first: WatchItem[], active = true, strict = false) {
     ) =>
       new Promise((resolve, reject) => {
         const symbols = body.symbols
+        const data = { ltp: 100, prev_close: 99 }
         calls.push({
           keys: symbols.map((s) => `${s.exchange}:${s.symbol}`),
           signal: o?.signal,
-          answer: () => resolve(symbols.map((s) => ({ ...s, data: { ltp: 100, prev_close: 99 } }))),
+          answer: () => resolve(symbols.map((s) => ({ ...s, data }))),
+          answerWithout: (none) =>
+            resolve(
+              symbols.map((s, i) =>
+                !none.includes(`${s.exchange}:${s.symbol}`)
+                  ? { ...s, data }
+                  : i % 2 === 0
+                    ? { ...s, data: null }
+                    : { ...s },
+              ),
+            ),
+          answerWith: (d) => resolve(symbols.map((s) => ({ ...s, data: d }))),
           fail: () => reject(new Error('down')),
         })
         o?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
@@ -63,10 +79,13 @@ async function setup(first: WatchItem[], active = true, strict = false) {
   }
   // what the tick store holds: a seed's quote, until `evict` lets it go (a tile gone 60 s)
   const held = new Set<string>()
+  /** Each seed's patch, by key: the last one. */
+  const patches = new Map<string, unknown>()
   const store = {
-    seed: (key: string) => {
+    seed: (key: string, patch: unknown) => {
       seeded.push(key)
       held.add(key)
+      patches.set(key, patch)
     },
     get: (key: string) => (held.has(key) ? {} : undefined),
   }
@@ -91,14 +110,14 @@ async function setup(first: WatchItem[], active = true, strict = false) {
     )
     const r = await render(tree(first, active))
     const show = (items: WatchItem[], on = true) => r.rerender(tree(items, on))
-    return { unmount: r.unmount, calls, seeded, pass, show, evict }
+    return { unmount: r.unmount, calls, seeded, patches, pass, show, evict }
   }
   const h = await renderHook(
     ({ items, on }: { items: WatchItem[]; on: boolean }) => useSeedMounted(items, on),
     { initialProps: { items: first, on: active }, wrapper },
   )
   const show = (items: WatchItem[], on = true) => h.rerender({ items, on })
-  return { ...h, calls, seeded, pass, show, evict }
+  return { ...h, calls, seeded, patches, pass, show, evict }
 }
 
 test('the first rows read at once; moves under 200 ms apart wait for the rest and read once, for the rows the window rests on; a move after a rest reads at once', async () => {
@@ -239,4 +258,82 @@ test('rows that come back after the store let their quotes go are read again, on
   await s.show(rows(0, 5))
   await s.pass(1_000)
   expect(s.calls).toHaveLength(4)
+})
+
+// A symbol multiquotes answers with no data (its `data` null or left out) gets no quote in the store,
+// so it looked unread at every move: each move of the window read it again. It is read, with no
+// data, until it has been off screen as long as the store keeps a quote whose tiles went (60 s);
+// then, mounted again, it is read again, in case it has data now (task 9a).
+test("a symbol answered with no data is not read again at each move; off screen for the store's 60 s, it is read again when it comes back, not before", async () => {
+  expect(SEED_NO_DATA_MS).toBe(60_000)
+  const s = await setup(rows(0, 4))
+  // S000 has data null, S001 has no data field at all
+  s.calls[0]?.answerWithout(['NSE:S000', 'NSE:S001'])
+  await s.pass(1_000)
+  expect(s.seeded).not.toContain('NSE:S000')
+  expect(s.seeded).not.toContain('NSE:S001')
+  // the window moves on, the rows 0 still mounted: only the new row is read
+  await s.show(rows(0, 5))
+  await s.pass(1_000)
+  expect(s.calls.map((c) => c.keys)).toEqual([keysOf(rows(0, 4)), keysOf(row(4))])
+  s.calls[1]?.answer()
+  await s.pass(1_000)
+  await s.show(rows(0, 6))
+  await s.pass(1_000)
+  expect(s.calls.at(-1)?.keys).toEqual(keysOf(row(5)))
+  s.calls.at(-1)?.answer()
+  await s.pass(1_000)
+  const before = s.calls.length
+  // the rows 0 go for 30 s and come back: still read, with no data; nothing is sent
+  await s.show(rows(1, 6))
+  await s.pass(30_000)
+  await s.show(rows(0, 6))
+  await s.pass(1_000)
+  expect(s.calls).toHaveLength(before)
+  // gone again for the store's 60 s: mounted again, the two are read again, and only they
+  await s.show(rows(1, 6))
+  await s.pass(SEED_NO_DATA_MS)
+  await s.show(rows(0, 6))
+  await s.pass(1_000)
+  expect(s.calls).toHaveLength(before + 1)
+  expect(s.calls.at(-1)?.keys).toEqual(['NSE:S000', 'NSE:S001'])
+  s.calls.at(-1)?.answer()
+  await s.pass(1_000)
+  expect(s.seeded).toEqual(expect.arrayContaining(['NSE:S000', 'NSE:S001']))
+})
+
+test('a symbol answered with no data is read again when the screen comes back to the front, as every mounted tile is', async () => {
+  const s = await setup(rows(0, 1))
+  s.calls[0]?.answerWithout(['NSE:S000'])
+  await s.pass(1_000)
+  await s.show(rows(0, 1), false)
+  await s.show(rows(0, 1), true)
+  expect(s.calls.at(-1)?.keys).toEqual(keysOf(row(0)))
+  expect(s.calls).toHaveLength(2)
+})
+
+// After the close a broker may answer multiquotes with a volume or OI of 0: no answer then, as the
+// polls and the depth read take it (final review (c)). The seed re-reads mounted tiles each time the
+// screen comes to the front, so it must not write 0 over the day's Volume either. Closed or open is
+// the result's own exchange's (task 9a).
+test('closed: a seed drops a volume or OI of 0 for a symbol whose market is closed, and keeps it for one whose market is open', async () => {
+  // 17:30 IST on a Tuesday: NSE closed, MCX open
+  jest.setSystemTime(Date.UTC(2026, 11, 1, 12, 0))
+  const items: WatchItem[] = [
+    { exchange: 'NSE', symbol: 'RELIANCE' },
+    { exchange: 'MCX', symbol: 'GOLDM' },
+  ]
+  const s = await setup(items)
+  s.calls[0]?.answerWith({ ltp: 100, prev_close: 99, volume: 0, oi: 0 })
+  await s.pass(1_000)
+  expect(s.patches.get('NSE:RELIANCE')).toEqual({ ltp: 100, close: 99 })
+  expect(s.patches.get('MCX:GOLDM')).toEqual({ ltp: 100, close: 99, volume: 0, oi: 0 })
+})
+
+test('in session a seed keeps a volume of 0 (a symbol not traded yet today)', async () => {
+  // 10:42 IST: NSE open
+  const s = await setup([{ exchange: 'NSE', symbol: 'RELIANCE' }])
+  s.calls[0]?.answerWith({ ltp: 100, prev_close: 99, volume: 0 })
+  await s.pass(1_000)
+  expect(s.patches.get('NSE:RELIANCE')).toEqual({ ltp: 100, close: 99, volume: 0 })
 })

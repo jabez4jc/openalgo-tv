@@ -80,7 +80,7 @@ client: it asks for `read:market read:charts` only, never `read:account` or `wri
 | `src/core/realtime/handshake.ts` | `77b8a83` | `src/core/realtime/handshake.ts` | Unchanged. |
 | `src/core/realtime/handshake.test.ts` | `77b8a83` | `src/core/realtime/handshake.test.ts` | Unchanged. |
 | `src/core/realtime/protocol.ts` | `77b8a83` | `src/core/realtime/protocol.ts` | Milestone 2, task 4: the order stream's subscribe builder (`subscribeOrdersMsg`), its ack's parse case and the `orders_ack` inbound kind are removed (the TV never asks for the order stream; `scripts/no-orders.test.mjs` scans this folder). An `order_update` frame still parses, and the feed drops it. Milestone 3 final review: `depthRestToPatch` and `multiquoteToPatch` take `{ closed }`; closed, a 0 total, volume or OI is dropped field by field (the phone needs the same change). |
-| `src/core/realtime/protocol.test.ts` | `77b8a83` | `src/core/realtime/protocol.test.ts` | Milestone 2, task 4: the order subscribe's builder and ack cases left with that code. |
+| `src/core/realtime/protocol.test.ts` | `77b8a83` | `src/core/realtime/protocol.test.ts` | Milestone 2, task 4: the order subscribe's builder and ack cases left with that code. Milestone 3, task 6b: new case for the all-zero depth reply. Milestone 3 final review (`08ffe70`): new case for `{ closed }` (see that section). |
 | `src/core/realtime/types.ts` | `77b8a83` | `src/core/realtime/types.ts` | Unchanged. |
 | `src/core/chartsync/contract.ts` | `77b8a83` | `src/core/chartsync/contract.ts` | Milestone 1 kept constants and state types only. Milestone 2, task 3 made it the TV's whole contract (see that section). |
 | `src/core/chartsync/contract.test.tsx` | `77b8a83` | `src/core/chartsync/contract.test.tsx` | Milestone 1 left out the cases that need `src/dom` and the React seams. Milestone 2, task 3 brought them back for the TV's contract (see that section). |
@@ -190,7 +190,7 @@ stream and holds no `read:account`.
 | `src/core/realtime/tickStore.ts` | `77b8a83` | `src/core/realtime/tickStore.ts` | Unchanged. |
 | `src/core/realtime/tickStore.test.ts` | `77b8a83` | `src/core/realtime/tickStore.test.ts` | Unchanged. |
 | `src/core/realtime/polling.ts` | `77b8a83` | `src/core/realtime/polling.ts` | Milestone 3 final review: the quotes and depth polls tell `multiquoteToPatch` and `depthRestToPatch` whether the symbol's market is closed (`closed`), so a 0 total, volume or OI after the close never replaces the day's value. The phone needs the same change. |
-| `src/core/realtime/polling.test.ts` | `77b8a83` | `src/core/realtime/polling.test.ts` | Unchanged. |
+| `src/core/realtime/polling.test.ts` | `77b8a83` | `src/core/realtime/polling.test.ts` | Milestone 3 final review (`08ffe70`): new case for the polls after the close (see that section). |
 | `src/core/realtime/marketHours.ts` | `77b8a83` | `src/core/realtime/marketHours.ts` | Unchanged. |
 | `src/core/realtime/marketHours.test.ts` | `77b8a83` | `src/core/realtime/marketHours.test.ts` | Unchanged. |
 | `src/core/realtime/staleness.ts` | `77b8a83` | `src/core/realtime/staleness.ts` | Unchanged. |
@@ -743,7 +743,7 @@ the tree at `77b8a83` is the same as at the v0.2.0 merge `c1963f7` and at mobile
 
 | Mobile path | Mobile commit | TV path | What changed |
 |---|---|---|---|
-| `src/features/watchlist/api.ts` | `77b8a83` | `src/features/watchlist/seed.ts` | Partial copy (`useSeedQuotes`: the seed time taken before the request and `store.seed(k, multiquoteToPatch(r.data), at)` only), as `useSeedMounted(items, active)`: one read for the mounted keys not seeded since the screen came to the front; a read that fails leaves its keys unseeded, so their next mount reads again. Added for the TV's window (task 4 fix round 1): a move within 200 ms (`SEED_REST_MS`) of the one before waits for the window to rest, and a read is aborted once none of its rows is mounted or the screen leaves the front, its keys unseeded again. The phone needs neither: its seed reads the whole list once a focus. Left out: the unknown-symbol set, the broker block and the instrument cache. |
+| `src/features/watchlist/api.ts` | `77b8a83` | `src/features/watchlist/seed.ts` | Partial copy (`useSeedQuotes`: the seed time taken before the request and `store.seed(k, multiquoteToPatch(r.data), at)` only), as `useSeedMounted(items, active)`: one read for the mounted keys not seeded since the screen came to the front; a read that fails leaves its keys unseeded, so their next mount reads again. Added for the TV's window (task 4 fix round 1): a move within 200 ms (`SEED_REST_MS`) of the one before waits for the window to rest, and a read is aborted once none of its rows is mounted or the screen leaves the front, its keys unseeded again. The phone needs neither: its seed reads the whole list once a focus. Left out: the unknown-symbol set, the broker block and the instrument cache. Milestone 3 final review (`08ffe70`) and task 9a: see that section. |
 | `src/core/realtime/useQuote.ts` | `77b8a83` | `src/core/realtime/useQuote.ts` | (Copied in task 3a.) The throttle's window runs on a monotonic clock (`performance.now`), and `QuoteTickerContext`: under a screen's ticker the hook asks the ticker to tell it, so the screen's tiles commit together, once per window. |
 | `src/core/realtime/useQuote.test.tsx` | `77b8a83` | `src/core/realtime/useQuote.test.tsx` | Test changed: new cases for a wall clock set back during a window, three tiles under one ticker (one commit per 250 ms window), and a tile that leaves while the window is open. |
 
@@ -966,3 +966,23 @@ only after its cut-off, or on Try again), `src/market/instruments/useSymbolSearc
 Done searches again after a failed search), used by `src/features/chart/SearchScreen.tsx` and `UnderlyingPicker.tsx`.
 The phone's list re-read could meet the empty or partial lists of the server's morning rebuild too (task 8 noted it);
 left to the phone's own review.
+
+## The final review's fixes (milestone 3, `08ffe70`) and its leftovers (task 9a)
+
+Nothing was copied from the phone. The shared files changed, and whether the phone needs each change. For each path
+below, the tree at `77b8a83` is the same as at the v0.2.0 merge `c1963f7` and at mobile HEAD `f085058`.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/core/realtime/protocol.ts` | `77b8a83` | `src/core/realtime/protocol.ts` | `08ffe70`: `depthRestToPatch` and `multiquoteToPatch` take `{ closed }`; closed (the symbol's market is shut), a 0 total, volume or OI is dropped field by field, so a broker's zeros after the close never replace the day's values; in session one side at 0 stays (a stock locked at a circuit). The phone needs the same change. |
+| `src/core/realtime/protocol.test.ts` | `77b8a83` | `src/core/realtime/protocol.test.ts` | `08ffe70`: test changed: new case "closed: each total, the volume and the OI of 0 are not sent, field by field; in session they are". |
+| `src/core/realtime/polling.ts` | `77b8a83` | `src/core/realtime/polling.ts` | `08ffe70`: the quotes and depth polls pass `closed` (`isExchangeOpen` for the result's exchange, at the answer's time). The phone needs the same change. |
+| `src/core/realtime/polling.test.ts` | `77b8a83` | `src/core/realtime/polling.test.ts` | `08ffe70`: test changed: new case "closed: zero totals, volume and OI from a poll keep the values the store holds". |
+| `src/features/watchlist/api.ts` | `77b8a83` | `src/features/watchlist/seed.ts` | `08ffe70`: a key counts as seeded only while the tick store holds its quote or a read for it is out, so a row that comes back after the store let its quote go (60 s off screen) is read again. Task 9a: the seed passes `closed` to `multiquoteToPatch` by the result's exchange, as the quotes poll does (a screen that comes back to the front after the close re-seeds its tiles, and a broker's volume of 0 then wrote over the day's Volume). The phone needs the `closed` change too: its `useSeedQuotes` calls `multiquoteToPatch(r.data)` the same way, once its `protocol.ts` takes `closed`. Task 9a also: a key that multiquotes answers with no data (`data` null or left out) counts as read while its tile is mounted and until it has been off screen for `SEED_NO_DATA_MS` (the store's 60 s), instead of being read again at every move of the window. The phone needs none of that: it reads the whole list once a focus, and its unknown-symbol set keeps symbols it cannot read. |
+
+Written for the TV (not a copy), in task 9a: `src/ui/tv/TvTextField.tsx` (`onTyping` says whether the TV keyboard is
+up, from OK to Done, Back's `keyboardDidHide` or the next D-pad key or OK that reaches the app, for a framed field and
+a plain one), `src/features/chart/SearchScreen.tsx` and `copy.ts` (`SEARCH_HINT.fieldTyping`),
+`src/features/optionchain/OptionChainScreen.tsx` (the ATM focus rule holds whichever of a key and its focus the app
+hears first), `src/features/watchlist/layout.test.ts` (the stats cell measures the Volume as `fmtQty` writes it), and
+`test/helpers/fakeKeyboard.ts`.

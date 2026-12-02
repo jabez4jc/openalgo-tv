@@ -34,6 +34,7 @@ import { dayText, ladder as ladderTokens, type as size, tokens } from '~/ui/toke
 import { chainReply } from '../../../test/helpers/chains'
 import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
 import type { Route, ScriptedReply, ScriptedRequest } from '../../../test/helpers/fakeFetch'
+import { fakeKeyboard } from '../../../test/helpers/fakeKeyboard'
 import { AUTH_OK, type FakeSocket, PONG } from '../../../test/helpers/fakeSocket'
 import { type FakeWatchlists, fakeWatchlists } from '../../../test/helpers/fakeWatchlists'
 import { seedSignedIn } from '../../../test/helpers/signedIn'
@@ -42,6 +43,7 @@ import * as cells from './cells'
 import { CHAIN_COPY, CHAIN_HINT } from './copy'
 import { LADDER_ROWS_SHOWN } from './layout'
 import { GREEK_DP, OPTION_CHAIN_KEEP_AWAKE_TAG } from './model'
+import { FOCUS_THEN_KEY_MS } from './OptionChainScreen'
 import * as chainHook from './useOptionChain'
 
 jest.mock('~/features/chart', () => ({ pickForChart: jest.fn() }))
@@ -1286,6 +1288,39 @@ describe('the remote', () => {
     for (const words of every) expect(words).toMatch(/^[A-Za-z :/·.]+$/)
   })
 
+  // Back hides the TV keyboard and leaves the focus in the picker's field (no blur on Android): the
+  // box's hint again once the app hears the keyboard go, or, where keyboardDidHide never comes, the
+  // next D-pad key or OK that reaches the app; OK there raises the keyboard again (task 9a).
+  test("Back that closes the TV keyboard gives the picker's field its box's hint again, though it keeps the focus: from keyboardDidHide, or from the next key", async () => {
+    const keyboard = fakeKeyboard()
+    await open()
+    await focusOn('oc-underlying')
+    await press('oc-underlying')
+    await focusOn('oc-picker-field')
+    expect(hint()).toBe(CHAIN_HINT.pickerField)
+    // OK in the box: the focus goes to its TextInput, and the keyboard comes up
+    await remote('select')
+    await press('oc-picker-field')
+    await fireEvent(screen.getByTestId('oc-picker-field'), 'blur')
+    await focusOn('oc-picker-field-input')
+    expect(hint()).toBe(CHAIN_HINT.pickerTyping)
+    // Back: the keyboard goes, the focus stays in the field
+    await act(async () => keyboard.emit('keyboardDidHide'))
+    expect(hint()).toBe(CHAIN_HINT.pickerField)
+    // OK on the field raises it again
+    await remote('select')
+    expect(hint()).toBe(CHAIN_HINT.pickerTyping)
+    // Back, and no keyboardDidHide: Down reaches the app, so the keyboard is down
+    await remote('down')
+    expect(hint()).toBe(CHAIN_HINT.pickerField)
+    // OK again, then Down into the underlyings: the blur says it too
+    await remote('select')
+    expect(hint()).toBe(CHAIN_HINT.pickerTyping)
+    await fireEvent(screen.getByTestId('oc-picker-field-input'), 'blur')
+    await pass(20)
+    expect(hint()).toBe(CHAIN_HINT.pickerField)
+  })
+
   // Design 5.0 item 2: a hint says only what is true. Down from the header reaches the expiries
   // only while their pills show, and Down from an expiry the strikes only while the ladder shows;
   // otherwise it names the problem's one button below, or says nothing of Down (task 8b).
@@ -1621,6 +1656,79 @@ describe("the option chain's finishing fixes (task 8b)", () => {
     await focusOn('oc-underlying')
     await remote('up')
     await remote('left')
+    const before = new Set(preferredNow())
+    oa.chain = 'ok'
+    for (const release of oa.chainHeld.splice(0)) release()
+    await answered()
+    expect(askedSince(before)).toEqual(['oc-ce-24550'])
+  })
+
+  // The rule holds whichever the app hears first, a key or the focus it moved (task 9a): the focus
+  // event and the key event reach JS by different paths, so a focus that arrives first, on another
+  // element than the one asked for, and the key just after it, are a move too.
+  test('the first chain lands after a move whose focus the app heard before its key: the focus stays where the remote put it', async () => {
+    oa.chain = 'hold'
+    await open()
+    await focusOn('oc-underlying')
+    // Down to the expiries: the pill's focus first, then the key
+    await focusOn('oc-expiry-02DEC26')
+    await remote('down')
+    const before = new Set(preferredNow())
+    oa.chain = 'ok'
+    for (const release of oa.chainHeld.splice(0)) release()
+    await answered()
+    expect(legs()).toContain('oc-ce-24550')
+    expect(askedSince(before)).toEqual([])
+    expect(legsPreferred()).toEqual([])
+    expect(hint()).toBe(CHAIN_HINT.expiry('strikes'))
+  })
+
+  test('another expiry asked for, then a move whose focus is heard before its key: the new chain keeps the focus where the remote put it', async () => {
+    await open()
+    await focusOn('oc-ce-24550')
+    await move('up', 'oc-expiry-02DEC26')
+    await move('right', 'oc-expiry-09DEC26')
+    oa.chain = 'hold'
+    await remote('select')
+    await press('oc-expiry-09DEC26')
+    await focusOn('oc-expiry-30DEC26')
+    await remote('right')
+    const before = new Set(preferredNow())
+    oa.chain = 'ok'
+    for (const release of oa.chainHeld.splice(0)) release()
+    await answered()
+    expect(chainCalls().at(-1)?.body).toMatchObject({ expiry_date: '09DEC26' })
+    expect(askedSince(before)).toEqual([])
+    expect(legsPreferred()).toEqual([])
+  })
+
+  test('a key that moves nothing just after OK on an expiry keeps the ask: the new chain gives its ATM call the focus', async () => {
+    await open()
+    await focusOn('oc-ce-24550')
+    await move('up', 'oc-expiry-02DEC26')
+    await move('right', 'oc-expiry-09DEC26')
+    await move('right', 'oc-expiry-30DEC26')
+    oa.chain = 'hold'
+    // OK on the last pill, then Right there, just after its focus: the row's end, nothing moves
+    await remote('select')
+    await press('oc-expiry-30DEC26')
+    await remote('right')
+    const before = new Set(preferredNow())
+    oa.chain = 'ok'
+    for (const release of oa.chainHeld.splice(0)) release()
+    await answered()
+    expect(chainCalls().at(-1)?.body).toMatchObject({ expiry_date: '30DEC26' })
+    expect(askedSince(before)).toEqual(['oc-ce-24550'])
+  })
+
+  test('a key long after a focus no key made is a key of its own: one that moves nothing keeps the ask', async () => {
+    oa.chain = 'hold'
+    await open()
+    await focusOn('oc-underlying')
+    // a focus no key made (Android places it), and well after it Right, which moves nothing
+    await focusOn('oc-view')
+    await pass(FOCUS_THEN_KEY_MS)
+    await remote('right')
     const before = new Set(preferredNow())
     oa.chain = 'ok'
     for (const release of oa.chainHeld.splice(0)) release()
