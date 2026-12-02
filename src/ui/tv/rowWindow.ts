@@ -35,3 +35,21 @@ export function mountedRows(
 export function centredFirstRow(row: number, rowsShown: number, rowCount: number): number {
   return clamp(row - Math.floor(rowsShown / 2), 0, lastFirstRow(rowsShown, rowCount))
 }
+
+/**
+ * firstShownRow for a list with rows the focus never stops on (a heading, the option chain's spot
+ * row; Milestone 3, task 8): such a row next to the focused one is shown with it, so the next row
+ * the focus can take is mounted, and the remote's Up or Down at the window's edge reaches it rather
+ * than nothing.
+ */
+export function firstShownAround(
+  row: number,
+  firstRow: number,
+  rowsShown: number,
+  rowCount: number,
+  passive: (row: number) => boolean,
+): number {
+  const lo = row > 0 && passive(row - 1) ? row - 1 : row
+  const hi = row < rowCount - 1 && passive(row + 1) ? row + 1 : row
+  return firstShownRow(lo, firstShownRow(hi, firstRow, rowsShown, rowCount), rowsShown, rowCount)
+}

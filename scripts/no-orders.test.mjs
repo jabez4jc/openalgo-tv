@@ -28,10 +28,14 @@ const SCANNED = [
   'src/core/realtime',
   'src/core/watchlists',
   'src/features/watchlist',
+  'src/features/optionchain',
   'src/market',
 ]
 
-/** OpenAlgo's order routes, the socket's order stream and openalgo-charts' order hook. */
+/**
+ * OpenAlgo's order routes, the socket's order stream and openalgo-charts' order hook. Milestone 3,
+ * task 8 (the option chain): the option and GTT order routes too.
+ */
 const ORDER_WORDS = [
   'placeorder',
   'placesmartorder',
@@ -43,6 +47,20 @@ const ORDER_WORDS = [
   'splitorder',
   'subscribe_orders',
   'onOrder:',
+  'optionsorder',
+  'optionsmultiorder',
+  'placegttorder',
+  'modifygttorder',
+  'cancelgttorder',
+]
+
+/** The option chain's order routes (Milestone 3, task 8): none may be named where it is scanned. */
+const OPTION_ORDER_WORDS = [
+  'optionsorder',
+  'optionsmultiorder',
+  'placegttorder',
+  'modifygttorder',
+  'cancelgttorder',
 ]
 
 function* files(dir) {
@@ -78,11 +96,28 @@ function findOrderWords(root, dirs = SCANNED, words = ORDER_WORDS) {
   return out
 }
 
-test('no order call in the chart page, the chart, the watchlist, chart sync, live data or market code', () => {
+test('no order call in the chart page, the chart, the watchlist, the option chain, chart sync, live data or market code', () => {
   assert.deepEqual(findOrderWords(ROOT), [])
-  // the scan reads real folders: the page and live data are there
+  // the scan reads real folders: the page, live data and the option chain are there
   assert.ok(existsSync(join(ROOT, 'src/dom/chart')))
   assert.ok(existsSync(join(ROOT, 'src/core/realtime')))
+  assert.ok(existsSync(join(ROOT, 'src/features/optionchain')))
+})
+
+test("the scan finds the option and GTT order routes in the option chain's folder, in any case", () => {
+  for (const w of OPTION_ORDER_WORDS) assert.ok(ORDER_WORDS.includes(w), w)
+  const root = mkdtempSync(join(tmpdir(), 'no-orders-'))
+  try {
+    mkdirSync(join(root, 'src/features/optionchain'), { recursive: true })
+    const text = OPTION_ORDER_WORDS.map((w) => `api.call('${w.toUpperCase()}')`).join('\n')
+    writeFileSync(join(root, 'src/features/optionchain/LegSheet.tsx'), text)
+    assert.deepEqual(
+      findOrderWords(root),
+      OPTION_ORDER_WORDS.map((w, i) => `src/features/optionchain/LegSheet.tsx:${i + 1}: ${w}`),
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('the scan finds each word, in any file of a scanned folder, by file and line', () => {

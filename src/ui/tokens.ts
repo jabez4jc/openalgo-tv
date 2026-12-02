@@ -63,6 +63,20 @@ export const tokens = {
 export type Palette = typeof tokens.light
 export type TradePalette = typeof tokens.trade.light
 
+/**
+ * The option chain's ladder (Milestone 3, task 8b; TV design 5.4 and the 3 m bar of 5.0), the TV's
+ * own: `itm`, the in-the-money halves' fill, a warm tint at least 1.25:1 against the card the
+ * others sit on (the palette's `muted` was 1.09:1 on white); `atm` and `onAtm`, the ATM strike's
+ * fill and words, a blue the focus ring (`primary`) reads against at 3:1 or more, so the marked
+ * strike is never taken for the focus; `profit` and `loss`, a leg's change, each 4.5:1 or more on
+ * both fills at 20 sp. The phone's light trade green is 3.22:1 on white, so the light ladder uses
+ * darker shades of the same green and red; the dark ladder's red is a shade lighter for the tint.
+ */
+export const ladder = {
+  light: { itm: '#f3dc96', atm: '#2563eb', onAtm: '#ffffff', profit: '#166534', loss: '#b91c1c' },
+  dark: { itm: '#35301a', atm: '#1d4ed8', onAtm: '#fafafa', profit: '#05df72', loss: '#ff7a7c' },
+} as const
+
 /** Layout for 960x540 dp inside the TV safe area (design 5; CLAUDE.md). */
 export const spacing = { safeX: 48, safeY: 27, xs: 4, sm: 8, md: 16, lg: 24, xl: 32 } as const
 

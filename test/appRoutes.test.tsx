@@ -4,6 +4,7 @@ import { createContext, type ReactNode, useEffect, useState, useSyncExternalStor
 import { AppState, type AppStateStatus, BackHandler } from 'react-native'
 import AppLayout from '~/app/(app)/_layout'
 import ChartRoute from '~/app/(app)/index'
+import OptionChainRoute from '~/app/(app)/optionchain'
 import SettingsRoute from '~/app/(app)/settings'
 import WatchlistRoute from '~/app/(app)/watchlist'
 import { SIGNED_OUT_NOTICE_KEY } from '~/core/auth/notice'
@@ -14,11 +15,20 @@ import { createProfileRepo } from '~/core/config/profile'
 import { PingSchema } from '~/core/http/schemas'
 import { useConnection } from '~/core/services/connection'
 import { PlatformProvider, type Services } from '~/core/services/services'
+import type { DomHostProps } from '~/dom/bridge/DomHost'
+import {
+  type DomEvent,
+  GRID_TOPICS,
+  type GridDomProps,
+  type GridReady,
+  type NativeToDom,
+} from '~/dom/bridge/protocol'
 import { AccountProvider, SignedInProvider, useSignedInState } from '~/features/account/context'
 import { SETTINGS_COPY, SETTINGS_HINT, SETTINGS_SIGNING_OUT } from '~/features/account/copy'
 import { EMPTY_GRID, useGridStore } from '~/features/chart/gridStore'
 import { TV_DESK_NAME } from '~/features/chart/tvDesk'
 import server2039 from './fixtures/openalgo-2.0.3.9/server.json'
+import { chainReply } from './helpers/chains'
 import { expectLog, keepExpectedLogs } from './helpers/consoleLogs'
 import { type FakeChartSync, fakeChartSync } from './helpers/fakeChartSync'
 import { AUTH_OK } from './helpers/fakeSocket'
@@ -45,7 +55,14 @@ const mockBack = jest.fn(() => mockNav.set(mockNav.stack.slice(0, -1)))
 const mockSeen: { services: Services[] } = { services: [] }
 /** The screens the app group's stack shows; none: a marker. */
 const mockStack: { screen: (() => ReactNode) | null } = { screen: null }
+/** The query of the newest `/optionchain` route on the stack, as expo-router hands it (decoded). */
+const mockOptionChainParams = (): Record<string, string> => {
+  const href = [...mockNav.stack].reverse().find((r) => r.startsWith('/optionchain'))
+  const query = href?.split('?')[1] ?? ''
+  return Object.fromEntries(new URLSearchParams(query).entries())
+}
 jest.mock('expo-router', () => ({
+  useLocalSearchParams: () => mockOptionChainParams(),
   useRouter: () => ({
     replace: mockReplace,
     push: mockPush,
@@ -69,6 +86,19 @@ jest.mock('expo-router', () => ({
 }))
 // The grid page's own code runs in the dom project; here the chart's WebView entry renders nothing.
 jest.mock('~/features/chart/entry', () => ({ GridDom: () => null }))
+/** The chart's DOM host as the screen last gave it its props, so a case can play the page. */
+const mockDomHost: { props: DomHostProps<GridDomProps> | null } = { props: null }
+jest.mock('~/dom/bridge/DomHost', () => {
+  const actual = jest.requireActual('~/dom/bridge/DomHost')
+  const { createElement } = require('react')
+  return {
+    ...actual,
+    DomHost: (p: DomHostProps<GridDomProps>) => {
+      mockDomHost.props = p
+      return createElement(actual.DomHost, p)
+    },
+  }
+})
 
 /** The chart with Settings pushed over it, as the app group's stack has them; Back pops Settings. */
 const popSettings = { current: () => {} }
@@ -106,6 +136,11 @@ function ChartStack() {
       {stack.includes('/watchlist') ? (
         <mockInFront.Provider value={top === '/watchlist'}>
           <WatchlistRoute />
+        </mockInFront.Provider>
+      ) : null}
+      {stack.some((r) => r.startsWith('/optionchain')) ? (
+        <mockInFront.Provider value={top?.startsWith('/optionchain') === true}>
+          <OptionChainRoute />
         </mockInFront.Provider>
       ) : null}
     </>
@@ -337,6 +372,82 @@ describe('the chart (the landing screen)', () => {
       expect(screen.getByTestId('tool-watchlist').props.hasTVPreferredFocus).toBe(true)
       expect(mockReplace).not.toHaveBeenCalled()
       expect(useGridStore.getState().pick).toBeNull()
+    } finally {
+      if (was) Object.defineProperty(AppState, 'currentState', was)
+    }
+  })
+
+  test("the chart reaches the option chain, and a leg's pick shows in the active pane (Milestone 3, task 8)", async () => {
+    const was = Object.getOwnPropertyDescriptor(AppState, 'currentState')
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true })
+    jest.spyOn(BackHandler, 'addEventListener').mockImplementation(() => ({ remove: () => {} }))
+    try {
+      const s = await seedSignedIn({
+        routes: {
+          'POST /api/v1/expiry': {
+            status: 200,
+            body: { status: 'success', data: ['02-DEC-26', '09-DEC-26'] },
+          },
+          'POST /api/v1/optionchain': (req) => ({
+            status: 200,
+            body: chainReply({
+              underlying: String((req.body as { underlying: string }).underlying),
+              expiry: String((req.body as { expiry_date: string }).expiry_date),
+              greeks: true,
+            }),
+          }),
+          'POST /api/v1/multiquotes': { status: 200, body: { status: 'success', results: [] } },
+        },
+      })
+      await inAppGroup(s, () => <ChartStack />)
+      // the page loads and is ready, one pane: NIFTY
+      const host = mockDomHost.props
+      if (host === null) throw new Error('no chart page')
+      const delivered: NativeToDom[] = []
+      host.outbox.attach((batch) => {
+        delivered.push(...batch)
+        return true
+      })
+      const page = (e: Record<string, unknown>) =>
+        act(async () => host.handlers.event?.({ v: 1, kind: 'event', ...e } as DomEvent))
+      await page({ name: 'loaded' })
+      const pane = {
+        id: 'p0',
+        symbol: 'NIFTY',
+        exchange: 'NSE_INDEX',
+        interval: '5m',
+        chartType: 'candlestick',
+        studies: [],
+        status: 'ready',
+      }
+      const info: GridReady = {
+        panes: [pane],
+        active: 'p0',
+        csp: true,
+        indicators: 113,
+        dropped: [],
+        catalog: { chartTypes: [{ id: 'candlestick', name: 'Candles' }], studies: [] },
+      } as GridReady
+      await page({ name: 'ready', info })
+      // the bottom row's Option chain, for the active pane's NIFTY
+      await fireEvent.press(screen.getByTestId('tool-optionchain'))
+      expect(mockPush).toHaveBeenCalledWith('/optionchain?exchange=NSE_INDEX&symbol=NIFTY')
+      expect(await screen.findByTestId('oc-screen')).toBeTruthy()
+      expect(screen.getByTestId('oc-underlying')).toBeTruthy()
+      const leg = await screen.findByTestId('oc-ce-24550', {}, { timeout: 5_000 })
+      // OK on the ATM call: back to the chart, which puts it in the active pane
+      await fireEvent.press(leg)
+      expect(mockBack).toHaveBeenCalledTimes(1)
+      await waitFor(() => expect(screen.queryByTestId('oc-screen')).toBeNull())
+      const inst = { exchange: 'NFO', symbol: 'NIFTY02DEC2624550CE' }
+      await waitFor(() =>
+        expect(
+          delivered.filter((m) => m.kind === 'push' && m.topic === GRID_TOPICS.command),
+        ).toContainEqual(expect.objectContaining({ payload: { op: 'symbol', pane: 'p0', inst } })),
+      )
+      expect(useGridStore.getState().pick).toBeNull()
+      // the pane takes the focus, in the grid: no Option chain button asks for it
+      expect(screen.getByTestId('tool-optionchain').props.hasTVPreferredFocus).toBeFalsy()
     } finally {
       if (was) Object.defineProperty(AppState, 'currentState', was)
     }

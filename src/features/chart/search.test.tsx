@@ -217,6 +217,46 @@ test('an API error shows its sentence and Retry; Retry searches again', async ()
   expect(rows()).toHaveLength(3)
 })
 
+// The keyboard's Done: before task 8 it always searched the field's words again at once; moving
+// the search into useSymbolSearch left it sending only words still waiting, so Done after a failed
+// search did nothing (task 8b). It searches again at once whenever the field has words whose last
+// answer failed or is not theirs yet; a fresh answer for them is not asked for again.
+test("the keyboard's Done searches again at once after a failed search, and sends words still waiting; a fresh answer is not asked for again", async () => {
+  let fail = true
+  await open({
+    routes: {
+      'POST /api/v1/search': (req) =>
+        fail ? { status: 500, body: { status: 'error', message: 'boom' } } : SEARCH(req),
+    },
+  })
+  await type('reli')
+  await pass(SEARCH_DEBOUNCE_MS)
+  await answered()
+  expect(screen.getByTestId('search-retry')).toBeTruthy()
+  fail = false
+  await fireEvent(screen.getByTestId('search-field'), 'submitEditing')
+  await answered()
+  expect(searches()).toEqual([{ query: 'reli' }, { query: 'reli' }])
+  expect(screen.queryByTestId('search-error')).toBeNull()
+  expect(rows()).toHaveLength(3)
+  // the words have their answer: Done sends nothing more
+  await fireEvent(screen.getByTestId('search-field'), 'submitEditing')
+  await answered()
+  expect(searches()).toHaveLength(2)
+  // newer words still waiting: Done sends them now, not 400 ms after the last key
+  await type('TATA')
+  await fireEvent(screen.getByTestId('search-field'), 'submitEditing')
+  await pass(100)
+  expect(searches()).toEqual([{ query: 'reli' }, { query: 'reli' }, { query: 'TATA' }])
+  await answered()
+  expect(rows()).toHaveLength(2)
+  // an empty field: Done searches nothing
+  await type('  ')
+  await fireEvent(screen.getByTestId('search-field'), 'submitEditing')
+  await answered()
+  expect(searches()).toHaveLength(3)
+})
+
 test('a search that finds nothing says so', async () => {
   await open()
   await type('zzz')

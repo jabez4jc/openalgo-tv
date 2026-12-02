@@ -22,6 +22,8 @@ export const CHART_COPY = {
   layout: 'Layout',
   /** The bottom row's first button (Milestone 3, ruling M3-R1): the web's watchlists. */
   watchlist: 'Watchlist',
+  /** The bottom row's second (Milestone 3, task 8): the option chain of the active pane. */
+  optionChain: 'Option chain',
   /** The Layout menu's mark on the layout on screen. */
   current: 'Current',
   /** A web layout larger than the grid's cap (TV design 7). */
@@ -40,20 +42,24 @@ export const CHART_COPY = {
   updateApp: 'Update the app to use your chart setup from OpenAlgo web',
 } as const
 
-/** Inside a pane (task 8): the plan's words. */
-export const PANE_HINT =
-  'Left and Right scroll, Up and Down zoom, Select for the menu, Back to leave'
+/**
+ * Inside a pane (task 8), in the app's own form since Milestone 3, task 8 (from the owner's TV,
+ * 2026-12-02: the only hint not in it, and the only one saying "Select"). Back leaves the pane to
+ * the grid, in 1 x 1 too (its one pane).
+ */
+export const PANE_HINT = 'OK: menu · Left/Right: scroll · Up/Down: zoom · Back: grid'
 
 /**
  * The hint line in the grid for the focused pane's place (task 9a, design 5.0: the hint is true):
- * Down reaches the chart tools from the bottom row only, and Up the top bar from the top row only;
- * otherwise they move to the pane below or above.
+ * Down reaches the bottom row from the bottom row of panes only, where it lands on Watchlist, the
+ * row's first button (Milestone 3, task 8, from task 5's review: it said "chart tools"), and Up
+ * the top bar from the top row only; otherwise they move to the pane below or above.
  */
 export function gridHint(row: { top: boolean; bottom: boolean }): string {
   if (!row.top && !row.bottom) return 'OK: open chart · Up/Down: move'
   return [
     'OK: open chart',
-    row.bottom ? 'Down: chart tools' : 'Down: move',
+    row.bottom ? 'Down: watchlist and tools' : 'Down: move',
     row.top ? 'Up: top bar' : 'Up: move',
   ].join(' · ')
 }
@@ -268,11 +274,24 @@ export const TOOL_COPY = {
 
 /**
  * The bottom row's hint on a button that opens a screen (Milestone 3, task 5; ruling M3-R1): the
- * Watchlist at its left. The tools beside it say `HINT_COPY.toolbar`.
+ * Watchlist and the Option chain at its left. The tools beside them say `HINT_COPY.toolbar`.
  */
 export const TOOL_HINT = {
   open: 'OK: open · Left/Right: move · Up: back to the chart',
 } as const
+
+/**
+ * The bottom row's hint (Milestone 3, task 8, from task 5's review): what OK does on the button
+ * (`open` a screen, or apply a tool), and Left/Right only while another button in the row can take
+ * the focus (`others`): while the chart loads the tools are dimmed and passed by.
+ */
+export function toolHint(o: { open: boolean; others: boolean }): string {
+  return [
+    o.open ? 'OK: open' : 'OK: apply',
+    ...(o.others ? ['Left/Right: move'] : []),
+    'Up: back to the chart',
+  ].join(' · ')
+}
 
 /** The Layout menu's names (owner, 2026-11-30). */
 export const LAYOUT_COPY: Readonly<Record<TvLayout, string>> = {
