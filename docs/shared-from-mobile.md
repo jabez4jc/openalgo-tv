@@ -402,6 +402,27 @@ runtime file (`.github/actions/android-build/action.yml`).
 Not copied, on purpose: `scripts/chart-runtime/worker-loop.js` and the indicator worker's runtime file (no custom
 JavaScript), and the phone's iOS build steps.
 
+## Release signing and the release check (release 0.1.0, task R1)
+
+The TV's release APK is signed with the phone's OpenAlgo release key (owner, 2026-12-01; design section 12), so the
+phone's signing plugin, release check and CI signing steps are copied. `fa1ae03` and `3462d14` are on openalgo-mobile's
+`main`; these paths are unchanged there through `f085058` (its v0.3.0 notes).
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `plugins/releaseSigning.js` | `fa1ae03` | `plugins/releaseSigning.js` | Unchanged. |
+| `plugins/releaseSigning.test.js` | `fa1ae03` | `plugins/releaseSigning.test.js` | Unchanged. |
+| `plugins/withReleaseSigning.js` | `fa1ae03` | `plugins/withReleaseSigning.js` | Unchanged; registered in `app.config.ts` after `withKeyDownEvents`. |
+| `test/fixtures/android/app-build.gradle` | `fa1ae03` | `test/fixtures/android/app-build.gradle` | Its first line names the TV's template, `expo-template-bare-minimum@58.0.36` (the phone's says 58.0.35); the rest is byte for byte the TV's `android/app/build.gradle` from that template, which is the phone's fixture. |
+| `scripts/lib/release.mjs` | `3462d14` | `scripts/lib/release.mjs` | `PACKAGE = 'in.openalgo.tv'`; `releaseApkName` gives `openalgo-tv-<version>.apk`; comments name the key as the OpenAlgo release key the phone has signed with since its v0.1.0. `RELEASE_CERT_SHA256` and the readers are unchanged. |
+| `scripts/release-check.mjs` | `3462d14` | `scripts/release-check.mjs` | The header names the TV's asset and says 0.1.0's `--min-version-code` is 0 (the TV's first release). The code is unchanged. |
+| `scripts/release.test.mjs` | `3462d14` | `scripts/release.test.mjs` | The phone's apksigner captures kept (the same certificate); the badging is the TV's (`in.openalgo.tv`, version code 1, from CI's APK of `57d6a9f`), with a debug-key capture from the same APK; versions are 0.1.0 and 0.1.1. New: `app.config.ts` names `PACKAGE`; the build step is run with a stand-in `gradlew` (the keystore reaches Gradle as `OA_` variables, the inputs are unset first, the keystore file is gone after the step when Gradle passes or fails, and nothing reaches `GITHUB_ENV` or another step); the verify step's names (`openalgo-tv-<version>-<sha7>.apk`, `-debugkey` without the keystore) and its summary; the `android-tv` job passes the four secrets and `expect-cert-sha256`. |
+| `.github/actions/android-build/action.yml` (the keystore inputs, the build step's keystore, the verify step) | `3462d14` | `.github/actions/android-build/action.yml` | The inputs and the build step's keystore handling as the phone's. The phone's "Verify signature and rename APK" replaces the TV's "Rename APK", after the TV's own APK check: it reads the signer through `scripts/lib/release.mjs` with the keystore and without (the phone's `sed` reads build-tools 36's lines only, so its debug summary is blank on 37); the names have no build number; the summary is headed "Android TV APK (release key)" or "(debug key)". |
+| `.github/workflows/ci.yml` (Build APK's signing inputs) | `fa1ae03`, `3462d14` | `.github/workflows/ci.yml` | `HAS_KEYSTORE` and the five inputs as the phone's, in the `android-tv` job. |
+
+The phone needs none of the TV's changes: its verify step's debug summary could read build-tools 37's lines the same
+way, which is cosmetic (its release path already reads them through `signerSha`).
+
 ## The grid of four and the TV's layouts (milestone 2, task 7)
 
 Nothing was copied from the phone: the phone shows one chart, so the grid of four, its focus overlays and the Layout

@@ -1002,7 +1002,8 @@ requests:
 
 - **Checks:** lint (`biome ci`), types, unit tests, script tests, import boundaries, Expo dependency versions, bundle
   budgets, gitleaks over the history and over the exported bundles.
-- **Android TV APK:** a release build (unsigned until the signing key is decided) uploaded as an artifact.
+- **Android TV APK:** a release build, signed with the OpenAlgo release key and its certificate checked (section 12;
+  the debug key where the secrets are absent, as on a fork's pull request), uploaded as an artifact.
 - **Android TV e2e** (once the screens exist): Maestro flows on an Android TV emulator, driven by D-pad keys, against
   the phone's mock OpenAlgo server; at 1080p, dark and light. The Maestro TV e2e joins in the release plan (owner,
   2026-12-01: the release is its own plan).
@@ -1010,8 +1011,54 @@ requests:
 ## 12. Release
 
 0.1.0 ships as an APK on this repository's GitHub Releases, like the phone (no store). Application id `in.openalgo.tv`,
-version 0.1.0, version code 1. **Owner decision needed before the first release:** the signing key. Claude recommends a
-new TV key kept beside the phone's, outside every repository.
+version 0.1.0, version code 1. The notes are `docs/releases/v<version>.md`, in the phone's form.
+
+**The signing key** (owner, 2026-12-01: "Reuse the phone's key"; Claude had recommended a new TV key). The TV's release
+APK is signed with the OpenAlgo release key that signs openalgo-mobile. The two apps have different application ids,
+so neither can replace the other. The certificate's SHA-256 is
+`FB:E5:0D:99:DA:AF:51:9C:A4:D6:68:60:98:A6:70:89:1D:3E:CE:51:2E:13:44:12:27:30:F3:B8:0E:10:63:55`, the phone's
+(`RELEASE_CERT_SHA256` in `scripts/lib/release.mjs`). On 2026-12-02, at the owner's request, the four secrets were set
+on `marketcalls/openalgo-tv`: `ANDROID_KEYSTORE_BASE64` (the PKCS12 keystore in base64), `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. The keystore itself stays outside every repository.
+
+**How CI signs.**
+
+- The Android TV job passes the four secrets to `.github/actions/android-build`, with `has-keystore` true when the
+  keystore secret is set. A pull request from a fork gets no secrets, and its APK keeps the debug key.
+- The build step alone decodes the keystore into the runner's temporary folder and hands it to Gradle as
+  `OA_KEYSTORE_PATH`, with its passwords and alias as `OA_` variables, which `plugins/withReleaseSigning.js` (the phone's)
+  wires into the generated `android/app/build.gradle`. The keystore file is deleted when the step ends, whether Gradle
+  passes or fails, and nothing is written to `GITHUB_ENV`, so no later step sees the keystore or its passwords.
+- The verify step reads the APK's signer with apksigner. With the keystore the APK must have exactly one signer, and it
+  must be the certificate above (`expect-cert-sha256` in `ci.yml`, which `scripts/release.test.mjs` keeps equal to
+  `RELEASE_CERT_SHA256`), or the job fails. A release-signed APK is named `openalgo-tv-<version>-<sha7>.apk`, a
+  debug-key one `openalgo-tv-<version>-<sha7>-debugkey.apk`. The job summary says which key signed it and prints the
+  certificate's SHA-256.
+
+**TVs with a debug build.** Every APK before release signing was signed with the debug key, the owner's TV's included.
+Android refuses an update signed with another key, so such a TV uninstalls the debug build before its first
+release-signed install, and then signs in again with a code (the app's data, the TV's chart changes among it, goes
+with the uninstall). Later releases install over 0.1.0.
+
+**Cutting a release** (the controller runs it with the owner's OK; it is `CLAUDE.md`'s release process):
+
+1. A release-candidate CI run on the branch, every job green, its summary saying "release key".
+2. A pull request into `main`, its CI green; merge it with a merge commit.
+3. `main`'s CI run for the merge commit (its push run, or `gh workflow run ci.yml --ref main`), every job green.
+4. Download its APK and check it:
+   `gh run download <run id> -n android-tv-apk -D dist-tv/run-<run id>`, then
+   `node scripts/release-check.mjs dist-tv/run-<run id>/openalgo-tv-<version>-<sha7>.apk --version <version>
+   --min-version-code <the last release's version code>` (for 0.1.0, `--version 0.1.0 --min-version-code 0`). It
+   requires the certificate above, the package `in.openalgo.tv`, the version name and a higher version code, and only
+   then writes `dist-release/openalgo-tv-<version>.apk` and its `.sha256`, and prints the APK's SHA-256.
+5. Put that SHA-256 in the notes' placeholder line in `docs/releases/v<version>.md`.
+6. Tag the merge commit and publish:
+   `git tag -a v<version> <merge commit> -m "OpenAlgo TV <version>"`, then
+   `gitleaks git --redact . && git push origin v<version>`, then
+   `gh release create v<version> dist-release/openalgo-tv-<version>.apk dist-release/openalgo-tv-<version>.apk.sha256
+   --verify-tag --title "OpenAlgo TV <version>" --notes-file docs/releases/v<version>.md`.
+7. Download the published APK (`gh release download v<version> -p '*.apk*' -D <empty folder>`) and check it against its
+   `.sha256` (`shasum -a 256 -c openalgo-tv-<version>.apk.sha256`).
 
 ## 13. Left to the builder
 
