@@ -1088,8 +1088,13 @@ owner's TV recorded in sections 5.0 to 5.4 and 6.3.
    ```
 
 6. Download the published APK (`gh release download "v$VERSION" -p '*.apk*' -D <an empty folder>`) and, in that
-   folder, check it against its `.sha256` (`shasum -a 256 -c "openalgo-tv-$VERSION.apk.sha256"`); then check that the
-   release page's last line names the same SHA-256 (`gh release view "v$VERSION" --json body -q .body | tail -n 1`).
+   folder, check it against its `.sha256` (`shasum -a 256 -c "openalgo-tv-$VERSION.apk.sha256"`). Then, back in the
+   clone's root and in step 5's shell (it uses step 5's `VERSION` and `SHA`), check that the release body has the line
+   `APK SHA-256: <hex>` with the same SHA-256:
+   `gh release view "v$VERSION" --json body -q .body | grep -Fx "APK SHA-256: $SHA"` prints that line, and exits
+   non-zero when the body does not have it. (`tail -n 1` would print an empty line: GitHub keeps the body's final
+   newline and gh prints one more. `scripts/release-docs.test.mjs` runs this check on the body step 5 publishes, as gh
+   prints it.)
 
 ## 13. Left to the builder
 
