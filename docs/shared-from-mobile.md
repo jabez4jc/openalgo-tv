@@ -1020,3 +1020,11 @@ number), with their tests; `src/dom/chart/grid.ts` fits each cell's panes and in
 weights in the snapshot; `src/dom/chart/GridDom.tsx` carries the info line's rule. The phone needs none of it: its
 chart page shows one chart the screen's height, with the widget's status line off (`statusline: false` in its
 `widgetOptions.ts`).
+
+## The owner's-TV check of `432568b` (milestone 3, task 9d)
+
+Nothing was copied from the phone, and no shared file changed in code. Written for the TV (not a copy):
+`src/features/chart/copy.ts` (`paneHint` and `gridHint`'s `full`: a full-screen pane's hints name what Back does there,
+"Back: done" inside it and "Back: all panes" on it; TV-only sentences in a file that also holds the phone's chart sync
+sentences) and `src/features/chart/ChartScreen.tsx` (the hint line asks for them while the focused pane is maximized in
+a grid of more than one). The phone needs none of it: it has no remote, no grid of panes and no hint line.

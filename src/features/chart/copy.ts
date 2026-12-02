@@ -50,17 +50,29 @@ export const CHART_COPY = {
 export const PANE_HINT = 'OK: menu · Left/Right: scroll · Up/Down: zoom · Back: grid'
 
 /**
+ * Inside a pane: PANE_HINT, but in a full-screen pane (`full`: maximized in a grid of more than
+ * one) Back leaves the pane and it stays full screen, so Back there is done, not the grid (task 9d,
+ * from the owner's TV on 2026-12-02; design 5.3: Back in the grid restores a maximized pane).
+ */
+export function paneHint(o: { full: boolean }): string {
+  return o.full ? 'OK: menu · Left/Right: scroll · Up/Down: zoom · Back: done' : PANE_HINT
+}
+
+/**
  * The hint line in the grid for the focused pane's place (task 9a, design 5.0: the hint is true):
  * Down reaches the bottom row from the bottom row of panes only, where it lands on Watchlist, the
  * row's first button (Milestone 3, task 8, from task 5's review: it said "chart tools"), and Up
- * the top bar from the top row only; otherwise they move to the pane below or above.
+ * the top bar from the top row only; otherwise they move to the pane below or above. A full-screen
+ * pane (`full`, alone on screen, so in the top and bottom rows) names Back too, the way back to the
+ * other panes (task 9d, from the owner's TV: its hint did not say how they come back).
  */
-export function gridHint(row: { top: boolean; bottom: boolean }): string {
+export function gridHint(row: { top: boolean; bottom: boolean; full?: boolean }): string {
   if (!row.top && !row.bottom) return 'OK: open chart · Up/Down: move'
   return [
     'OK: open chart',
     row.bottom ? 'Down: watchlist and tools' : 'Down: move',
     row.top ? 'Up: top bar' : 'Up: move',
+    ...(row.full === true ? ['Back: all panes'] : []),
   ].join(' · ')
 }
 

@@ -25,8 +25,9 @@
 //   go, and the pane overlays start under whichever shows (fix round 1). Like the notice, the line
 //   shows only once the chart is ready (fix round 2).
 // - The hint line is true for where the focus is: the loading cover, a pane by its place in the
-//   grid, the notice's Reload, Sync now, and a page that cannot be shown (Reload, and the top bar
-//   over it, from which Back returns to Reload).
+//   grid (a full-screen pane, inside and out, by what Back does there: task 9d), the notice's
+//   Reload, Sync now, and a page that cannot be shown (Reload, and the top bar over it, from which
+//   Back returns to Reload).
 // - Reload takes the focus only when the chart is in front, no menu is open and the focus is on a
 //   pane or nowhere, and never because the remote moved onto a pane already in trouble.
 //
@@ -123,7 +124,15 @@ import { optionChainHref, settingsHref, watchlistHref } from './away'
 import { ChartToolbar, type OpenButton, type ToolItem, type ToolOpen } from './ChartToolbar'
 import { whenShown } from './changes'
 import { type GridControls, GridControlsContext } from './controls'
-import { CHART_COPY, gridHint, HINT_COPY, REFUSED_COPY, TIMEOUT_COPY, toolHint } from './copy'
+import {
+  CHART_COPY,
+  gridHint,
+  HINT_COPY,
+  paneHint,
+  REFUSED_COPY,
+  TIMEOUT_COPY,
+  toolHint,
+} from './copy'
 import { GridDom } from './entry'
 import { type GridState, homePane, targetPane, useGridStore } from './gridStore'
 import { LayoutMenu } from './LayoutMenu'
@@ -691,6 +700,13 @@ export function ChartScreen(): JSX.Element {
   const cells = useGridStore((s) => s.cells)
   const maximized = useGridStore((s) => s.maximized)
   const row = rowOf({ cells, maximized }, remote.state.focused ?? home)
+  // The focused pane is full screen: maximized in a grid of more than one (a grid of one has no
+  // full screen). Back then leaves the pane with it still full screen, and from the grid brings
+  // the other panes back, so both hints say so (task 9d, from the owner's TV).
+  const full =
+    maximized !== null &&
+    maximized === (entered ?? remote.state.focused ?? home) &&
+    order.length > 1
   const hint = (() => {
     if (menu?.kind === 'pane' && !menu.closing) return menuHint ?? HINT_COPY.menu
     if (menu?.kind === 'layout') return HINT_COPY.menu
@@ -703,7 +719,8 @@ export function ChartScreen(): JSX.Element {
         : HINT_COPY.failed
     }
     if (spot === 'cover' || spot === 'reload' || spot === 'syncNow') return HINT_COPY[spot]
-    if (mode.kind === 'grid') return gridHint(row)
+    if (mode.kind === 'grid') return gridHint({ ...row, full })
+    if (mode.kind === 'pane') return paneHint({ full })
     // the bottom row: OK opens a screen or applies a tool, and Left/Right only while another of
     // its buttons can take the focus (the tools are passed by until the chart is ready)
     if (mode.kind === 'toolbar') {

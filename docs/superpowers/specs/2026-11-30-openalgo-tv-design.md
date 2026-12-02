@@ -488,7 +488,11 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   cannot be shown "OK: reload · Up: top bar" (from its top bar, Back returns to Reload); inside a pane "OK: menu ·
   Left/Right: scroll · Up/Down: zoom · Back: grid" (Milestone 3, task 8, from the owner's TV on 2026-12-02: the only
   hint not in the app's own form, and the only one saying "Select"; in 1 x 1 too, where Back leaves the pane for the
-  grid's one pane); on the tools
+  grid's one pane); a full-screen pane (maximized in a grid of more than one; a grid of one has no full screen) names
+  what Back does there (Milestone 3, task 9d, from the owner's TV on 2026-12-02: inside it the hint said "Back: grid",
+  but Back leaves the pane and it stays full screen, and its own hint did not name Back): inside it "OK: menu ·
+  Left/Right: scroll · Up/Down: zoom · Back: done", and on it "OK: open chart · Down: watchlist and tools · Up: top
+  bar · Back: all panes", since Back there restores the grid; on the tools
   "OK: apply · Left/Right: move · Up: back to the chart"; on Watchlist and Option chain "OK: open · Left/Right: move ·
   Up: back to the chart" (ruling M3-R1, Milestone 3 task 5); in the pane menu what OK, Left/Right and Back do there. A
   pane the remote is inside has a thicker ring in an accent blue, so entering it shows. The line follows the focus as

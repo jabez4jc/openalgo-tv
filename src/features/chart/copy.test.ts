@@ -5,11 +5,15 @@
 // other symbol is shown whole up to 16 characters. And the words Settings says of chart sync (task
 // 10): the phone's sentences, with "phone" changed to "TV".
 import type { ChartSyncStatus } from '~/core/chartsync/contract'
+import { type as textSize } from '~/ui/tokens'
+import { CONTENT } from '~/ui/tv/box'
+import { textWidthAtMost } from '../../../test/helpers/textWidth'
 import {
   droppedLine,
   gridHint,
   HINT_COPY,
   PANE_HINT,
+  paneHint,
   SYMBOL_CHARS,
   statusLine,
   symbolLabel,
@@ -196,5 +200,31 @@ test("the grid's hint names what Down reaches from a bottom-row pane: the row, W
   // every hint of the chart is words in the 'OK: ... · ...' form: none says Select
   for (const words of [PANE_HINT, ...Object.values(HINT_COPY), ...Object.values(TOOL_HINT)]) {
     expect(words).not.toMatch(/Select/)
+  }
+})
+
+test("a full-screen pane's hints say what Back does there: done inside it (the pane stays full screen), all panes in the grid; every other place keeps its words (task 9d, from the owner's TV)", () => {
+  // inside the full-screen pane Back leaves chart mode, and the pane stays full screen
+  expect(paneHint({ full: true })).toBe(
+    'OK: menu · Left/Right: scroll · Up/Down: zoom · Back: done',
+  )
+  // the full-screen pane in the grid: Back brings the other panes back (design 5.3)
+  expect(gridHint({ top: true, bottom: true, full: true })).toBe(
+    'OK: open chart · Down: watchlist and tools · Up: top bar · Back: all panes',
+  )
+  // not full screen: the owner's words (ruling M2-R17), unchanged
+  expect(paneHint({ full: false })).toBe(PANE_HINT)
+  expect(PANE_HINT).toBe('OK: menu · Left/Right: scroll · Up/Down: zoom · Back: grid')
+  expect(gridHint({ top: true, bottom: true, full: false })).toBe(HINT_COPY.grid)
+  expect(gridHint({ top: false, bottom: true, full: false })).toBe(
+    'OK: open chart · Down: watchlist and tools · Up: move',
+  )
+  // each fits the hint line, one line on the 864 dp content box at its caption size
+  for (const words of [
+    paneHint({ full: true }),
+    gridHint({ top: true, bottom: true, full: true }),
+  ]) {
+    expect(words).not.toMatch(/Select/)
+    expect(textWidthAtMost(words, textSize.caption)).toBeLessThanOrEqual(CONTENT.width)
   }
 })

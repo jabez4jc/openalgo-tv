@@ -70,6 +70,7 @@ import {
   gridHint,
   HINT_COPY,
   PANE_HINT,
+  paneHint,
   TIMEOUT_COPY,
   TOOL_COPY,
   TOOL_HINT,
@@ -1701,6 +1702,93 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     expect(commands().at(-1)).toEqual({ op: 'maximize', pane: null })
   })
 
+  test("a full-screen pane's hints say what Back does there: inside it Back is done and the pane stays full screen, then Back brings all panes back, each Back as the hint says (task 9d, from the owner's TV)", async () => {
+    await readyOnFour('p0')
+    await focusPane('p2')
+    // not full screen: the owner's words (ruling M2-R17)
+    expect(hint()).toBe(gridHint({ top: false, bottom: true }))
+    await press('pane-overlay-p2')
+    expect(hint()).toBe(PANE_HINT)
+    // the owner's way on the TV: the pane menu's Full screen, from inside the pane
+    await press('pane-entered-p2')
+    await press('pane-menu-fullscreen')
+    expect(commands().at(-1)).toEqual({ op: 'maximize', pane: 'p2' })
+    await event({
+      name: 'layout',
+      cells: [{ id: 'p2', x: 0, y: 0, w: 1728, h: 884 }],
+      maximized: 'p2',
+      viewport: VIEWPORT,
+    })
+    await pass(MENU_CLOSE_WAIT_MS)
+    await fireEvent(screen.getByTestId('pane-entered-p2'), 'focus')
+    await settle()
+    expect(screen.queryByTestId('pane-menu')).toBeNull()
+    // inside the full-screen pane: Back is done there, never "grid"
+    expect(hint()).toBe(paneHint({ full: true }))
+    expect(hint()).toBe('OK: menu · Left/Right: scroll · Up/Down: zoom · Back: done')
+    // Back: out of the pane, which stays full screen (no restore asked), the focus on its overlay
+    const n = commands().length
+    expect(await pressBack()).toBe(true)
+    expect(commands()).toHaveLength(n)
+    expect(screen.queryByTestId('pane-entered-p2')).toBeNull()
+    expect(overlayIds()).toEqual(['pane-overlay-p2'])
+    // the full-screen pane's own hint names Back, the way to the other panes
+    expect(hint()).toBe(gridHint({ top: true, bottom: true, full: true }))
+    expect(hint()).toBe(
+      'OK: open chart · Down: watchlist and tools · Up: top bar · Back: all panes',
+    )
+    // Back: all the panes again, as the hint said, and the app stays
+    expect(await pressBack()).toBe(true)
+    expect(commands().at(-1)).toEqual({ op: 'maximize', pane: null })
+    await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
+    expect(overlayIds()).toEqual([
+      'pane-overlay-p0',
+      'pane-overlay-p1',
+      'pane-overlay-p2',
+      'pane-overlay-p3',
+    ])
+    expect(hint()).toBe(gridHint({ top: false, bottom: true }))
+    // inside it again, not full screen: the owner's words again
+    await press('pane-overlay-p2')
+    expect(hint()).toBe(PANE_HINT)
+    // full screen by Play/Pause from the grid: the same two hints
+    expect(await pressBack()).toBe(true)
+    await tv('playPause')
+    expect(commands().at(-1)).toEqual({ op: 'maximize', pane: 'p2' })
+    await event({
+      name: 'layout',
+      cells: [{ id: 'p2', x: 0, y: 0, w: 1728, h: 884 }],
+      maximized: 'p2',
+      viewport: VIEWPORT,
+    })
+    expect(hint()).toBe(gridHint({ top: true, bottom: true, full: true }))
+    await press('pane-overlay-p2')
+    expect(hint()).toBe(paneHint({ full: true }))
+  })
+
+  test('a grid of one has no full screen: its hints keep their words, inside the pane and out (task 9d)', async () => {
+    await setup()
+    await open()
+    await load()
+    await ready()
+    await hostLaidOut()
+    const ONE = [{ id: 'p0', x: 0, y: 0, w: 1728, h: 884 }]
+    await event({ name: 'layout', cells: ONE, maximized: null, viewport: VIEWPORT })
+    await focusPane('p0')
+    expect(hint()).toBe(HINT_COPY.grid)
+    await press('pane-overlay-p0')
+    expect(hint()).toBe(PANE_HINT)
+    // Play/Pause asks; the page answers a grid of one with no full screen, so nothing changes
+    await tv('playPause')
+    expect(hint()).toBe(PANE_HINT)
+    // even a page's word that its one pane is maximized: there is no other pane to bring back
+    await event({ name: 'layout', cells: ONE, maximized: 'p0', viewport: VIEWPORT })
+    expect(useGridStore.getState().maximized).toBe('p0')
+    expect(hint()).toBe(PANE_HINT)
+    expect(await pressBack()).toBe(true)
+    expect(hint()).toBe(HINT_COPY.grid)
+  })
+
   test('Menu in the grid takes the focus to the top bar; Back there returns it to the pane', async () => {
     await readyOnFour('p0')
     await focusPane('p3')
@@ -2731,7 +2819,8 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
         maximized: 'p3',
         viewport: VIEWPORT,
       })
-      expect(hint()).toBe(HINT_COPY.grid)
+      // the maximized pane names Back, which brings the other panes back (task 9d)
+      expect(hint()).toBe(gridHint({ top: true, bottom: true, full: true }))
       await event({ name: 'pane', pane: { ...four(3), status: 'error', message: 'x' } })
       await fireEvent(screen.getByTestId('pane-notice-reload'), 'focus')
       expect(hint()).toBe(HINT_COPY.reload)
