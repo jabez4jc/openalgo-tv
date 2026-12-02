@@ -1819,6 +1819,49 @@ describe("the option chain's finishing fixes (task 8b)", () => {
     expect(askedSince(before).filter((id) => id.startsWith('oc-expiry-'))).toEqual([])
   })
 
+  // Task 9b fix round 1 (its review): the pill Menu asked keeps its key, whichever pill is shown
+  // later, so OK on another pill never makes the focused pill again. A focused view that leaves the
+  // tree loses the focus on Android: the row's guide hands it to its first pill.
+  test('after Menu, OK on another expiry keeps the pressed pill: it is not made again and nothing new asks for the focus until its chain lands', async () => {
+    const menu = () =>
+      act(() => {
+        for (const action of [0, 1])
+          for (const k of [...keys]) k({ eventType: 'menu', eventKeyAction: action })
+      })
+    await open()
+    await focusOn('oc-ce-24550')
+    let before = new Set(preferredNow())
+    await menu()
+    await pass(20)
+    expect(askedSince(before)).toEqual(['oc-expiry-02DEC26'])
+    // the shown pill takes the focus (the ask is spent), then Right to the next pill
+    await focusOn('oc-expiry-02DEC26')
+    await move('right', 'oc-expiry-09DEC26')
+    const pill = screen.getByTestId('oc-expiry-09DEC26')
+    const shownPill = screen.getByTestId('oc-expiry-02DEC26')
+    // OK on it while its chain is read: the pill shown moves to it, and neither pill is made again
+    oa.chain = 'hold'
+    before = new Set(preferredNow())
+    await press('oc-expiry-09DEC26')
+    expect(screen.getByTestId('oc-expiry-09DEC26')).toBe(pill)
+    expect(screen.getByTestId('oc-expiry-02DEC26')).toBe(shownPill)
+    expect(askedSince(before)).toEqual([])
+    // its chain lands: the ATM leg is asked for the focus (OK is no move), the pill still the same
+    oa.chain = 'ok'
+    for (const release of oa.chainHeld.splice(0)) release()
+    await answered()
+    expect(chainCalls().at(-1)?.body).toMatchObject({ expiry_date: '09DEC26' })
+    expect(askedSince(before)).toEqual(['oc-ce-24550'])
+    expect(screen.getByTestId('oc-expiry-09DEC26')).toBe(pill)
+    // Menu again reaches the pill now shown, made again and preferred (a new ask)
+    await focusOn('oc-ce-24550')
+    before = new Set(preferredNow())
+    await menu()
+    await pass(20)
+    expect(askedSince(before)).toEqual(['oc-expiry-09DEC26'])
+    expect(screen.getByTestId('oc-expiry-09DEC26')).not.toBe(pill)
+  })
+
   test('Menu with no expiry pill shown (an underlying with no expiries) gives Underlying the focus (ruling M3-R3)', async () => {
     const menu = () =>
       act(() => {

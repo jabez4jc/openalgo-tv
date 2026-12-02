@@ -34,6 +34,8 @@
 //   11 presses of Up from the ATM leg to the expiries of a 20-strike chain), as it reaches the top
 //   bar on the chart: the shown expiry's pill takes the focus, or Underlying while no pill shows;
 //   never while the picker is open. It moves the focus, so a chain that lands after it keeps it.
+//   The ask names that pill (fix round 1): OK on another pill later shows its expiry and makes no
+//   pill again, so the pressed pill keeps the focus until the new chain's ATM leg asks for it.
 // - The ladder is a focus guide: its destination is the focused leg's view while that view is on
 //   the tree (none otherwise, so Android's nearest leg), so Down from the expiries lands on it; it
 //   keeps Left and Right in it, so Left on a call and Right on a put stay on the ladder (the leg
@@ -159,7 +161,8 @@ type Ask =
   | { kind: 'leg'; id: string; side: Side; n: number }
   | { kind: 'underlying'; n: number }
   | { kind: 'problem'; n: number }
-  | { kind: 'expiry'; n: number }
+  /** The pill of the expiry shown when it was asked (`code`, as `expiryCode`): it keeps the ask. */
+  | { kind: 'expiry'; code: string; n: number }
 /** The focused leg: its strike and side, and the first row shown when it took the focus. */
 type Anchor = { id: string; strike: number; side: Side; firstRow: number }
 /** A half's key among the views on the tree. */
@@ -182,8 +185,11 @@ export const FOCUS_THEN_KEY_MS = 250
 export const FOCUS_DRAWN_MS = 1_000
 /** A leg's half, as an element of the screen. */
 const legElement = (id: string, side: Side) => `leg:${id}:${side}`
+/** An expiry's pill, as an element of the screen. */
+const expiryElement = (code: string) => `expiry:${code}`
 /** The element of the screen an ask makes preferred. */
-const askedElement = (a: Ask) => (a.kind === 'leg' ? legElement(a.id, a.side) : a.kind)
+const askedElement = (a: Ask) =>
+  a.kind === 'leg' ? legElement(a.id, a.side) : a.kind === 'expiry' ? expiryElement(a.code) : a.kind
 
 /** A chain's ATM leg: its call, or its put when the strike lists no call; its row in the middle. */
 function atmLegOf(ladder: { items: readonly LadderItem[]; atmIndex: number }) {
@@ -395,8 +401,8 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   const focusUnderlying = useCallback(() => {
     setAsk((a) => ({ kind: 'underlying', n: a.n + 1 }))
   }, [])
-  const focusExpiry = useCallback(() => {
-    setAsk((a) => ({ kind: 'expiry', n: a.n + 1 }))
+  const focusExpiry = useCallback((code: string) => {
+    setAsk((a) => ({ kind: 'expiry', code, n: a.n + 1 }))
   }, [])
 
   // Each chain read: a new chain's ATM call takes the focus; a refresh keeps the focused leg, or
@@ -483,8 +489,13 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   }, [active, leave, closePicker])
 
   // Menu: the screen's header (ruling M3-R3), the shown expiry's pill, or Underlying while no pill
-  // shows; nothing while the picker is open. A move of the focus, as a D-pad key's.
-  const pillShown = v.expiries.kind === 'ready' && v.expiries.list.length > 0 && v.expiry !== null
+  // shows; nothing while the picker is open. A move of the focus, as a D-pad key's. The ask names
+  // that pill, which keeps it when another expiry is shown later (task 9b fix round 1).
+  /** The shown expiry's pill, by its code; null while no pill shows. */
+  const pillShown =
+    v.expiries.kind === 'ready' && v.expiries.list.length > 0 && v.expiry !== null
+      ? expiryCode(v.expiry)
+      : null
   const pillNow = useRef(pillShown)
   pillNow.current = pillShown
   const onMenu = useCallback(
@@ -494,7 +505,8 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
       if (pickerRef.current) return
       atmFocus.current = false
       movePending.current = false
-      if (pillNow.current) focusExpiry()
+      const pill = pillNow.current
+      if (pill !== null) focusExpiry(pill)
       else focusUnderlying()
     },
     [focusExpiry, focusUnderlying],
@@ -527,10 +539,13 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
     },
     [leave],
   )
-  const onExpiryFocus = useCallback(() => {
-    spend('expiry')
-    setSpot('expiry')
-  }, [spend])
+  const onExpiryFocus = useCallback(
+    (e: string) => {
+      spend(expiryElement(expiryCode(e)))
+      setSpot('expiry')
+    },
+    [spend],
+  )
   const shownCode = v.expiry === null ? null : expiryCode(v.expiry)
   const onExpiryPress = useCallback(
     (e: string) => {
@@ -651,7 +666,8 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   const underlyingAsked = ask.kind === 'underlying'
   const problemAsked = ask.kind === 'problem'
   const expiryAsk = useMemo(
-    () => (ask.kind === 'expiry' ? { n: ask.n, open: ask.n > spent && !picker } : null),
+    () =>
+      ask.kind === 'expiry' ? { code: ask.code, n: ask.n, open: ask.n > spent && !picker } : null,
     [ask, spent, picker],
   )
 

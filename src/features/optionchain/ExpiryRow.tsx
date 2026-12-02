@@ -7,9 +7,12 @@
 // - Task 8b: the destination is one array while the shown pill's view stays, so Android is sent it
 //   only when it changes (each new array is a native setDestinations), and an empty one while no
 //   pill is shown, which clears Android's rather than keep a view that has left.
-// - Task 9b (ruling M3-R3): `ask` makes the shown pill again, preferred while the ask is open, so
-//   the Menu key gives it the focus from anywhere on the screen; a spent ask keeps its key, so the
-//   pill is not made again by it.
+// - Task 9b (ruling M3-R3): `ask` makes the pill it names (the one shown when Menu was pressed)
+//   again, preferred while the ask is open, so the Menu key gives it the focus from anywhere on the
+//   screen. The key follows the ask's own pill, never the pill shown (fix round 1, as the tabs key
+//   the asked tab by its list): a spent ask keeps its key, and another pill becoming the shown one
+//   (OK on it) makes no pill again, so the pill OK was pressed on keeps the focus. A focused view
+//   that leaves the tree loses it: Android's recovery hands it to the row's first pill.
 import { memo, useMemo, useState } from 'react'
 import { type HostInstance, ScrollView, StyleSheet, TVFocusGuideView, View } from 'react-native'
 import { toDdmmmyy } from '~/market/options/expiry'
@@ -37,8 +40,11 @@ export const ExpiryRow = memo(function ExpiryRow({
   expiries: readonly string[]
   /** The expiry shown, in the list's form; null for none. */
   shown: string | null
-  /** The shown pill takes the focus: made again for each `n`, preferred while `open`. */
-  ask?: { n: number; open: boolean } | null
+  /**
+   * The pill `code` (as `expiryCode`) takes the focus: made again for each `n`, preferred while
+   * `open`. The pill keeps its key while the ask is the last, whichever pill is shown.
+   */
+  ask?: { code: string; n: number; open: boolean } | null
   onFocus: (expiry: string) => void
   onPress: (expiry: string) => void
 }) {
@@ -73,15 +79,16 @@ export const ExpiryRow = memo(function ExpiryRow({
           : expiries.map((e) => {
               const code = expiryCode(e)
               const selected = shown !== null && expiryCode(shown) === code
+              const asked = ask !== null && ask.code === code
               return (
                 <TvButton
-                  key={selected && ask !== null ? `${code}#${ask.n}` : code}
+                  key={asked ? `${code}#${ask.n}` : code}
                   ref={selected ? setDest : undefined}
                   testID={`oc-expiry-${code}`}
                   label={expiryChip(e, now)}
                   dense
                   selected={selected}
-                  preferred={selected && ask?.open === true}
+                  preferred={asked && ask.open}
                   onFocus={() => onFocus(e)}
                   onPress={() => onPress(e)}
                 />
