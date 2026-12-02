@@ -21,9 +21,12 @@
 // - The poll registered again (the screen shown again, the market's open, the feed's change) reads
 //   at once when the last good read is older than its interval, unless a read is out.
 // - A re-read of the list during the server's morning rebuild that lists none, or drops the
-//   expiry shown while it is still to come (and its chain still reads), keeps the shown list and
-//   reads it again EXPIRY_EMPTY_RECHECK_MS later: only a list that keeps it, or a chain that no
-//   longer reads, replaces it.
+//   expiry shown while it is still to come, keeps the shown list and reads it again
+//   EXPIRY_EMPTY_RECHECK_MS later.
+// Task 8b (from task 8's review): an empty re-read never replaces a list that has expiries, even
+// once the shown expiry's cut-off has passed; a list without the shown expiry replaces it only once
+// that cut-off has passed (the server's day change), whether or not its chain still reads. The
+// trader's own Try again takes a list that has expiries as the server gives it.
 //
 // Written for the TV: it stands for the phone's hooks/useOptionChain.ts, hooks/useChainFeed.ts and
 // market/options/data.ts (openalgo-mobile 77b8a83), which read through TanStack Query.
@@ -175,22 +178,24 @@ async function readChain(
 }
 
 /**
- * Whether a re-read `list` is a glimpse of the server's morning rebuild, to be read again rather
- * than shown: while the expiry `shown` is still to come, a list without any expiry, or one without
- * `shown` while its chain still reads. An expiry whose cut-off has passed is let go.
+ * Whether a re-read `list` is to be read again rather than replace the list on screen, which has
+ * expiries and shows `shown`: a list without any expiry, always (the server's morning rebuild, or
+ * a moment's glitch, never blanks the screen); one without `shown` while its cut-off is still to
+ * come, unless the trader asked (Try again). Once its cut-off has passed, `shown` is let go.
  */
-function partialList(
+function heldBack(
   list: readonly string[],
   shown: string,
   optionsExchange: string,
-  chainReads: boolean,
   now: number,
+  asked: boolean,
 ): boolean {
-  const code = toDdmmmyy(shown)
-  const until = code === null ? null : expiryInstantMs(code, optionsExchange)
-  if (until === null || until <= now) return false
   if (list.length === 0) return true
-  return chainReads && !list.some((e) => toDdmmmyy(e) === code)
+  if (asked) return false
+  const code = toDdmmmyy(shown)
+  if (code === null || list.some((e) => toDdmmmyy(e) === code)) return false
+  const until = expiryInstantMs(code, optionsExchange)
+  return until !== null && until > now
 }
 
 /**
@@ -215,15 +220,16 @@ export function useOptionChain(target: ChainTarget, asked: string | null): Optio
     heldList.current = ex
   }, [ex])
   const expiriesKey = `${optionsExchange}:${underlying}`
-  /** The expiry on screen and whether its chain reads, for a re-read of the list. */
-  const onScreen = useRef<{ expiry: string | null; chainReads: boolean }>({
-    expiry: null,
-    chainReads: true,
-  })
+  /** The expiry on screen, for a re-read of the list. */
+  const onScreen = useRef<{ expiry: string | null }>({ expiry: null })
+  /** The next read of the list is the trader's Try again. */
+  const byTrader = useRef(false)
   // biome-ignore lint/correctness/useExhaustiveDependencies: `expiryReads` is a read again
   useEffect(() => {
     let current = true
     const ctl = new AbortController()
+    const asked = byTrader.current
+    byTrader.current = false
     const key = `${optionsExchange}:${underlying}`
     const body = { symbol: underlying, exchange: optionsExchange, instrumenttype: 'options' }
     s.api.call('expiry', body, ExpirySchema, { signal: ctl.signal }).then(
@@ -237,7 +243,7 @@ export function useOptionChain(target: ChainTarget, asked: string | null): Optio
           kept !== null &&
           kept.list.length > 0 &&
           shown.expiry !== null &&
-          partialList(list, shown.expiry, optionsExchange, shown.chainReads, now)
+          heldBack(list, shown.expiry, optionsExchange, now, asked)
         ) {
           // the server's morning rebuild: the list on screen stays, and is read again soon
           setEx({ key, value: kept, staleAt: now + EXPIRY_EMPTY_RECHECK_MS })
@@ -351,10 +357,7 @@ export function useOptionChain(target: ChainTarget, asked: string | null): Optio
 
   const chain = chainKey !== null && ch?.key === chainKey ? ch.value : LOADING
   const ready = chain.kind === 'ready'
-  onScreen.current = {
-    expiry,
-    chainReads: !(chain.kind === 'failed' || (ready && chain.refreshFailedAt !== null)),
-  }
+  onScreen.current = { expiry }
   useEffect(() => {
     if (!active || everyMs === null || !ready || chainKey === null || code === null) return
     const t = { optionsExchange, underlying }
@@ -390,7 +393,9 @@ export function useOptionChain(target: ChainTarget, asked: string | null): Optio
       setExpiryReads((n) => n + 1)
       return
     }
-    // the list too: a failing chain can be an expiry the server no longer lists
+    // the list too: a failing chain can be an expiry the server no longer lists, which the trader's
+    // Try again lets go of before its cut-off
+    byTrader.current = true
     readListAgain()
     if (chainFailed) setCh(null)
     setChainReads((n) => n + 1)

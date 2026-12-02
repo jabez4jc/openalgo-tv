@@ -867,3 +867,22 @@ Written for the TV (not a copy):
 Not copied, on purpose: the phone's `components/LegSheet.tsx` and the ticket parts of its `model.ts` (the TV places no
 order), and `components/ChainSkeleton.tsx` (the TV shows its real layout while it loads instead).
 
+
+## The option chain's finishing fixes (milestone 3, task 8b; nothing copied)
+
+From task 8's review. Nothing was copied from the phone. One shared file changed: `src/ui/tokens.ts` gains the TV's
+own `ladder` group (the in-the-money fill, the ATM strike's fill and words, and the ladder's rise and fall shades,
+each checked for contrast in light and dark); the phone's `light`, `dark` and `trade` groups are unchanged, and the
+phone needs none of it (its option chain draws its own rows).
+
+TV files changed (written for the TV): `src/features/optionchain/StrikeRow.tsx` (a half's cells are one memoised
+element and its handlers are kept, so a tick renders the half alone: Animated keys its props by an array child, and an
+array new each tick set the half's ref again and rendered the screen; the `ladder` colours), `OptionChainScreen.tsx`
+(a D-pad move spends a new chain's ATM ask; the ATM leg is the put when the strike lists no call; the header's and an
+expiry's hints name Down only for what it reaches; Underlying gives up width), `ExpiryRow.tsx` (one destinations array
+while the shown pill stays), `copy.ts` (`DownTo`, the hints as functions of it), `layout.ts` (`HEADER`),
+`useOptionChain.ts` (an empty re-read never replaces a list with expiries; a list without the shown expiry replaces it
+only after its cut-off, or on Try again), `src/market/instruments/useSymbolSearch.ts` (`submitSearch`: the keyboard's
+Done searches again after a failed search), used by `src/features/chart/SearchScreen.tsx` and `UnderlyingPicker.tsx`.
+The phone's list re-read could meet the empty or partial lists of the server's morning rebuild too (task 8 noted it);
+left to the phone's own review.

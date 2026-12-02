@@ -30,6 +30,8 @@
 // Milestone 3, task 8: the search itself is useSymbolSearch (src/market/instruments), which the
 // option chain's underlying picker shares; what the screen shows is unchanged. The last answer
 // stays on screen while newer words are searched (the old rows stay until the new ones come).
+// Task 8b: the keyboard's Done searches the words again at once when their last answer failed or
+// they have none yet (`submitSearch`), as it did before task 8.
 import { type Href, useRouter } from 'expo-router'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
@@ -38,6 +40,7 @@ import {
   distinctRows,
   SEARCH_MAX_ROWS,
   type SearchAnswer,
+  submitSearch,
   useSymbolSearch,
 } from '~/market/instruments/useSymbolSearch'
 import { Text } from '~/ui/Text'
@@ -156,9 +159,7 @@ export function SearchScreen({ pane }: { pane: string | null }) {
           preferred
           onFocus={() => setSpot('field')}
           onChangeText={setQuery}
-          onSubmit={() => {
-            if (search.kind === 'searching') search.now()
-          }}
+          onSubmit={() => submitSearch(search)}
         />
       </View>
       <View style={styles.body}>

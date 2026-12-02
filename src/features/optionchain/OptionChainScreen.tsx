@@ -16,6 +16,11 @@
 //   spent once the focus has moved after its element was made, so an element made again later
 //   (its row scrolled back) never pulls the focus from where the remote left it. While the picker
 //   is open nothing behind it asks for the focus: a chain that lands then asks no leg for it.
+// - A new chain's ATM leg asks for the focus only while the remote has not moved since the chain
+//   was asked for (task 8b): a move of the D-pad anywhere on the screen spends the ask, and the
+//   chain that lands then keeps the focus where the remote put it; its ATM leg is still the
+//   ladder's destination, so Down from the expiries lands on it. OK is not a move. The ATM leg is
+//   its call, or its put when the strike lists no call.
 // - The ladder is a focus guide: its destination is the focused leg's view while that view is on
 //   the tree (none otherwise, so Android's nearest leg), so Down from the expiries lands on it; it
 //   keeps Left and Right in it, so Left on a call and Right on a put stay on the ladder (the leg
@@ -23,13 +28,26 @@
 // - Loading shows the screen's layout (the header, empty pills, empty rows), never a spinner. A
 //   problem is one sentence and one button: no expiries, Change underlying; a failed read or no
 //   strikes, Try again. A refresh that fails keeps the rows and the footer says so.
+// - The hint line says only what is true (task 8b): Down from the header names the expiries while
+//   their pills show, Down from an expiry the strikes while the ladder shows, else the problem's
+//   one button below, else nothing of Down.
+// - The header is bounded (task 8b): Underlying gives up width, its words ending in an ellipsis,
+//   so a 40-character underlying never pushes the spot or the view off the screen.
 // - OK on a leg opens it in the chart's active pane (pickForChart, the grid kept: ruling M3-R2) and
 //   goes back, once; Back closes the picker when it is open, else goes back with no pick.
 // - The screen keeps the TV awake (its own tag) while a chain shows or is read, not over a problem.
 // - Charting only: no Buy, no Sell, no ticket, nothing that could place an order.
 import { useRouter } from 'expo-router'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BackHandler, type HostInstance, StyleSheet, TVFocusGuideView, View } from 'react-native'
+import {
+  BackHandler,
+  type HostInstance,
+  StyleSheet,
+  TVFocusGuideView,
+  type TVRemoteEvent,
+  useTVEventHandler,
+  View,
+} from 'react-native'
 import { LIVE_EVERY_MS, useLiveQuote } from '~/core/realtime/useLive'
 import { useScreenActive } from '~/core/realtime/useScreenActive'
 import { useWatchlists, type WatchlistsState, type WebList } from '~/core/watchlists/contract'
@@ -52,13 +70,21 @@ import { Screen } from '~/ui/tv/Screen'
 import { TvButton } from '~/ui/tv/TvButton'
 import { useKeepAwake } from '~/ui/tv/useKeepAwake'
 import { WindowedRows } from '~/ui/tv/WindowedRows'
-import { CHAIN_COPY, CHAIN_HINT, LADDER_HEAD, type LadderView, STRIKE_HEAD } from './copy'
+import {
+  CHAIN_COPY,
+  CHAIN_HINT,
+  type DownTo,
+  LADDER_HEAD,
+  type LadderView,
+  STRIKE_HEAD,
+} from './copy'
 import { ExpiryRow, expiryCode } from './ExpiryRow'
 import {
   CHAIN_ROWS,
   CHAIN_TEXT,
   chainLayout,
   HALF_PADDING,
+  HEADER,
   LADDER_COL_GAP,
   LADDER_COLS,
   LADDER_INSET,
@@ -92,6 +118,7 @@ import { useOptionChain } from './useOptionChain'
 
 const LAYOUT = chainLayout()
 const NO_ITEMS: readonly LadderItem[] = []
+const NO_EXPIRIES: readonly string[] = []
 const NO_ASK: RowAsk = { askSide: null, askN: 0, askOpen: false }
 const FRAMES = Array.from({ length: LADDER_ROWS_SHOWN }, (_, i) => i)
 const HEAD_OUTER_TO_INNER = LADDER_COLS
@@ -121,6 +148,19 @@ type Anchor = { id: string; strike: number; side: Side; firstRow: number }
 const viewKey = (id: string, side: Side) => `${id}:${side}`
 /** A problem: its sentence and its one button. */
 type Problem = { message: string; button: 'retry' | 'change' }
+/** The remote's keys that move the focus (a key down; Android sends 1 for its key up). */
+const MOVES = new Set(['up', 'down', 'left', 'right'])
+const isMove = (e: TVRemoteEvent) =>
+  MOVES.has(e.eventType) && !(e.eventKeyAction !== undefined && Number(e.eventKeyAction) === 1)
+
+/** A chain's ATM leg: its call, or its put when the strike lists no call; its row in the middle. */
+function atmLegOf(ladder: { items: readonly LadderItem[]; atmIndex: number }) {
+  const atm = ladder.items[ladder.atmIndex]
+  if (atm?.kind !== 'row') return null
+  const side: Side = atm.row.ce !== null ? 'ce' : 'pe'
+  const first = centredFirstRow(ladder.atmIndex, LADDER_ROWS_SHOWN, ladder.items.length)
+  return { id: strikeId(atm.row.strike), strike: atm.row.strike, side, first }
+}
 
 /** The web watchlist the trader last showed, else the first; null while the lists load. */
 function shownList({ view, shown }: WatchlistsState): WebList | null {
@@ -213,8 +253,23 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
     const a = anchorRef.current
     if (a !== null && viewKey(a.id, a.side) === key) setAnchorView(on ? el : null)
   }, [])
-  /** The next chain gives the ATM call the focus (the first, a new expiry or underlying, a retry). */
+  /**
+   * The next chain places the focus on its ATM leg (the first, a new expiry or underlying, a
+   * retry), and `atmFocus`: that leg asks for the focus too, until the remote moves.
+   */
   const atmNext = useRef(true)
+  const atmFocus = useRef(true)
+  const askAtm = useCallback(() => {
+    atmNext.current = true
+    atmFocus.current = true
+  }, [])
+  // A move of the remote while the screen is in front: an ATM leg not yet made asks for nothing.
+  const activeNow = useRef(active)
+  activeNow.current = active
+  const onRemote = useCallback((e: TVRemoteEvent) => {
+    if (activeNow.current && isMove(e)) atmFocus.current = false
+  }, [])
+  useTVEventHandler(onRemote)
 
   // The window follows the focused leg's strike, or the nearest one when its strike is gone; a
   // chain with no leg focused yet shows its ATM row in the middle.
@@ -260,12 +315,13 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
     if (ladder === null) return
     const count = ladder.items.length
     if (atmNext.current) {
-      const atm = ladder.items[ladder.atmIndex]
-      if (atm?.kind !== 'row') return
+      const atm = atmLegOf(ladder)
+      if (atm === null) return
       atmNext.current = false
-      const side: Side = atm.row.ce !== null ? 'ce' : 'pe'
-      const first = centredFirstRow(ladder.atmIndex, LADDER_ROWS_SHOWN, count)
-      focusLeg(strikeId(atm.row.strike), atm.row.strike, side, first)
+      if (atmFocus.current) focusLeg(atm.id, atm.strike, atm.side, atm.first)
+      // the remote moved since the chain was asked for: the focus stays where it put it
+      else placeAnchor({ id: atm.id, strike: atm.strike, side: atm.side, firstRow: atm.first })
+      atmFocus.current = false
       return
     }
     const a = anchorRef.current
@@ -289,8 +345,8 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   // chain's ATM call takes the focus if a leg had it.
   const chainShown = chain !== null
   useEffect(() => {
-    if (!chainShown && spotRef.current === 'leg') atmNext.current = true
-  }, [chainShown])
+    if (!chainShown && spotRef.current === 'leg') askAtm()
+  }, [chainShown, askAtm])
 
   // A problem's one button takes the focus as it comes.
   const problemKey = problem === null ? null : `${problem.button}:${problem.message}`
@@ -368,25 +424,22 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   const onExpiryPress = useCallback(
     (e: string) => {
       if (expiryCode(e) === shownCode && ladder !== null) {
-        // the expiry shown: its ATM call
-        const atm = ladder.items[ladder.atmIndex]
-        if (atm?.kind === 'row') {
-          const first = centredFirstRow(ladder.atmIndex, LADDER_ROWS_SHOWN, ladder.items.length)
-          focusLeg(strikeId(atm.row.strike), atm.row.strike, 'ce', first)
-        }
+        // the expiry shown: its ATM leg, the call or else the put, as a new chain's
+        const atm = atmLegOf(ladder)
+        if (atm !== null) focusLeg(atm.id, atm.strike, atm.side, atm.first)
         return
       }
-      atmNext.current = true
+      askAtm()
       placeAnchor(null)
       setAsked(e)
     },
-    [shownCode, ladder, focusLeg, placeAnchor],
+    [shownCode, ladder, focusLeg, placeAnchor, askAtm],
   )
   const onPick = useCallback(
     (t: ChainTarget) => {
       setPicker(false)
       focusUnderlying()
-      atmNext.current = true
+      askAtm()
       placeAnchor(null)
       if (targetKey(t) === targetKey(target)) {
         // the chain shown: read again (Try again), as a new open would
@@ -396,13 +449,13 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
       setAsked(null)
       setTarget(t)
     },
-    [target, v, focusUnderlying, placeAnchor],
+    [target, v, focusUnderlying, placeAnchor, askAtm],
   )
   const onRetry = useCallback(() => {
-    atmNext.current = true
+    askAtm()
     placeAnchor(null)
     v.retry()
-  }, [v, placeAnchor])
+  }, [v, placeAnchor, askAtm])
 
   // The picker's rows: the indices, then the shown watchlist's underlyings not among them.
   const list = shownList(watchlists)
@@ -454,37 +507,48 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   )
 
   const expiriesLoading = v.expiries.kind === 'loading'
-  const expiryList = v.expiries.kind === 'ready' ? v.expiries.list : []
+  const expiryList = v.expiries.kind === 'ready' ? v.expiries.list : NO_EXPIRIES
   const footer =
     v.chain.kind === 'ready' && chain !== null
       ? v.chain.refreshFailedAt !== null
         ? refreshFailed(v.chain.refreshFailedAt)
         : footerLine(chain.chain, v.chain.at)
       : ''
+  // What Down reaches (design 5.0 item 2: a hint is true): from the header, the expiries while
+  // their pills show; from an expiry, the strikes while the ladder shows a leg; else the problem's
+  // one button below; else nothing.
+  const problemDown: DownTo = problem === null ? null : problem.button
+  const headerDown: DownTo = expiryList.length > 0 ? 'expiries' : problemDown
+  const ladderLegs = useMemo(
+    () => items.some((it) => it.kind === 'row' && (it.row.ce !== null || it.row.pe !== null)),
+    [items],
+  )
+  const expiryDown: DownTo = problem === null ? (ladderLegs ? 'strikes' : null) : problemDown
   const hint = picker
     ? pickerHint
     : spot === 'leg'
       ? CHAIN_HINT.leg
       : spot === 'expiry'
-        ? CHAIN_HINT.expiry
+        ? CHAIN_HINT.expiry(expiryDown)
         : spot === 'view'
-          ? CHAIN_HINT.view[view]
+          ? CHAIN_HINT.view[view](headerDown)
           : spot === 'retry'
             ? CHAIN_HINT.retry
             : spot === 'change'
               ? CHAIN_HINT.changeUnderlying
-              : CHAIN_HINT.underlying
+              : CHAIN_HINT.underlying(headerDown)
   const underlyingAsked = ask.kind === 'underlying'
   const problemAsked = ask.kind === 'problem'
 
   return (
     <Screen>
       <View testID="oc-screen" style={styles.column}>
-        <View style={styles.header}>
+        <View testID="oc-header" style={styles.header}>
           <TvButton
             key={underlyingAsked ? `underlying#${ask.n}` : 'underlying'}
             testID="oc-underlying"
             label={CHAIN_COPY.underlying(underlying)}
+            shrink
             preferred={underlyingAsked && open && !picker}
             onFocus={() => {
               spend()
@@ -675,11 +739,11 @@ const styles = StyleSheet.create({
     height: CHAIN_ROWS.header,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
+    gap: HEADER.gap,
     paddingHorizontal: LADDER_INSET.x,
   },
   space: { flex: 1 },
-  spot: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
+  spot: { flexDirection: 'row', alignItems: 'baseline', gap: HEADER.spotGap },
   spotPrice: { fontSize: CHAIN_TEXT.header, fontWeight: '700', fontVariant: ['tabular-nums'] },
   head: {
     height: CHAIN_ROWS.head,

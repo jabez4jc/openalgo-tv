@@ -821,3 +821,79 @@ describe("the reads at the screen's pace (Milestone 3, task 8, from task 7's rev
     expect(h.server.of('expiry')).toHaveLength(5)
   })
 })
+
+// A re-read of the expiries never blanks a good list, and never moves the screen off an expiry the
+// server dropped while it is still to come: only a list without it after its cut-off (the server's
+// day change) replaces the list, or the trader's own Try again (task 8b, from task 8's review).
+describe('a re-read never replaces a good list with an empty one, nor before the shown expiry ends (task 8b)', () => {
+  test("after the shown expiry's cut-off, a re-read that lists nothing keeps the list and the chain; read again 30,000 ms later, a list without it then shows", async () => {
+    jest.setSystemTime(EVENING)
+    const server = fakeServer()
+    server.expiries.NIFTY = ['01-DEC-26', '09-DEC-26']
+    const h = await setup({ server })
+    await settle()
+    expect(h.result.current.expiry).toBe('01-DEC-26')
+    const first = h.result.current.expiries
+    const from = h.views.length
+    // 18:15 IST, 01 Dec's 15:30 cut-off long past: the server lists nothing for a moment
+    server.expiries.NIFTY = []
+    await advance(EXPIRY_FRESH_MS)
+    await settle()
+    expect(server.of('expiry')).toHaveLength(2)
+    expect(h.result.current.expiries).toBe(first)
+    expect(h.result.current.expiry).toBe('01-DEC-26')
+    expect(shown(h.result.current).chain.expiry_date).toBe('01DEC26')
+    expect(h.views.slice(from).map((v) => v.expiries.kind)).not.toContain('loading')
+    expect(
+      h.views.slice(from).some((v) => v.expiries.kind === 'ready' && v.expiries.list.length === 0),
+    ).toBe(false)
+    // 30,000 ms later: the list without the expiry gone shows, and its nearest expiry
+    server.expiries.NIFTY = ['09-DEC-26']
+    await advance(EXPIRY_EMPTY_RECHECK_MS)
+    await settle()
+    expect(server.of('expiry')).toHaveLength(3)
+    expect(h.result.current.expiries).toEqual({ kind: 'ready', list: ['09-DEC-26'] })
+    expect(h.result.current.expiry).toBe('09-DEC-26')
+  })
+
+  test('a re-read without the shown expiry while it is still to come keeps the list even while its chain fails; once its cut-off passes, the list without it shows', async () => {
+    expectLog('info', /\[optionchain\] chain refresh failed: Server$/)
+    const h = await setup()
+    await settle()
+    expect(h.result.current.expiry).toBe('02-DEC-26')
+    const first = h.result.current.expiries
+    // the server's rebuild: the shown expiry's chain no longer reads, and the list leaves it out
+    h.server.o.gone = ['02DEC26']
+    h.server.expiries.NIFTY = ['09-DEC-26', '30-DEC-26']
+    await advance(30_000)
+    expect(shown(h.result.current).refreshFailedAt).toBe(NOW + 30_000)
+    await advance(EXPIRY_FRESH_MS - 30_000)
+    await settle()
+    expect(h.server.of('expiry')).toHaveLength(2)
+    expect(h.result.current.expiries).toBe(first)
+    expect(h.result.current.expiry).toBe('02-DEC-26')
+    // read again 30,000 ms later: still kept
+    await advance(EXPIRY_EMPTY_RECHECK_MS)
+    await settle()
+    expect(h.server.of('expiry')).toHaveLength(3)
+    expect(h.result.current.expiries).toBe(first)
+    // 02 Dec 15:31 IST, a minute past its cut-off: the next re-read's list shows
+    jest.setSystemTime(Date.UTC(2026, 11, 2, 10, 1))
+    await advance(EXPIRY_EMPTY_RECHECK_MS)
+    await settle()
+    expect(h.result.current.expiries).toEqual({ kind: 'ready', list: ['09-DEC-26', '30-DEC-26'] })
+    expect(h.result.current.expiry).toBe('09-DEC-26')
+  })
+
+  test('Try again with a list shown keeps it when the re-read lists nothing', async () => {
+    const h = await setup()
+    await settle()
+    const first = h.result.current.expiries
+    h.server.expiries.NIFTY = []
+    await act(() => h.result.current.retry())
+    await settle()
+    expect(h.server.of('expiry')).toHaveLength(2)
+    expect(h.result.current.expiries).toBe(first)
+    expect(h.result.current.expiry).toBe('02-DEC-26')
+  })
+})

@@ -18,14 +18,36 @@ export const CHAIN_COPY = {
   spot: (price: string) => `Spot ${price}`,
 } as const
 
-/** What the keys do where the focus is (design 5.0 item 2), each true for that place. */
+/**
+ * What Down reaches from the header or an expiry (task 8b): the expiries' pills, the ladder's
+ * strikes, a problem's one button (Try again, Change underlying), or nothing focusable (null).
+ */
+export type DownTo = 'expiries' | 'strikes' | 'retry' | 'change' | null
+
+const DOWN_WORDS: Readonly<Record<Exclude<DownTo, null>, string>> = {
+  expiries: 'Down: expiries',
+  strikes: 'Down: strikes',
+  retry: 'Down: try again',
+  change: 'Down: change underlying',
+}
+
+/** A hint's parts, with Down's only when it reaches something. */
+const withDown = (ok: string, down: DownTo) =>
+  [ok, 'Left/Right: move', down === null ? null : DOWN_WORDS[down], 'Back: return to chart']
+    .filter((part) => part !== null)
+    .join(' · ')
+
+/**
+ * What the keys do where the focus is (design 5.0 item 2), each true for that place: the header's
+ * and an expiry's say what Down reaches now (task 8b), never a place that cannot take the focus.
+ */
 export const CHAIN_HINT = {
   leg: 'OK: open chart · Up/Down: strikes · Left/Right: call or put · Back: return to chart',
-  expiry: 'OK: show this expiry · Left/Right: move · Down: strikes · Back: return to chart',
-  underlying: 'OK: change underlying · Left/Right: move · Down: expiries · Back: return to chart',
+  expiry: (down: DownTo) => withDown('OK: show this expiry', down),
+  underlying: (down: DownTo) => withDown('OK: change underlying', down),
   view: {
-    price: 'OK: show Greeks · Left/Right: move · Down: expiries · Back: return to chart',
-    greeks: 'OK: show prices · Left/Right: move · Down: expiries · Back: return to chart',
+    price: (down: DownTo) => withDown('OK: show Greeks', down),
+    greeks: (down: DownTo) => withDown('OK: show prices', down),
   },
   pickerField: 'Type an underlying · Down: results · Back: close',
   /** The picker's field with no row under it: Down goes nowhere. */

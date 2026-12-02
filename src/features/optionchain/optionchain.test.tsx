@@ -6,9 +6,10 @@
 // fake OpenAlgo and a fake socket; the web's lists come from the screens' fake. Every case pins the
 // clock (Global Constraints): no result depends on the hour CI runs at.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native'
-import type { ComponentProps } from 'react'
-import { AppState, BackHandler, StyleSheet } from 'react-native'
+import type { ComponentProps, ReactNode } from 'react'
+import { AppState, BackHandler, StyleSheet, TVEventHandler } from 'react-native'
 import OptionChainRoute from '~/app/(app)/optionchain'
+import { PREFS_DEFAULTS, usePrefs } from '~/core/config/prefs'
 import { ApiError, userMessage } from '~/core/http/errors'
 import type { PollConsumer } from '~/core/realtime/polling'
 import type { SubRequest } from '~/core/realtime/subscriptions'
@@ -28,16 +29,20 @@ import {
 import { pickForChart } from '~/features/chart'
 import { type ChainLeg, OptionChainSchema } from '~/market/options/schemas'
 import { fmtOi, fmtPrice, fmtSigned } from '~/ui/format'
+import { buildTheme, ThemeProvider } from '~/ui/theme'
+import { ladder as ladderTokens, type as size, tokens } from '~/ui/tokens'
 import { chainReply } from '../../../test/helpers/chains'
 import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
 import type { Route, ScriptedReply, ScriptedRequest } from '../../../test/helpers/fakeFetch'
 import { AUTH_OK, type FakeSocket, PONG } from '../../../test/helpers/fakeSocket'
 import { type FakeWatchlists, fakeWatchlists } from '../../../test/helpers/fakeWatchlists'
 import { seedSignedIn } from '../../../test/helpers/signedIn'
+import { flexRow, textWidth } from '../../../test/helpers/textWidth'
 import * as cells from './cells'
 import { CHAIN_COPY, CHAIN_HINT } from './copy'
 import { LADDER_ROWS_SHOWN } from './layout'
 import { GREEK_DP, OPTION_CHAIN_KEEP_AWAKE_TAG } from './model'
+import * as chainHook from './useOptionChain'
 
 jest.mock('~/features/chart', () => ({ pickForChart: jest.fn() }))
 
@@ -115,7 +120,9 @@ const oa = {
   expiries: {} as Record<string, string[] | 'fail' | 'hold'>,
   /** The spot every chain read is built around: a move of 50 shifts the strikes by one. */
   spot: SPOT,
-  chain: 'ok' as 'ok' | 'fail',
+  /** `hold`: each chain reply waits in `chainHeld` for the case to release it; `empty`: no strikes. */
+  chain: 'ok' as 'ok' | 'fail' | 'hold' | 'empty',
+  chainHeld: [] as (() => void)[],
   search: {} as Record<string, unknown[] | 'fail'>,
   /** Each chain read's LTPs are bumped by its count, so two reads tell apart. */
   reads: 0,
@@ -139,9 +146,10 @@ const ROUTES: Record<string, Route> = {
     }
     return success(l)
   },
-  'POST /api/v1/optionchain': (req) => {
+  'POST /api/v1/optionchain': async (req) => {
     const b = req.body as { underlying: string; expiry_date: string }
     if (oa.chain === 'fail') return serverError
+    if (oa.chain === 'hold') await new Promise<void>((release) => oa.chainHeld.push(release))
     const body = chainReply({
       underlying: b.underlying,
       expiry: b.expiry_date,
@@ -149,6 +157,7 @@ const ROUTES: Record<string, Route> = {
       bump: oa.reads++,
       greeks: true,
     })
+    if (oa.chain === 'empty') body.chain = []
     for (const row of body.chain as { strike: number; ce: unknown; pe: unknown }[]) {
       if (oa.noLeg.has(`${row.strike}:ce`)) row.ce = null
       if (oa.noLeg.has(`${row.strike}:pe`)) row.pe = null
@@ -172,6 +181,8 @@ let services: Services | null = null
 let calls: ScriptedRequest[] = []
 let sock: FakeSocket | null = null
 let backs: Array<() => boolean | null | undefined> = []
+/** Every remote key listener (useTVEventHandler), as Android keeps them. */
+let keys: Array<(e: { eventType: string; eventKeyAction?: number }) => void> = []
 let fake: FakeWatchlists
 /** The quotes held now, `EX:SYM` by mode, with how many holds each. */
 let held = new Map<string, number>()
@@ -195,9 +206,14 @@ async function open(
     view?: WatchlistsView
     shown?: string | null
     at?: number
+    /** The theme the trader chose; the app's default (dark) when not given. */
+    scheme?: 'light' | 'dark'
   } = {},
 ) {
   if (o.at !== undefined) jest.setSystemTime(o.at)
+  if (o.scheme !== undefined) usePrefs.setState({ ...PREFS_DEFAULTS, theme: o.scheme })
+  const themed = (children: ReactNode) =>
+    o.scheme === undefined ? children : <ThemeProvider>{children}</ThemeProvider>
   const live = o.live ?? true
   const s = await seedSignedIn({ routes: ROUTES, ...(live ? { wsUrl: WS_URL } : {}) })
   calls = s.fake.fetch.calls
@@ -247,7 +263,7 @@ async function open(
   const view = await render(
     <ServicesProvider value={svc}>
       <WatchlistsContext.Provider value={fake}>
-        <OptionChainRoute />
+        {themed(<OptionChainRoute />)}
       </WatchlistsContext.Provider>
     </ServicesProvider>,
   )
@@ -285,6 +301,17 @@ const pressBack = () =>
   act(() => {
     for (const back of [...backs].reverse()) if (back()) break
   })
+/** A key of the remote, down then up, as Android sends it to every JS listener. */
+const remote = (key: 'up' | 'down' | 'left' | 'right' | 'select') =>
+  act(() => {
+    for (const action of [0, 1])
+      for (const k of [...keys]) k({ eventType: key, eventKeyAction: action })
+  })
+/** A move of the remote: its key, then the focus arriving where it went. */
+const move = async (key: 'up' | 'down' | 'left' | 'right', id: string) => {
+  await remote(key)
+  await focusOn(id)
+}
 const hint = () => text('oc-hint')
 /** The legs mounted, as their testIDs. */
 const legs = () =>
@@ -397,6 +424,7 @@ beforeEach(() => {
   oa.expiries = { NIFTY: EXPIRIES, RELIANCE: EXPIRIES, HDFCBANK: EXPIRIES, CRUDEOIL: EXPIRIES }
   oa.spot = SPOT
   oa.chain = 'ok'
+  oa.chainHeld = []
   oa.search = {}
   oa.reads = 0
   oa.held = []
@@ -416,6 +444,17 @@ beforeEach(() => {
       },
     }
   })
+  keys = []
+  jest.spyOn(TVEventHandler, 'addListener').mockImplementation((cb) => {
+    const key = cb as (typeof keys)[number]
+    keys.push(key)
+    return {
+      remove: () => {
+        const at = keys.indexOf(key)
+        if (at !== -1) keys.splice(at, 1)
+      },
+    } as ReturnType<typeof TVEventHandler.addListener>
+  })
 })
 afterEach(async () => {
   // Device sign-in (design 9): every request the server got carried the device token, never a key.
@@ -430,6 +469,7 @@ afterEach(async () => {
   services = null
   jest.restoreAllMocks()
   jest.useRealTimers()
+  usePrefs.setState(PREFS_DEFAULTS)
   if (realCurrentState) Object.defineProperty(AppState, 'currentState', realCurrentState)
 })
 
@@ -598,7 +638,7 @@ describe('the chain', () => {
     }
     expect(text('oc-strike-24550')).toBe('24,550')
     await focusOn('oc-view')
-    expect(hint()).toBe(CHAIN_HINT.view.price)
+    expect(hint()).toBe(CHAIN_HINT.view.price('expiries'))
     await press('oc-view')
     expect(text('oc-view')).toBe('View: Greeks')
     expect(text('oc-head')).toBe('VegaThetaGammaDeltaStrikeDeltaGammaThetaVega')
@@ -612,7 +652,7 @@ describe('the chain', () => {
     expect(text('oc-ce-24550-delta')).toMatch(/^0\.\d{4}$/)
     expect(text('oc-pe-24550-delta')).toMatch(/^-0\.\d{4}$/)
     // the view stays as the focus moves, and OK goes back to prices
-    expect(hint()).toBe(CHAIN_HINT.view.greeks)
+    expect(hint()).toBe(CHAIN_HINT.view.greeks('expiries'))
     await press('oc-view')
     expect(text('oc-view')).toBe('View: Prices')
   })
@@ -674,7 +714,7 @@ describe('the focus when things change under it (Review Focus 5)', () => {
   test("an expiry pill shows its chain, and the new chain's ATM call has the focus", async () => {
     await open()
     await focusOn('oc-expiry-09DEC26')
-    expect(hint()).toBe(CHAIN_HINT.expiry)
+    expect(hint()).toBe(CHAIN_HINT.expiry('strikes'))
     const before = screen.getByTestId('oc-ce-24550')
     await press('oc-expiry-09DEC26')
     await answered()
@@ -757,7 +797,7 @@ describe('the focus when things change under it (Review Focus 5)', () => {
     for (let strike = 24550; strike >= 24050; strike -= 50) await focusOn(`oc-pe-${strike}`)
     expect(guide()?.map(destOf)).toEqual([{ id: 'oc-pe-24050', mounted: true }])
     await focusOn('oc-expiry-02DEC26')
-    expect(hint()).toBe(CHAIN_HINT.expiry)
+    expect(hint()).toBe(CHAIN_HINT.expiry('strikes'))
     // the spot rises 100: 24050 and 24100 are no longer listed, and nothing takes the focus
     const before = new Set(preferredNow())
     oa.spot = SPOT + 100
@@ -892,7 +932,7 @@ describe('problems and loading (design 5.0 item 7)', () => {
     // the first focus is Underlying, and its hint says so
     expect(preferredIds()).toEqual(['oc-underlying'])
     await focusOn('oc-underlying')
-    expect(hint()).toBe(CHAIN_HINT.underlying)
+    expect(hint()).toBe(CHAIN_HINT.underlying(null))
     // the reads land: the frames give way to the chain, and the ATM call takes the focus
     oa.held[0]?.()
     await answered()
@@ -1142,15 +1182,48 @@ describe('the underlying picker', () => {
 
 describe('the remote', () => {
   test('hints: a leg, an expiry, Underlying, View in Prices and in Greeks, the picker field and rows, Try again and Change underlying, as CHAIN_HINT words them', async () => {
-    expect(CHAIN_HINT).toEqual({
-      leg: 'OK: open chart · Up/Down: strikes · Left/Right: call or put · Back: return to chart',
-      expiry: 'OK: show this expiry · Left/Right: move · Down: strikes · Back: return to chart',
-      underlying:
-        'OK: change underlying · Left/Right: move · Down: expiries · Back: return to chart',
-      view: {
-        price: 'OK: show Greeks · Left/Right: move · Down: expiries · Back: return to chart',
-        greeks: 'OK: show prices · Left/Right: move · Down: expiries · Back: return to chart',
-      },
+    expect(CHAIN_HINT.leg).toBe(
+      'OK: open chart · Up/Down: strikes · Left/Right: call or put · Back: return to chart',
+    )
+    // the header's and an expiry's Down: what it reaches, else no Down at all (task 8b)
+    expect(CHAIN_HINT.expiry('strikes')).toBe(
+      'OK: show this expiry · Left/Right: move · Down: strikes · Back: return to chart',
+    )
+    expect(CHAIN_HINT.expiry('retry')).toBe(
+      'OK: show this expiry · Left/Right: move · Down: try again · Back: return to chart',
+    )
+    expect(CHAIN_HINT.expiry(null)).toBe(
+      'OK: show this expiry · Left/Right: move · Back: return to chart',
+    )
+    expect(CHAIN_HINT.underlying('expiries')).toBe(
+      'OK: change underlying · Left/Right: move · Down: expiries · Back: return to chart',
+    )
+    expect(CHAIN_HINT.underlying('retry')).toBe(
+      'OK: change underlying · Left/Right: move · Down: try again · Back: return to chart',
+    )
+    expect(CHAIN_HINT.underlying('change')).toBe(
+      'OK: change underlying · Left/Right: move · Down: change underlying · Back: return to chart',
+    )
+    expect(CHAIN_HINT.underlying(null)).toBe(
+      'OK: change underlying · Left/Right: move · Back: return to chart',
+    )
+    expect(CHAIN_HINT.view.price('expiries')).toBe(
+      'OK: show Greeks · Left/Right: move · Down: expiries · Back: return to chart',
+    )
+    expect(CHAIN_HINT.view.greeks('expiries')).toBe(
+      'OK: show prices · Left/Right: move · Down: expiries · Back: return to chart',
+    )
+    expect(CHAIN_HINT.view.price(null)).toBe(
+      'OK: show Greeks · Left/Right: move · Back: return to chart',
+    )
+    expect({
+      pickerField: CHAIN_HINT.pickerField,
+      pickerFieldEmpty: CHAIN_HINT.pickerFieldEmpty,
+      picker: CHAIN_HINT.picker,
+      pickerRetry: CHAIN_HINT.pickerRetry,
+      retry: CHAIN_HINT.retry,
+      changeUnderlying: CHAIN_HINT.changeUnderlying,
+    }).toEqual({
       pickerField: 'Type an underlying · Down: results · Back: close',
       pickerFieldEmpty: 'Type an underlying · Back: close',
       picker: 'OK: show its option chain · Back: close',
@@ -1162,16 +1235,16 @@ describe('the remote', () => {
     const cases: [string, string][] = [
       ['oc-ce-24550', CHAIN_HINT.leg],
       ['oc-pe-24600', CHAIN_HINT.leg],
-      ['oc-expiry-30DEC26', CHAIN_HINT.expiry],
-      ['oc-underlying', CHAIN_HINT.underlying],
-      ['oc-view', CHAIN_HINT.view.price],
+      ['oc-expiry-30DEC26', CHAIN_HINT.expiry('strikes')],
+      ['oc-underlying', CHAIN_HINT.underlying('expiries')],
+      ['oc-view', CHAIN_HINT.view.price('expiries')],
     ]
     for (const [id, words] of cases) {
       await focusOn(id)
       expect([id, hint()]).toEqual([id, words])
     }
     await press('oc-view')
-    expect(hint()).toBe(CHAIN_HINT.view.greeks)
+    expect(hint()).toBe(CHAIN_HINT.view.greeks('expiries'))
     await focusOn('oc-underlying')
     await press('oc-underlying')
     await focusOn('oc-picker-field')
@@ -1186,11 +1259,93 @@ describe('the remote', () => {
     await answered()
     expect(hint()).toBe(CHAIN_HINT.pickerFieldEmpty)
     // every hint is words: no glyphs or emojis (design 5.0)
-    for (const words of [
-      ...Object.values(CHAIN_HINT).flatMap((h) => (typeof h === 'string' ? [h] : Object.values(h))),
-    ]) {
-      expect(words).toMatch(/^[A-Za-z :/·.]+$/)
-    }
+    const downs = ['expiries', 'strikes', 'retry', 'change', null] as const
+    const every = Object.values(CHAIN_HINT).flatMap((h) =>
+      typeof h === 'string'
+        ? [h]
+        : typeof h === 'function'
+          ? downs.map((d) => h(d))
+          : Object.values(h).flatMap((f) => downs.map((d) => f(d))),
+    )
+    expect(every.length).toBeGreaterThan(20)
+    for (const words of every) expect(words).toMatch(/^[A-Za-z :/·.]+$/)
+  })
+
+  // Design 5.0 item 2: a hint says only what is true. Down from the header reaches the expiries
+  // only while their pills show, and Down from an expiry the strikes only while the ladder shows;
+  // otherwise it names the problem's one button below, or says nothing of Down (task 8b).
+  describe("Down in the header's and an expiry's hints is true in every state", () => {
+    test('while the expiries are read: Underlying and View say nothing of Down; once they show, Down: expiries', async () => {
+      oa.expiries.NIFTY = 'hold'
+      await open()
+      await focusOn('oc-underlying')
+      expect(hint()).toBe(CHAIN_HINT.underlying(null))
+      await focusOn('oc-view')
+      expect(hint()).toBe(CHAIN_HINT.view.price(null))
+      // the expiries land with the focus still on View: its hint follows
+      oa.chain = 'hold'
+      oa.held[0]?.()
+      await answered()
+      expect(screen.queryAllByTestId(/^oc-expiry-\d\d[A-Z]{3}\d\d$/).length).toBe(3)
+      expect(hint()).toBe(CHAIN_HINT.view.price('expiries'))
+      await focusOn('oc-underlying')
+      expect(hint()).toBe(CHAIN_HINT.underlying('expiries'))
+    })
+
+    test("a failed expiry read: Underlying's Down names Try again; no expiries: it names Change underlying", async () => {
+      oa.expiries.NIFTY = 'fail'
+      expectLog('info', /\[optionchain\] expiries read failed: Server$/)
+      await open()
+      expect(screen.getByTestId('oc-retry')).toBeTruthy()
+      await focusOn('oc-underlying')
+      expect(hint()).toBe(CHAIN_HINT.underlying('retry'))
+      await focusOn('oc-view')
+      expect(hint()).toBe(CHAIN_HINT.view.price('retry'))
+      await cleanup()
+      if (services) disposeServices(services)
+
+      oa.expiries.RELIANCE = []
+      await open({ params: { exchange: 'NSE', symbol: 'RELIANCE' } })
+      expect(screen.getByTestId('oc-change-underlying')).toBeTruthy()
+      await focusOn('oc-underlying')
+      expect(hint()).toBe(CHAIN_HINT.underlying('change'))
+    })
+
+    test("an expiry while its chain is read says nothing of Down; then Down: strikes; a failed read or no strikes: Down names Try again; Underlying's stays Down: expiries", async () => {
+      oa.chain = 'hold'
+      await open()
+      await focusOn('oc-expiry-02DEC26')
+      expect(screen.queryAllByTestId(/^oc-frame-\d+$/)).toHaveLength(LADDER_ROWS_SHOWN)
+      expect(hint()).toBe(CHAIN_HINT.expiry(null))
+      await focusOn('oc-underlying')
+      expect(hint()).toBe(CHAIN_HINT.underlying('expiries'))
+      await focusOn('oc-expiry-02DEC26')
+      // the chain lands while the focus stays on the pill: its hint follows
+      oa.chain = 'ok'
+      for (const release of oa.chainHeld.splice(0)) release()
+      await answered()
+      expect(legs().length).toBeGreaterThan(0)
+      expect(hint()).toBe(CHAIN_HINT.expiry('strikes'))
+      // another expiry whose read fails: Try again is what Down reaches
+      oa.chain = 'fail'
+      expectLog('info', /\[optionchain\] chain read failed: Server$/)
+      await focusOn('oc-expiry-09DEC26')
+      await press('oc-expiry-09DEC26')
+      await answered()
+      expect(screen.getByTestId('oc-retry')).toBeTruthy()
+      await focusOn('oc-expiry-09DEC26')
+      expect(hint()).toBe(CHAIN_HINT.expiry('retry'))
+      await focusOn('oc-underlying')
+      expect(hint()).toBe(CHAIN_HINT.underlying('expiries'))
+      // an expiry with no strikes: its Try again too
+      oa.chain = 'empty'
+      await focusOn('oc-expiry-30DEC26')
+      await press('oc-expiry-30DEC26')
+      await answered()
+      expect(text('oc-error')).toBe('No strikes for NIFTY 30 Dec.')
+      await focusOn('oc-expiry-30DEC26')
+      expect(hint()).toBe(CHAIN_HINT.expiry('retry'))
+    })
   })
 
   // Android's focus search leaves a view by the whole screen unless a trap keeps it in: Left from a
@@ -1254,5 +1409,282 @@ describe('the remote', () => {
     expect(screen.queryAllByTestId(/ticket|order|buy|sell/i)).toEqual([])
     // every word on screen
     expect(textOf(screen.getByTestId('oc-screen'))).not.toMatch(/\b(buy|sell|order|ticket)\b/i)
+  })
+})
+
+/**
+ * Every destinations array each focus guide is handed, by testID, as handed: on a TV each new array
+ * is a native setDestinations, so a case counts the distinct arrays (spied as watchLadderGuide is).
+ */
+function watchGuides(): (testID: string) => readonly unknown[][] {
+  const rn = require('react-native') as typeof import('react-native')
+  const Guide = rn.TVFocusGuideView
+  const handed = new Map<string, unknown[][]>()
+  const spy = (p: ComponentProps<typeof Guide>) => {
+    const id = String(p.testID)
+    if (p.destinations !== undefined) handed.set(id, [...(handed.get(id) ?? []), p.destinations])
+    return <Guide {...p} />
+  }
+  type Getter = { TVFocusGuideView: { component: typeof spy } }
+  jest
+    .spyOn(rn as unknown as Getter, 'TVFocusGuideView', 'get')
+    .mockReturnValue(spy as unknown as Getter['TVFocusGuideView'])
+  return (testID) => handed.get(testID) ?? []
+}
+
+/** WCAG relative luminance of a #rrggbb colour. */
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const v = Number.parseInt(hex.slice(i, i + 2), 16) / 255
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * (r as number) + 0.7152 * (g as number) + 0.0722 * (b as number)
+}
+const contrast = (a: string, b: string) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number]
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+describe("the option chain's finishing fixes (task 8b)", () => {
+  // A live tick reaches only the half that holds its quote: the screen, the strike rows and the
+  // other halves render nothing. The anchored half's view must stay on the tree through a tick
+  // (its ref is not set again), or the screen would hear it leave and arrive and render (fix 1).
+  test('ten live ticks on the focused leg render its half alone: the screen and every strike row render no time', async () => {
+    await open()
+    await focusOn('oc-ce-24550')
+    const leg = legOf(24550, 'ce')
+    const screenRenders = jest.spyOn(chainHook, 'useOptionChain')
+    const strikeText = jest.spyOn(cells, 'strikeText')
+    const legCells = jest.spyOn(cells, 'legCells')
+    for (let i = 1; i <= 10; i++) {
+      await act(() => {
+        sock?.serverSend({
+          type: 'market_data',
+          symbol: leg.symbol,
+          exchange: 'NFO',
+          mode: 1,
+          data: { ltp: 200 + i },
+        })
+      })
+      await pass(300)
+    }
+    expect(text('oc-ce-24550-ltp')).toBe('210.00')
+    expect(screenRenders).toHaveBeenCalledTimes(0)
+    expect(strikeText).toHaveBeenCalledTimes(0)
+    // the ticked half alone, once a tick
+    expect(legCells.mock.calls.map(([l]) => l.symbol)).toEqual(Array(10).fill(leg.symbol))
+  })
+
+  // Each new destinations array is a native setDestinations: a guide is handed a new one only when
+  // its view changes, never on a move or a render that leaves it (fix 2).
+  test("the guides' destinations are one array while their view stays: moves off the ladder, a view toggle and refreshes hand Android nothing new", async () => {
+    const handed = watchGuides()
+    await open()
+    await focusOn('oc-ce-24550')
+    const ladderArrays = () => new Set(handed('oc-ladder-guide')).size
+    const expiryArrays = () => new Set(handed('oc-expiries')).size
+    const ladderBefore = ladderArrays()
+    const expiryBefore = expiryArrays()
+    const ladderRenders = handed('oc-ladder-guide').length
+    const expiryRenders = handed('oc-expiries').length
+    for (const id of ['oc-expiry-02DEC26', 'oc-expiry-09DEC26', 'oc-underlying', 'oc-view']) {
+      await focusOn(id)
+    }
+    await press('oc-view')
+    await pass(30_000)
+    await pass(30_000)
+    expect(chainCalls().length).toBeGreaterThanOrEqual(3)
+    // both guides were made again meanwhile, each with the array it had
+    expect(handed('oc-ladder-guide').length).toBeGreaterThan(ladderRenders)
+    expect(handed('oc-expiries').length).toBeGreaterThan(expiryRenders)
+    expect(ladderArrays()).toBe(ladderBefore)
+    expect(expiryArrays()).toBe(expiryBefore)
+  })
+
+  // The ATM call takes the focus when a new chain lands only while the remote has not moved since
+  // it was asked for: once the trader moves, the focus stays where the remote put it (fix 3).
+  test('the first chain lands after Down to the expiries and Right twice: the focus stays on the pill the remote reached, and Down then reaches the ATM call', async () => {
+    const guide = watchLadderGuide()
+    oa.chain = 'hold'
+    await open()
+    expect(preferredIds()).toEqual(['oc-underlying'])
+    await focusOn('oc-underlying')
+    await move('down', 'oc-expiry-02DEC26')
+    await move('right', 'oc-expiry-09DEC26')
+    await move('right', 'oc-expiry-30DEC26')
+    const before = new Set(preferredNow())
+    oa.chain = 'ok'
+    for (const release of oa.chainHeld.splice(0)) release()
+    await answered()
+    expect(legs()).toContain('oc-ce-24550')
+    // nothing asks for the focus: it stays on 30 Dec
+    expect(askedSince(before)).toEqual([])
+    expect(legsPreferred()).toEqual([])
+    expect(hint()).toBe(CHAIN_HINT.expiry('strikes'))
+    // the ATM row is in the middle, and Down from the expiries lands on its call
+    expect(shownRows()).toEqual([7, 8, 9, 10, 11, 12, 13])
+    expect(guide()?.map(destOf)).toEqual([{ id: 'oc-ce-24550', mounted: true }])
+  })
+
+  test('another expiry asked for, then a move before its chain lands: the new chain keeps the focus where the remote put it', async () => {
+    await open()
+    await focusOn('oc-ce-24550')
+    await move('up', 'oc-expiry-02DEC26')
+    await move('right', 'oc-expiry-09DEC26')
+    oa.chain = 'hold'
+    await remote('select')
+    await press('oc-expiry-09DEC26')
+    await move('right', 'oc-expiry-30DEC26')
+    const before = new Set(preferredNow())
+    oa.chain = 'ok'
+    for (const release of oa.chainHeld.splice(0)) release()
+    await answered()
+    expect(chainCalls().at(-1)?.body).toMatchObject({ expiry_date: '09DEC26' })
+    expect(askedSince(before)).toEqual([])
+    expect(legsPreferred()).toEqual([])
+  })
+
+  test("OK is not a move, nor are the moves before it: OK on another expiry, its key heard before and after the press, and the new chain's ATM call takes the focus", async () => {
+    await open()
+    await focusOn('oc-ce-24550')
+    await move('up', 'oc-expiry-02DEC26')
+    await move('right', 'oc-expiry-09DEC26')
+    oa.chain = 'hold'
+    await remote('select')
+    await press('oc-expiry-09DEC26')
+    await remote('select')
+    const before = new Set(preferredNow())
+    oa.chain = 'ok'
+    for (const release of oa.chainHeld.splice(0)) release()
+    await answered()
+    expect(chainCalls().at(-1)?.body).toMatchObject({ expiry_date: '09DEC26' })
+    expect(askedSince(before)).toEqual(['oc-ce-24550'])
+  })
+
+  // OK on the shown expiry asks for the ATM's call, or its put when the strike lists no call, as
+  // the first chain does: a leg that is not there takes no focus (fix 4).
+  test('OK on the shown expiry gives the focus to the ATM put when the ATM strike lists no call', async () => {
+    oa.noLeg = new Set(['24550:ce'])
+    await open()
+    expect(preferredIds()).toEqual(['oc-pe-24550'])
+    await focusOn('oc-pe-24550')
+    await focusOn('oc-pe-24600')
+    await focusOn('oc-expiry-02DEC26')
+    const before = new Set(preferredNow())
+    await press('oc-expiry-02DEC26')
+    expect(askedSince(before)).toEqual(['oc-pe-24550'])
+    expect(chainCalls()).toHaveLength(1)
+  })
+
+  // The keyboard's Done in the picker searches again when the last answer failed, as the symbol
+  // search's does (fix 6).
+  test("the picker's Done searches again after a failed search, at once", async () => {
+    oa.search.BAD = 'fail'
+    await open()
+    await press('oc-underlying')
+    await fireEvent.changeText(screen.getByTestId('oc-picker-field-input'), 'BAD')
+    await pass(400)
+    await answered()
+    expect(screen.getByTestId('oc-picker-retry')).toBeTruthy()
+    const searches = () => calls.filter((c) => c.url.endsWith('/api/v1/search')).length
+    const before = searches()
+    oa.search.BAD = [searchRow('BAD', 'NSE')]
+    await fireEvent(screen.getByTestId('oc-picker-field-input'), 'submitEditing')
+    await answered()
+    expect(searches()).toBe(before + 1)
+    expect(screen.queryByTestId('oc-picker-retry')).toBeNull()
+    expect(text('oc-picker-row-0')).toBe('BAD · NFO')
+    // a fresh answer for the same words: Done sends nothing more
+    await fireEvent(screen.getByTestId('oc-picker-field-input'), 'submitEditing')
+    await answered()
+    expect(searches()).toBe(before + 1)
+  })
+
+  // Design 5.0: readable from 3 m in light and dark. The in-the-money halves are shaded with a fill
+  // that tells from the others' (at least 1.25:1), every 20 sp number on either fill is at least
+  // 4.5:1, and the ATM strike is marked in a colour the focus ring reads against (fix 8).
+  describe.each(['light', 'dark'] as const)('in the %s theme', (scheme) => {
+    const c = tokens[scheme]
+    const ring = buildTheme(scheme).focus
+
+    test('the in-the-money fill tells from the others, every number reads on both, and the ATM strike is not the focus ring', () => {
+      const l = ladderTokens[scheme]
+      expect(contrast(l.itm, c.card)).toBeGreaterThanOrEqual(1.25)
+      for (const fill of [l.itm, c.card]) {
+        for (const words of [c.cardForeground, l.profit, l.loss]) {
+          expect({ fill, words, reads: contrast(words, fill) >= 4.5 }).toEqual({
+            fill,
+            words,
+            reads: true,
+          })
+        }
+      }
+      // the ATM strike: its words read on it, the ring reads against it, and it is marked
+      expect(contrast(l.onAtm, l.atm)).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(l.atm, ring)).toBeGreaterThanOrEqual(3)
+      expect(l.atm).not.toBe(ring)
+      expect(contrast(l.atm, c.background)).toBeGreaterThanOrEqual(2)
+    })
+
+    test('drawn so: the calls below the spot and the puts above it on the in-the-money fill, the others on the card, the ATM strike on its own colour, a change in the ladder shades', async () => {
+      const l = ladderTokens[scheme]
+      await open({ scheme })
+      const fill = (id: string) => flat(id).backgroundColor
+      // the spot is 24567.8: 24500's call and 24600's put are in the money
+      expect(fill('oc-ce-24500')).toBe(l.itm)
+      expect(fill('oc-pe-24600')).toBe(l.itm)
+      expect(fill('oc-ce-24600')).toBe(c.card)
+      expect(fill('oc-pe-24500')).toBe(c.card)
+      expect(fill('oc-strike-24550')).toBe(l.atm)
+      expect(StyleSheet.flatten(screen.getByText('24,550').props.style).color).toBe(l.onAtm)
+      // a rise in the ladder's profit shade, a fall in its loss shade
+      const leg = legOf(24550, 'ce')
+      expect(flat('oc-ce-24550-change').color).toBe(l.profit)
+      await act(() => {
+        sock?.serverSend({
+          type: 'market_data',
+          symbol: leg.symbol,
+          exchange: 'NFO',
+          mode: 1,
+          data: { ltp: leg.prev_close - 5 },
+        })
+      })
+      await pass(300)
+      expect(flat('oc-ce-24550-change').color).toBe(l.loss)
+    })
+  })
+
+  // A 40-character underlying (all chainTargetOf accepts) never pushes the spot or View off the
+  // header: Underlying gives up width, its label ending in an ellipsis (fix 9; the arithmetic is
+  // layout.test.ts's).
+  test("with a 40-character underlying, Underlying gives up width (one line, an ellipsis) and the header's other parts keep theirs", async () => {
+    const long = 'W'.repeat(40)
+    oa.expiries[long] = []
+    await open({ params: { exchange: 'NSE', symbol: long } })
+    expect(text('oc-underlying')).toBe(`Underlying: ${long}`)
+    expect(flat('oc-underlying')).toEqual(expect.objectContaining({ flexShrink: 1, minWidth: 0 }))
+    expect(screen.getByText(`Underlying: ${long}`).props.numberOfLines).toBe(1)
+    expect(flat('oc-view').flexShrink ?? 0).toBe(0)
+    // laid out as the TV does, in Roboto at body size: Underlying alone gives up width
+    const header = screen.getByTestId('oc-header')
+    const room = 864 - 2 * Number(flat('oc-header').paddingHorizontal)
+    const edge = (id: string) =>
+      2 * Number(flat(id).paddingHorizontal) + 2 * Number(flat(id).borderWidth)
+    const widths = flexRow(
+      [
+        {
+          basis: textWidth(`Underlying: ${long}`, size.body) + edge('oc-underlying'),
+          shrink: 1,
+          min: edge('oc-underlying'),
+        },
+        { basis: textWidth('--', size.body), shrink: 0, min: 0 },
+        { basis: 0, shrink: 1, min: 0 },
+        { basis: textWidth('View: Prices', size.body) + edge('oc-view'), shrink: 0, min: 0 },
+      ],
+      room - (header.children.length - 1) * Number(flat('oc-header').gap),
+    )
+    expect(header.children).toHaveLength(4)
+    expect(widths[0]).toBeLessThan(textWidth(`Underlying: ${long}`, size.body))
+    expect(widths[0]).toBeGreaterThan(textWidth('Underlying: NIFTY', size.body))
   })
 })

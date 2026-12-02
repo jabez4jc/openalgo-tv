@@ -8,6 +8,8 @@
 //   columns (68, 68, 94 and 94 dp outer to inner, 6 dp apart) inside 8 dp of side padding, 4 dp top
 //   and bottom, and the 3 dp ring: 364 x 38 dp. Two halves, the strike column and the inset a
 //   focused half's grow needs are 844 dp of the 864.
+// - The header (task 8b) is bounded: Underlying gives up width to the spot, its change and the
+//   view pill, so the fullest header fits the 864 dp (layout.test.ts measures it in Roboto).
 import { densePill, focus, spacing, type } from '~/ui/tokens'
 import { type Box, lineOf } from '~/ui/tv/box'
 import { windowInset } from '~/ui/tv/WindowedRows'
@@ -58,6 +60,17 @@ export const CHAIN_ROWS = {
   footer: lineOf(CHAIN_TEXT.footer),
   hint: 24,
   gap: spacing.sm,
+} as const
+
+/**
+ * The header row (task 8b): Underlying, the spot and its change, the room between, and the view
+ * pill, `gap` apart; the spot's price and its change `spotGap` apart. Underlying alone gives up
+ * width, its words ending in an ellipsis; `pillSides` is a header pill's padding and ring (TvButton).
+ */
+export const HEADER = {
+  gap: spacing.md,
+  spotGap: spacing.sm,
+  pillSides: 2 * (spacing.md + focus.ringWidth),
 } as const
 
 /** The picker: a side panel over the chain's right, its rows windowed as the search's. */

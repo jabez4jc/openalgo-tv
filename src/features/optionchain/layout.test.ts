@@ -2,17 +2,19 @@
 // ladder row, measured in Roboto at the size it is drawn at, fits its columns, and the screen's
 // rows fit the content box (864 x 486 dp inside the safe area). Jest lays nothing out, so the
 // layout is the arithmetic in layout.ts.
-import { focus, type } from '~/ui/tokens'
+import { focus, spacing, type } from '~/ui/tokens'
 import { CONTENT, lineOf } from '~/ui/tv/box'
 import { windowInset } from '~/ui/tv/WindowedRows'
-import { textWidth } from '../../../test/helpers/textWidth'
+import { flexRow, textWidth } from '../../../test/helpers/textWidth'
 import {
   CHAIN_ROWS,
   CHAIN_TEXT,
   chainLayout,
   HALF_PADDING,
+  HEADER,
   LADDER_COL_GAP,
   LADDER_COLS,
+  LADDER_INSET,
   LADDER_ROW_GAP,
   LADDER_ROW_H,
   LADDER_ROWS_SHOWN,
@@ -78,4 +80,42 @@ test('the fullest ladder row fits', () => {
   expect(textWidth(footer.replaceAll('·', '.'), CHAIN_TEXT.footer)).toBeLessThanOrEqual(
     l.used.width,
   )
+})
+
+// The header is bounded (task 8b): the longest underlying chainTargetOf accepts (40 characters)
+// gives up width, its label ending in an ellipsis, while the fullest spot, its change and the view
+// pill keep theirs, all within the 864 dp content box. The spot's price is bold: Roboto Bold's
+// glyphs are allowed 10% over Regular's, whose widths textWidth has.
+test("the fullest header fits 864 dp: 'Underlying: ' and 40 characters give up width; the spot, its change and View: Greeks keep theirs", () => {
+  expect(HEADER.gap).toBe(spacing.md)
+  expect(HEADER.spotGap).toBe(spacing.sm)
+  // a header pill's sides: TvButton's padding and the ring
+  expect(HEADER.pillSides).toBe(2 * (spacing.md + focus.ringWidth))
+  const room = CONTENT.width - 2 * LADDER_INSET.x
+  const pill = (words: string) => textWidth(words, CHAIN_TEXT.header) + HEADER.pillSides
+  const long = `Underlying: ${'W'.repeat(40)}`
+  const spot =
+    1.1 * textWidth('85,123.45', CHAIN_TEXT.header) +
+    HEADER.spotGap +
+    textWidth('+1,234.50 (+1.47%)', CHAIN_TEXT.header)
+  const view = pill('View: Greeks')
+  // Underlying, the spot with its change, the room between, View: four parts, three gaps
+  const free = room - 3 * HEADER.gap
+  const widths = flexRow(
+    [
+      { basis: pill(long), shrink: 1, min: HEADER.pillSides },
+      { basis: spot, shrink: 0, min: spot },
+      { basis: 0, shrink: 1, min: 0 },
+      { basis: view, shrink: 0, min: view },
+    ],
+    free,
+  )
+  expect(widths.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(free + 0.01)
+  expect(widths[1]).toBe(spot)
+  expect(widths[3]).toBe(view)
+  // the 40 characters end in an ellipsis
+  expect(widths[0]).toBeLessThan(pill(long))
+  // and the longest index underlying still reads whole beside the fullest spot
+  expect(widths[0]).toBeGreaterThanOrEqual(pill('Underlying: NIFTYNXT50'))
+  expect(widths[0]).toBeGreaterThanOrEqual(pill('Underlying: BAJAJ-AUTO'))
 })

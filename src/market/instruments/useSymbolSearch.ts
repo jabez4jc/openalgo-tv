@@ -46,6 +46,17 @@ export function distinctRows<T extends { exchange: string; symbol: string }>(
 
 const isAbort = (e: unknown) => e instanceof Error && e.name === 'AbortError'
 
+/**
+ * The keyboard's Done (task 8b, as before task 8): the field's words are searched again at once
+ * when they have no answer of their own yet (waiting for the words to rest, or out) or their last
+ * answer failed. A found or empty answer for them is not asked for again; an empty field searches
+ * nothing.
+ */
+export function submitSearch(search: SymbolSearch): void {
+  if (search.kind === 'searching') search.now()
+  else if (search.kind === 'failed') search.retry()
+}
+
 /** The search for `query`, as the trader types it. */
 export function useSymbolSearch(query: string): SymbolSearch {
   const { api } = useServices()

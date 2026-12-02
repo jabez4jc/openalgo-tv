@@ -477,13 +477,22 @@ bottom row (ruling M3-R1, section 5.3).
 - **Layout.** Top to bottom, inside 864 x 486 dp: a header row (44 dp) with `Underlying: NIFTY`, the live spot, and the
   view pill (`View: Prices` or `View: Greeks`); the expiry row (36 dp of dense pills), nearest first, using the phone's
   `expiryChip`; the column head (`type.caption`); the ladder; the footer with `footerLine`; the hint line; 8 dp between
-  them. The ladder has 21 strikes (`strike_count` 10, ATM centred) plus the spot row, with 7 rows on screen
+  them. The header is bounded (task 8b): `Underlying: <name>` gives up width, its words ending in an ellipsis, so the
+  longest underlying `chainTargetOf` accepts (40 characters) never pushes the spot, its change or the view pill off
+  the 864 dp; the layout test measures the fullest header in Roboto, and `Underlying: NIFTYNXT50` still reads whole
+  beside the fullest spot. The ladder has 21 strikes (`strike_count` 10, ATM centred) plus the spot row, with 7 rows on screen
   (`LADDER_ROW_H` 38 dp, 4 dp between rows) and windowed like the tiles. Each row has a call half and a put half, each
   focusable, with 8 dp side padding and 4 dp top and bottom inside its ring, around a 96 dp strike column. Rows are
   keyed by `strikeId`.
 - **Columns.** Prices: `OI · IV · Change · LTP | Strike | LTP · Change · IV · OI`. Greeks: `Vega · Theta · Gamma ·
   Delta | Strike | Delta · Gamma · Theta · Vega`. Each half's columns, outer to inner, are 68, 68, 94 and 94 dp with
   6 dp between them. Values are `type.body` (20 sp).
+- **Shading** (task 8b; the 3 m bar of 5.0). The in-the-money halves (calls below the spot, puts above it) are drawn
+  on the `ladder` token's warm tint, at least 1.25:1 against the card the others sit on in light and dark (the
+  palette's `muted` was 1.09:1 on white). A leg's change is green or red in the ladder's own shades, and every 20 sp
+  number is at least 4.5:1 on both fills (the phone's light trade green is 3.22:1 on white, so the light ladder uses
+  darker shades of the same green and red). The ATM strike is marked in blue with white bold words: the focus ring
+  (`primary`) reads against it at 3:1 or more, and the mark is never the focus ring's colour.
 - **Live data.** While the feed is live, legs on mounted rows hold WS mode 1 for a live LTP, and the change follows it.
   While it is not live, the legs show the chain poll's values and register no polling consumers of their own. OI, IV
   and Greeks are the server's, from the chain poll. The poll runs every 30,000 ms while the feed is live, and every
@@ -496,7 +505,12 @@ bottom row (ruling M3-R1, section 5.3).
 - **Focus after a refresh.** The focus is kept as a strike and a side. After each chain read the window is recomputed
   from that strike's new place. If the strike is gone, the nearest strike's same side takes the focus. A new chain
   (the first, another expiry or underlying, Try again) gives the focus to its ATM call, its row in the middle; a
-  problem gives it to its one button (task 8). The spot's row next to the focused leg is shown with it, so Up or Down
+  problem gives it to its one button (task 8). The ATM leg is its call, or its put when the strike lists no call, for
+  a new chain and for OK on the expiry shown alike (task 8b). A new chain's ATM leg takes the focus only while the
+  remote has not moved since the chain was asked for: once a D-pad key moves the focus anywhere on the screen (Down
+  to the expiries and Right twice while the first read is out, say), the chain that lands keeps the focus where the
+  remote put it, and Down from the expiries then lands on the ATM leg. OK is not a move (task 8b). The spot's row
+  next to the focused leg is shown with it, so Up or Down
   at the window's edge always reaches the strike past it (task 8: only the rows shown and one either side are
   mounted, and the spot's row is not focusable).
 - **The ladder and the remote** (task 8, fix round 1). Left on a call and Right on a put stay on the ladder (Android's
@@ -505,11 +519,13 @@ bottom row (ruling M3-R1, section 5.3).
   strike's same side when a refresh dropped its strike; when that side lists no contract, on the leg Android finds
   nearest.
 - **Where it opens.** On the active pane's underlying (`chainTargetOf`, which accepts only underlyings matching the
-  phone's `/^[A-Z0-9&-]{1,40}$/`), else NIFTY on NFO. The first focus is the ATM call.
+  phone's `/^[A-Z0-9&-]{1,40}$/`), else NIFTY on NFO. The first focus is the ATM call (its put when the strike lists
+  no call), unless the remote moved first.
 - **The underlying picker.** Not a menu: a side panel with a search field over a windowed list, like the search's rows,
   of at most 50 rows: the index underlyings (`INDEX_OPTION_UNDERLYINGS`: NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY,
   NIFTYNXT50, SENSEX, BANKEX, SENSEX50), then the shown watchlist's underlyings. Typing searches as the symbol search
-  does. A search that finds nothing says "No underlyings match <words>"; one that fails says the search's sentence with
+  does. In both, the keyboard's Done searches the words again at once when their last answer failed or they have no
+  answer yet, as the symbol search did before task 8; a fresh answer is not asked for again (task 8b). A search that finds nothing says "No underlyings match <words>"; one that fails says the search's sentence with
   Retry. Back closes the picker.
   Task 8: the panel (360 dp at the screen's right) keeps the focus while it is open; its field (`Search for an
   underlying`) has the first focus. Its rows read `NIFTY · NFO`, `SENSEX · BFO`, `CRUDEOIL · MCX`, under the headings
@@ -525,16 +541,21 @@ bottom row (ruling M3-R1, section 5.3).
 - **Hints** (task 8), each true for where the focus is: on a leg "OK: open chart · Up/Down: strikes · Left/Right: call
   or put · Back: return to chart"; on an expiry "OK: show this expiry · Left/Right: move · Down: strikes · Back:
   return to chart"; on Underlying "OK: change underlying · Left/Right: move · Down: expiries · Back: return to chart";
-  on the view "OK: show Greeks" (or "show prices") with the same moves; in the picker "Type an underlying · Down:
-  results · Back: close" (with no row, "Type an underlying · Back: close"), on a row "OK: show its option chain ·
-  Back: close", on Retry "OK: try again · Back: close"; on Try again and Change underlying, what OK does there and
-  "Back: return to chart".
+  on the view "OK: show Greeks" (or "show prices") with the same moves. Down is named only for what it reaches now
+  (task 8b): "Down: expiries" while the expiries' pills show, "Down: strikes" while the ladder shows a leg; else the
+  problem's button below ("Down: try again", "Down: change underlying"); else, while the reads are out, no Down. In
+  the picker "Type an underlying · Down: results · Back: close" (with no row, "Type an underlying · Back: close"), on
+  a row "OK: show its option chain · Back: close", on Retry "OK: try again · Back: close"; on Try again and Change
+  underlying, what OK does there and "Back: return to chart".
 - **The reads at the screen's pace** (task 8, from task 7's review). A chain read that is out when the poll's rate
   changes still shows; reads of an expiry or an underlying no longer shown, and every read when the screen goes, are
   aborted; a refresh that keeps failing logs its first failure and its recovery; the poll registered again (the screen
   shown again, the market's open) reads at once when its last read is older than its interval. A re-read of the
-  expiries during the server's morning rebuild that lists none, or drops the expiry shown while it is still to come
-  and its chain still reads, keeps the list on screen and is read again 30 s later.
+  expiries that lists none never replaces a list that has expiries, even after the shown expiry's cut-off (task 8b);
+  one that drops the expiry shown replaces the list only once that expiry's cut-off has passed (the server's day
+  change), whether or not its chain still reads, or when the trader pressed Try again. Until then the list stays on
+  screen and is read again 30 s later. A live tick renders the half that holds its quote, never the screen or another
+  row (task 8b, for the 32-bit TV); each focus guide is sent its destination only when it changes.
 
 ### 5.5 Settings
 

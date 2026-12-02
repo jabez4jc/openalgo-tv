@@ -2,16 +2,22 @@
 // the phone's components/StrikeRow.tsx): the call's half, the strike, and the put's half, each half
 // focusable with the app's large ring and gentle grow. The call's side reads outer to inner (OI, IV,
 // Change, LTP), the put's mirrors it, around a 96 dp strike column; the ATM strike is marked, and
-// the half in the money (calls below the spot, puts above it) is shaded.
+// the half in the money (calls below the spot, puts above it) is shaded. Task 8b: the shading, the
+// ATM's mark and a change's colour are the `ladder` tokens, readable from 3 m in light and dark,
+// and the ATM's mark is not the focus ring's colour.
 // - Each half holds its leg's mode-1 quote while the screen is in front, and merges its tick into
 //   the leg (`mergeLeg`) only while the feed is live: the LTP and the change follow the tick. While
 //   the feed is not live the half shows the chain poll's values and holds no polling consumer.
 // - `memo`'d on its row, its ask and the view (each a plain value): the screen's handlers are the
 //   same every render, so a tick of the underlying, or a move of the focus, renders no strike row.
+// - A leg's tick renders its half alone (task 8b, for the 32-bit TV): the half's handlers are kept
+//   and its cells are one element under the focusable. Animated keys its props by any array among
+//   them, so an array of cells, new each tick, made a new node and set the half's ref again; the
+//   screen heard the anchored leg's view leave and arrive, and rendered whole up to 4 times a second.
 // - Each half tells the screen when its view arrives on the tree and leaves it (`onView`), so the
 //   ladder's focus destination is always a view on the tree.
 // - Nothing here places an order: OK opens the leg's chart.
-import { memo, useCallback, useState } from 'react'
+import { memo, useCallback, useRef, useState } from 'react'
 import { type HostInstance, StyleSheet, View } from 'react-native'
 import { LIVE_EVERY_MS, useLiveQuote } from '~/core/realtime/useLive'
 import { useConnection } from '~/core/services/connection'
@@ -19,7 +25,7 @@ import { mergeLeg } from '~/market/options/live'
 import type { ChainLeg } from '~/market/options/schemas'
 import { Text } from '~/ui/Text'
 import { useTheme } from '~/ui/theme'
-import { focus } from '~/ui/tokens'
+import { focus, ladder } from '~/ui/tokens'
 import { lineOf } from '~/ui/tv/box'
 import { Focusable } from '~/ui/tv/Focusable'
 import { legCells, strikeText } from './cells'
@@ -66,7 +72,8 @@ export const StrikeRow = memo(function StrikeRow({
   onView: LegView
   onPress: (leg: ChainLeg) => void
 }) {
-  const { c } = useTheme()
+  const { scheme } = useTheme()
+  const tone = ladder[scheme]
   const { row, atm, ceItm, peItm } = item
   const id = strikeId(row.strike)
   const half = (side: Side, leg: ChainLeg | null, itm: boolean) => {
@@ -93,15 +100,12 @@ export const StrikeRow = memo(function StrikeRow({
       {half('ce', row.ce, ceItm)}
       <View
         testID={`oc-strike-${id}`}
-        style={[styles.strike, atm ? { backgroundColor: c.primary } : null]}
+        style={[styles.strike, atm ? { backgroundColor: tone.atm } : null]}
       >
         {atm ? <View testID={`oc-atm-${id}`} /> : null}
         <Text
           numberOfLines={1}
-          style={[
-            styles.strikeText,
-            atm ? { color: c.primaryForeground, fontWeight: '700' } : null,
-          ]}
+          style={[styles.strikeText, atm ? { color: tone.onAtm, fontWeight: '700' } : null]}
         >
           {strikeText(row.strike)}
         </Text>
@@ -135,12 +139,14 @@ const Half = memo(function Half({
   onView: LegView
   onPress: (leg: ChainLeg) => void
 }) {
-  const { c, trade } = useTheme()
+  const { c, scheme } = useTheme()
   const live = useConnection((s) => s.feed) === 'live'
   // mode 1 (the LTP), no polling consumer: while the feed is not live the chain poll prices it
   const q = useLiveQuote(optionsExchange, leg.symbol, 1, LIVE_EVERY_MS, false)
   const shown = live ? mergeLeg(leg, q) : leg
-  const cells = legCells(shown, view)
+  // OK opens the leg as it shows when pressed, through a handler kept across ticks
+  const shownNow = useRef(shown)
+  shownNow.current = shown
   // decided as it is made, never after (TvButton's rule: a flag turned on later is a requestFocus)
   const [pref] = useState(preferred)
   // its view, told to the screen as it arrives on the tree and as it leaves (made again, or its row
@@ -153,19 +159,50 @@ const Half = memo(function Half({
     },
     [onView, strike, side],
   )
+  const focused = useCallback(
+    () => onFocus(strikeId(strike), side, strike),
+    [onFocus, strike, side],
+  )
+  const pressed = useCallback(() => onPress(shownNow.current), [onPress])
   const id = `oc-${side}-${strikeId(strike)}`
-  const ordered = side === 'ce' ? cells : [...cells].reverse()
-  const widths = side === 'ce' ? OUTER_TO_INNER : INNER_TO_OUTER
   return (
     <Focusable
       ref={report}
       testID={id}
       preferred={pref}
-      onFocus={() => onFocus(strikeId(strike), side, strike)}
-      onPress={() => onPress(shown)}
+      onFocus={focused}
+      onPress={pressed}
       restBorderColor="transparent"
-      style={[styles.half, { backgroundColor: itm ? c.muted : c.card }]}
+      style={[styles.half, { backgroundColor: itm ? ladder[scheme].itm : c.card }]}
     >
+      <LegCells id={id} leg={shown} side={side} view={view} />
+    </Focusable>
+  )
+})
+
+/**
+ * A half's four cells in `view`, outer to inner on the call's side and mirrored on the put's: one
+ * element under the focusable half, never an array (see the header). A change reads in the
+ * ladder's rise or fall shade, the rest in the card's words.
+ */
+const LegCells = memo(function LegCells({
+  id,
+  leg,
+  side,
+  view,
+}: {
+  id: string
+  leg: ChainLeg
+  side: Side
+  view: LadderView
+}) {
+  const { c, scheme } = useTheme()
+  const tone = ladder[scheme]
+  const cells = legCells(leg, view)
+  const ordered = side === 'ce' ? cells : [...cells].reverse()
+  const widths = side === 'ce' ? OUTER_TO_INNER : INNER_TO_OUTER
+  return (
+    <>
       {ordered.map((cell, i) => (
         <Text
           key={cell.key}
@@ -176,14 +213,14 @@ const Half = memo(function Half({
             {
               width: widths[i],
               textAlign: side === 'ce' ? 'right' : 'left',
-              color: cell.dir > 0 ? trade.profit : cell.dir < 0 ? trade.loss : c.cardForeground,
+              color: cell.dir > 0 ? tone.profit : cell.dir < 0 ? tone.loss : c.cardForeground,
             },
           ]}
         >
           {cell.text}
         </Text>
       ))}
-    </Focusable>
+    </>
   )
 })
 

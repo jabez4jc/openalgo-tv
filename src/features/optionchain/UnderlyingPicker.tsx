@@ -4,6 +4,7 @@
 // watchlist's (each underlying once, none listed above it, none without options), under their
 // headings. Typing searches as the symbol search does (useSymbolSearch), and lists the chains its
 // rows open; words that find nothing say so, and a search that fails says its sentence with Retry.
+// The keyboard's Done searches again at once after a failed search (`submitSearch`, task 8b).
 // - The panel is a focus guide that keeps the focus in it while it is open; the field has the first
 //   focus (a framed field, which takes it as it is made), and Down goes to the rows.
 // - An answer that takes away what had the focus (Retry, or the rows) gives it to the first row
@@ -16,6 +17,7 @@ import {
   distinctRows,
   SEARCH_MAX_ROWS,
   type SearchAnswer,
+  submitSearch,
   useSymbolSearch,
 } from '~/market/instruments/useSymbolSearch'
 import { type ChainTarget, chainTargetOf } from '~/market/options/target'
@@ -191,9 +193,7 @@ export const UnderlyingPicker = memo(function UnderlyingPicker({
         preferred
         onFocus={() => setSpot('field')}
         onChangeText={setQuery}
-        onSubmit={() => {
-          if (search.kind === 'searching') search.now()
-        }}
+        onSubmit={() => submitSearch(search)}
       />
       {items.length > 0 ? (
         <WindowedRows

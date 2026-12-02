@@ -4,7 +4,10 @@
 // row is a focus guide whose destination is the shown expiry's pill, so Up from the ladder and Down
 // from the header reach it rather than whichever pill is nearest. While the expiries are read, the
 // row shows empty pill frames (the screen's layout, never a spinner).
-import { memo, useState } from 'react'
+// - Task 8b: the destination is one array while the shown pill's view stays, so Android is sent it
+//   only when it changes (each new array is a native setDestinations), and an empty one while no
+//   pill is shown, which clears Android's rather than keep a view that has left.
+import { memo, useMemo, useState } from 'react'
 import { type HostInstance, ScrollView, StyleSheet, TVFocusGuideView, View } from 'react-native'
 import { toDdmmmyy } from '~/market/options/expiry'
 import { useTheme } from '~/ui/theme'
@@ -35,13 +38,10 @@ export const ExpiryRow = memo(function ExpiryRow({
 }) {
   const { c } = useTheme()
   const [dest, setDest] = useState<HostInstance | null>(null)
+  const destinations = useMemo(() => (dest === null ? [] : [dest]), [dest])
   const now = Date.now()
   return (
-    <TVFocusGuideView
-      testID="oc-expiries"
-      destinations={dest === null ? undefined : [dest]}
-      style={styles.row}
-    >
+    <TVFocusGuideView testID="oc-expiries" destinations={destinations} style={styles.row}>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
