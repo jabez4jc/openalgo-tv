@@ -5,9 +5,14 @@
 import {
   fitPanes,
   keepWebPanes,
+  LEGEND_TOP,
+  LEVEL_TAG,
+  type Level,
+  legendRow,
   type PaneShape,
   paneShares,
   STUDY_PANE_MIN,
+  studyPaneMin,
   TIME_AXIS,
 } from './paneFit'
 
@@ -45,7 +50,7 @@ test('the least a study pane is given is 64 CSS px of plot: two of the price axi
   expect(TIME_AXIS).toBe(22)
 })
 
-test("the owner's GOLD in a 2 x 2 cell: RSI 14 gets at least the minimum and the price pane keeps half", () => {
+test('a study pane with no levels in a 2 x 2 cell (a MACD a fifth of the price pane): it gets at least the minimum and the price pane keeps half', () => {
   // the web's RSI pane, a fifth of the price pane's height: about 12 px of plot in this cell
   const web = paneShares(QUAD, [price(), study(0.2)], null)
   expect((web[1] ?? 0) - TIME_AXIS).toBeLessThan(15)
@@ -56,6 +61,79 @@ test("the owner's GOLD in a 2 x 2 cell: RSI 14 gets at least the minimum and the
   expect(shares[0]).toBeGreaterThanOrEqual(QUAD / 2)
   expect(fit?.collapsed).toEqual([false, false])
   expect(fit?.alone).toBe(false)
+})
+
+/**
+ * RSI 14's levels as openalgo-charts 2.7.5 draws them on its declared 0..100 (each the fraction of
+ * the plot down from its top): OB at 70, an untitled 50, OS at 30.
+ */
+const RSI: Level[] = [
+  { at: 0.3, titled: true },
+  { at: 0.5, titled: false },
+  { at: 0.7, titled: true },
+]
+/** Stochastic's on its 0..100: OB at 80, OS at 20. */
+const STOCHASTIC: Level[] = [
+  { at: 0.2, titled: true },
+  { at: 0.8, titled: true },
+]
+/** The plot a study pane gets beside a price pane at 1: its shape with its levels' least plot. */
+const leveled = (weight: number, levels: Level[]): PaneShape => ({
+  ...study(weight),
+  min: studyPaneMin(levels),
+})
+
+describe("a study's levels set its pane's least plot (fix round 1)", () => {
+  test('RSI 14 needs 110 px: its OB label (18 px on the 70 line, 0.3 of the plot down) clears the legend row, and its 70, 50 and 30 axis tags are 18 px apart', () => {
+    const min = studyPaneMin(RSI)
+    expect(min).toBe(110)
+    const legendFoot = LEGEND_TOP + legendRow()
+    const obTop = (plot: number) => 0.3 * plot - LEVEL_TAG / 2
+    expect(obTop(min)).toBeGreaterThanOrEqual(legendFoot)
+    expect(obTop(min - 1)).toBeLessThan(legendFoot)
+    expect(0.2 * min).toBeGreaterThanOrEqual(LEVEL_TAG)
+  })
+
+  test('the 64 px floor stands for a study with no levels on a declared range', () => {
+    expect(studyPaneMin([])).toBe(STUDY_PANE_MIN)
+  })
+
+  test('Stochastic (OB 80, OS 20) needs 165 px: its OB label is a fifth of the plot down', () => {
+    expect(studyPaneMin(STOCHASTIC)).toBe(165)
+  })
+
+  test("a level on its range's very edge, which no height clears (TSI's bands at 1 and -1), is left as the web draws it; the others still count", () => {
+    const tsi: Level[] = [
+      { at: 0, titled: true },
+      { at: 0.5, titled: true },
+      { at: 1, titled: true },
+    ]
+    expect(studyPaneMin(tsi)).toBe(66)
+  })
+
+  test('a larger legend icon makes a taller legend row, which the OB label has to clear', () => {
+    expect(studyPaneMin(RSI, 26)).toBeGreaterThan(studyPaneMin(RSI))
+  })
+
+  test("the owner's GOLD in a 2 x 2 cell: no open RSI pane clears its labels beside a half-height price pane, so it is its one-line strip", () => {
+    const { fit, shares, folded } = plots(QUAD, [price(), leveled(0.2, RSI)])
+    expect(fit?.alone).toBe(false)
+    expect(folded).toEqual([false, true])
+    expect(shares[0]).toBeGreaterThanOrEqual(QUAD / 2)
+  })
+
+  test("the owner's GOLD in a 1 x 1 cell: RSI opens at its 110 px, the price pane keeps the rest", () => {
+    const { fit, plot, shares } = plots(SINGLE, [price(), leveled(0.2, RSI)])
+    expect(fit?.collapsed).toEqual([false, false])
+    expect(plot[1]).toBeGreaterThanOrEqual(110)
+    expect(plot[1]).toBeLessThan(114)
+    expect(shares[0]).toBeGreaterThanOrEqual(SINGLE / 2)
+  })
+
+  test("a 1 x 1 at the library's new-pane weight (0.32, a 103 px plot) raises RSI to its 110", () => {
+    const { plot } = plots(SINGLE, [price(), leveled(0.32, RSI)])
+    expect(plot[1]).toBeGreaterThanOrEqual(110)
+  })
 })
 
 test("a 1 x 1 cell keeps the web's proportions when they already give each study its minimum", () => {

@@ -1012,8 +1012,9 @@ it has no remote focus, no top bar of pills and no Menu key.
 ## The owner's-TV check of `92d171e` (milestone 3, task 9c)
 
 Nothing was copied from the phone, and no shared file changed. Written for the TV (not a copy):
-`src/dom/chart/paneFit.ts` (each cell's study panes at least 64 CSS px of plot beside a price pane of half the chart,
-folding the farthest to one line, or the price pane alone, and the web's weights and folds kept in the snapshot) and
+`src/dom/chart/paneFit.ts` (each cell's study panes at least their least plot, 64 CSS px or what their levels on a
+declared range ask (RSI 110), beside a price pane of half the chart, folding the farthest to one line, or the price
+pane alone, and the web's weights and folds kept in the snapshot) and
 `src/dom/chart/statusFit.ts` (the widget's info line leaves out whole items from its least useful end rather than cut a
 number), with their tests; `src/dom/chart/grid.ts` fits each cell's panes and info line and keeps the web's pane
 weights in the snapshot; `src/dom/chart/GridDom.tsx` carries the info line's rule. The phone needs none of it: its

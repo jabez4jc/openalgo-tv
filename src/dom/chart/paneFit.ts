@@ -9,15 +9,26 @@
 // and 12 px instead, and the bottom pane's share holds the 22 px time axis. A chart's height is its
 // container's, so a desk made on a 1080p monitor gives a study a fifth of 206 px in a 2 x 2 cell.
 //
+// What a study pane draws at its top (openalgo-charts 2.7.5): its legend's row at the plot's top
+// left, over everything else there (pane-legend.ts, z-order top; 6 px down, 8 px in, one row of
+// `max(18, iconSize + 2)`); and each of its levels (an oscillator's 70, 50 and 30) as a price line
+// (price-line.ts) with an 18 px tag on the axis and, when titled ('OB', 'OS'), an 18 px label 6 px
+// from the plot's left, both centred on the line, which nothing moves out of another's way. On a
+// declared range (RSI's 0..100, held with no margins) a level sits at a fixed fraction of the plot
+// down from its top, so its labels clear the legend and each other only from a certain height:
+// RSI's OB label clears the 24 px legend row from 110 px of plot ((24 + 9) / 0.3), its three tags
+// are 18 px apart from 90 px (18 / 0.2). That is a study pane's least plot (`studyPaneMin`), and
+// never less than STUDY_PANE_MIN.
+//
 // The rule (TV design 5.3): in each cell the price pane keeps at least half the chart's height and
-// each study pane at least STUDY_PANE_MIN of plot. Where the web's weights already do that (1 x 1
-// at 960 x 540, as a rule), the web's weights stand. Where they do not, the short study panes are
-// raised to the minimum and the price pane gives up what it has over half; where even that cannot
-// give every study pane the minimum, the study panes farthest from the price pane fold to their
-// one-line strip (the study's name and value) until it can; and where even the strips would take
-// the price pane under half, the cell shows the price pane alone (`maximizePane`). A larger cell
-// opens them again, as the web had them. All of it is the page's own act: no undo step, and the
-// snapshot the TV keeps carries the web's weights and folds (`keepWebPanes`), so nothing of a
+// each study pane at least its least plot. Where the web's weights already do that (1 x 1 at
+// 960 x 540, as a rule), the web's weights stand. Where they do not, the short study panes are
+// raised to their least plot and the price pane gives up what it has over half; where even that
+// cannot give every study pane its least plot, the study panes farthest from the price pane fold to
+// their one-line strip (the study's name and value) until it can; and where even the strips would
+// take the price pane under half, the cell shows the price pane alone (`maximizePane`). A larger
+// cell opens them again, as the web had them. All of it is the page's own act: no undo step, and
+// the snapshot the TV keeps carries the web's weights and folds (`keepWebPanes`), so nothing of a
 // cell's size reaches the TV's desk or OpenAlgo web.
 import type { Chart, Pane } from 'openalgo-charts'
 import type { Widget } from 'openalgo-charts/widget'
@@ -30,11 +41,20 @@ export const LEGEND_TOP = 6
 /** The price axis puts a label every 32 px of plot (`round(plot / 32)`, at least two). */
 export const LABEL_SLOT = 32
 /**
- * The least plot a study pane is given, in CSS px: two of the axis's 32 px label slots, the least
+ * The least plot any study pane is given, in CSS px: two of the axis's 32 px label slots, the least
  * that shows two scale labels, which also holds the legend's row (a 6 px inset and an 18 px row)
- * with a label slot under it.
+ * with a label slot under it. A study with levels on a declared range asks more (`studyPaneMin`).
  */
 export const STUDY_PANE_MIN = 2 * LABEL_SLOT
+/** A level's tag on the axis and its titled label at the plot's left: 18 px, centred on its line. */
+export const LEVEL_TAG = 18
+/**
+ * The most a study's levels ask, in CSS px: a third of the TV's tallest chart (a 1 x 1 at 960 x 540,
+ * 516 px). A level so near its range's edge that no height under it clears its labels (TSI's bands
+ * at 1 and -1 on its -1..1, Aroon Oscillator's at 90 and -90 on -100..100) is drawn as the web draws
+ * it, rather than taking a study's pane from every cell.
+ */
+export const STUDY_PANE_MAX = 172
 /** A folded pane's strip: its legend row and 12 px (chart-panes.ts). */
 const STRIP_PAD = 12
 /** The chart puts each pane boundary on a device pixel, which can take up to a pixel from a share. */
@@ -52,7 +72,73 @@ export function legendRow(iconSize?: number): number {
 /** The least plot for a study pane whose legend row is `row` tall. */
 const studyMin = (row: number) => Math.max(STUDY_PANE_MIN, LEGEND_TOP + row + LABEL_SLOT)
 
-export type PaneShape = { weight: number; collapsed: boolean; price: boolean }
+/** A study's level: where its line sits (a fraction of the plot down from its top); titled or not. */
+export type Level = { at: number; titled: boolean }
+
+/**
+ * A study pane's least plot in CSS px for its levels on a declared range (see above): each titled
+ * level's label starts under the legend's row, every level's tag and label lie inside the plot, and
+ * neighbouring levels' tags are a tag apart; never under STUDY_PANE_MIN, and what only more than
+ * STUDY_PANE_MAX would clear is left out.
+ */
+export function studyPaneMin(levels: readonly Level[], iconSize?: number): number {
+  const row = legendRow(iconSize)
+  const half = LEVEL_TAG / 2
+  const sorted = levels
+    .filter((l) => Number.isFinite(l.at) && l.at >= 0 && l.at <= 1)
+    .sort((a, b) => a.at - b.at)
+  const asks = sorted.flatMap((l, k) => {
+    const above = sorted[k - 1]
+    return [
+      // inside the plot, top and bottom
+      half / l.at,
+      half / (1 - l.at),
+      // a titled level's label under the legend's row
+      ...(l.titled ? [(LEGEND_TOP + row + half) / l.at] : []),
+      // a tag apart from the level above
+      ...(above !== undefined && l.at > above.at ? [LEVEL_TAG / (l.at - above.at)] : []),
+    ]
+  })
+  const met = asks.filter((a) => Number.isFinite(a) && a <= STUDY_PANE_MAX)
+  return Math.ceil(Math.max(studyMin(row), ...met) - 1e-9)
+}
+
+/** A level's price line: its id is the study's, `:level:` and its number (indicator-instance.ts). */
+const LEVEL_ID = /:level:\d+$/
+
+/**
+ * The levels a study pane draws on a declared range, read from the pane (its price lines, the
+ * scale each is bound to). A level on a scale that follows the data moves with the data, so no
+ * height keeps it clear of the legend: those, and the pane's other lines, are left out.
+ */
+export function paneLevels(pane: Pane): Level[] {
+  return pane.primitives().flatMap((p) => {
+    const line = p as Partial<{ options(): unknown }>
+    if (typeof line.options !== 'function') return []
+    const o = line.options() as Partial<{ id: unknown; price: unknown; leftLabel: unknown }>
+    if (typeof o.id !== 'string' || !LEVEL_ID.test(o.id)) return []
+    if (typeof o.price !== 'number' || !Number.isFinite(o.price)) return []
+    const id = pane.primitiveScaleId(p)
+    const scale = id === null ? pane.priceScale : pane.scaleFor(id)
+    const range = scale.fixedRange
+    if (range === null || !(range.max > range.min)) return []
+    // where the scale draws it now (its declared range, or the web's own view of it), as a
+    // fraction of the plot: the same at every height
+    const at =
+      scale.scaled && scale.height > 0
+        ? scale.priceToY(o.price) / scale.height
+        : (range.max - o.price) / (range.max - range.min)
+    return [{ at, titled: typeof o.leftLabel === 'string' && o.leftLabel !== '' }]
+  })
+}
+
+export type PaneShape = {
+  weight: number
+  collapsed: boolean
+  price: boolean
+  /** A study pane's least plot in CSS px (`studyPaneMin` of its levels); STUDY_PANE_MIN if none. */
+  min?: number
+}
 /** Each pane's weight and fold, and whether the cell shows the price pane alone. */
 export type PaneFit = { weights: number[]; collapsed: boolean[]; alone: boolean }
 
@@ -99,7 +185,7 @@ export function fitPanes(
   const bottom = n - 1
   const axis = (i: number) => (i === bottom ? TIME_AXIS : 0)
   const strip = (i: number) => row + STRIP_PAD + axis(i)
-  const need = (i: number) => studyMin(row) + axis(i) + ROUNDING
+  const need = (i: number) => Math.max(studyMin(row), panes[i]?.min ?? 0) + axis(i) + ROUNDING
   const half = height / 2
   const isStudy = (i: number) => i !== priceAt
 
@@ -221,8 +307,13 @@ export function createPaneFitter(): PaneFitter {
     if (!(height > 0)) return
     const panes = chart.panes()
     const own = panes.map((pane, i) => trackOf(chart, i, pane))
-    const shapes = own.map((t, i) => ({ ...t.web, price: i === priceAt }))
-    const fitted = fitPanes(height, shapes, chart.legendIconSize())
+    const icon = chart.legendIconSize()
+    const shapes = own.map((t, i) => ({
+      ...t.web,
+      price: i === priceAt,
+      ...(i === priceAt ? {} : { min: studyPaneMin(paneLevels(panes[i] as Pane), icon) }),
+    }))
+    const fitted = fitPanes(height, shapes, icon)
     widget.history.ignore(() => {
       const single = fitted?.alone === true
       if (single !== (chart.maximizedPane() === priceAt)) chart.maximizePane(priceAt)

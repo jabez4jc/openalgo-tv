@@ -357,14 +357,23 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
 - **Each pane's read-outs at its cell's size** (Milestone 3, task 9c, from the owner's TV on 2 December 2026: in the
   owner's 2 x 2 MCX desk, cells about 430 x 230 CSS px, GOLD's RSI 14 pane was about 12 px of plot, its legend over its
   band labels, and every info line ended in a cut close, "C 8"). **Rule: in every cell the price pane keeps at least half
-  the chart's height and each study's own pane at least 64 CSS px of plot; when the cell cannot give every study pane
-  that, the study panes farthest from the price pane fold to one line (the study's name and value), and when even those
-  lines would take the price pane under half, the cell shows the price pane alone, until a larger cell opens them
-  again.** 64 px is two of the price axis's label slots (openalgo-charts plans a scale label every 32 px of plot), which
-  holds the legend's row (a 6 px inset and an 18 px row) with a label slot under it and puts RSI's 70 and 30 lines about
-  26 px apart. Where the web's pane weights already meet the rule (a 1 x 1 at 960 x 540, as a rule) they stand as the
-  web saved them; where they do not, a short study pane is raised to the minimum and the price pane gives up what it has
-  over half. openalgo-charts 2.7.5 sizes panes by weight alone, with no least height, so this is the page's own act
+  the chart's height and each study's own pane at least its least plot, the height at which its legend, its level
+  labels and its scale's labels do not overlap; when the cell cannot give every study pane that, the study panes
+  farthest from the price pane fold to one line (the study's name and value), and when even those lines would take the
+  price pane under half, the cell shows the price pane alone, until a larger cell opens them again.** The least plot is
+  64 CSS px, two of the price axis's label slots (openalgo-charts plans a scale label every 32 px of plot), which holds
+  the legend's row (a 6 px inset and an 18 px row) with a label slot under it; a study with levels on a declared range
+  asks more, worked out from where the chart draws them. openalgo-charts 2.7.5 draws each level as a line with an 18 px
+  tag on the axis and, when titled, an 18 px label at the plot's left, both centred on the line and moved out of no
+  other's way, and draws the legend's row over them; on RSI's declared 0..100 (no margins) the 70 line is 0.3 of the
+  plot down, so its OB label clears the 24 px legend row only from 110 px of plot ((24 + 9) / 0.3) and its 70, 50 and 30
+  tags are 18 px apart from 90 px (Stochastic's OB at 80 asks 165 px). A level so near its range's edge that more than
+  172 px (a third of a 1 x 1's 516 px chart) would be needed is drawn as the web draws it, and a level on a scale that
+  follows the data moves with it, so it asks nothing. In a 2 x 2 cell (a 206 px chart) a study pane beside a price pane
+  of half can have at most 81 px of plot, so the owner's GOLD RSI 14 is its one-line strip there ("RSI 14 close 70 30"
+  and its value), and opens at 110 px or more in a 1 x 1. Where the web's pane weights already meet the rule (a 1 x 1
+  at 960 x 540 with a study tall enough, as a rule) they stand as the web saved them; where they do not, a short study
+  pane is raised to its least plot and the price pane gives up what it has over half. openalgo-charts 2.7.5 sizes panes by weight alone, with no least height, so this is the page's own act
   (`src/dom/chart/paneFit.ts`): no undo step, and the TV's kept desk (its snapshot) carries the web's weights and folds,
   so a cell's size never reaches the TV's desk, and nothing reaches OpenAlgo web (section 7). **The info line** (the
   widget's status line under each chart: `EXCHANGE:SYMBOL`, the interval, O, H, L, C, the bar's change, volume, the
