@@ -1008,3 +1008,14 @@ that also holds the phone's chart sync sentences); `src/features/optionchain/Opt
 (Menu gives the shown expiry's pill the focus; the focus-then-key window starts once the focus is drawn) and
 `src/features/watchlist/WatchlistScreen.tsx` (Menu gives the shown list's tab the focus). The phone needs none of it:
 it has no remote focus, no top bar of pills and no Menu key.
+
+## The owner's-TV check of `92d171e` (milestone 3, task 9c)
+
+Nothing was copied from the phone, and no shared file changed. Written for the TV (not a copy):
+`src/dom/chart/paneFit.ts` (each cell's study panes at least 64 CSS px of plot beside a price pane of half the chart,
+folding the farthest to one line, or the price pane alone, and the web's weights and folds kept in the snapshot) and
+`src/dom/chart/statusFit.ts` (the widget's info line leaves out whole items from its least useful end rather than cut a
+number), with their tests; `src/dom/chart/grid.ts` fits each cell's panes and info line and keeps the web's pane
+weights in the snapshot; `src/dom/chart/GridDom.tsx` carries the info line's rule. The phone needs none of it: its
+chart page shows one chart the screen's height, with the widget's status line off (`statusline: false` in its
+`widgetOptions.ts`).

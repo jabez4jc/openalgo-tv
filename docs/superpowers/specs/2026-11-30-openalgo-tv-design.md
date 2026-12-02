@@ -92,7 +92,8 @@ this, and the Milestone 2 TV check and every later milestone's check test it on 
 3. A large, unmistakable focus ring. Focus is never lost, invisible or trapped.
 4. Back always goes one step back.
 5. Menus hold about 7 items at most, the most used first.
-6. Plain words, no jargon in labels; text readable from 3 m.
+6. Plain words, no jargon in labels; text readable from 3 m. No number or word is ever cut: a row with too little room
+   leaves out whole items, the least useful first (Milestone 3, task 9c; section 5.3, "Each pane's read-outs").
 7. A problem is one plain sentence and one button. Loading shows the screen's layout, never an endless spinner.
 8. One look: one set of colour tokens, one spacing grid, rounded tiles and panels, a gentle focus grow (about 1.05
    over 150 ms), the OpenAlgo logo.
@@ -353,6 +354,29 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   grid as it is now (a snapshot at once, waited for up to 1 s), so a change made a moment before is kept.
 - **Studies** (owner, 2026-11-30): built-in indicators (all 113 of openalgo-charts) and the trader's OpenScript studies
   are added and removed on the TV, from the pane menu. Custom JavaScript indicators stay off on devices.
+- **Each pane's read-outs at its cell's size** (Milestone 3, task 9c, from the owner's TV on 2 December 2026: in the
+  owner's 2 x 2 MCX desk, cells about 430 x 230 CSS px, GOLD's RSI 14 pane was about 12 px of plot, its legend over its
+  band labels, and every info line ended in a cut close, "C 8"). **Rule: in every cell the price pane keeps at least half
+  the chart's height and each study's own pane at least 64 CSS px of plot; when the cell cannot give every study pane
+  that, the study panes farthest from the price pane fold to one line (the study's name and value), and when even those
+  lines would take the price pane under half, the cell shows the price pane alone, until a larger cell opens them
+  again.** 64 px is two of the price axis's label slots (openalgo-charts plans a scale label every 32 px of plot), which
+  holds the legend's row (a 6 px inset and an 18 px row) with a label slot under it and puts RSI's 70 and 30 lines about
+  26 px apart. Where the web's pane weights already meet the rule (a 1 x 1 at 960 x 540, as a rule) they stand as the
+  web saved them; where they do not, a short study pane is raised to the minimum and the price pane gives up what it has
+  over half. openalgo-charts 2.7.5 sizes panes by weight alone, with no least height, so this is the page's own act
+  (`src/dom/chart/paneFit.ts`): no undo step, and the TV's kept desk (its snapshot) carries the web's weights and folds,
+  so a cell's size never reaches the TV's desk, and nothing reaches OpenAlgo web (section 7). **The info line** (the
+  widget's status line under each chart: `EXCHANGE:SYMBOL`, the interval, O, H, L, C, the bar's change, volume, the
+  bar's time, the market status, the time zone) never cuts a number or a word: when it has too little room it leaves
+  out whole items from its least useful end, in this order: its message, the time zone, the bar's time, open interest,
+  volume, the market status, O, then H and L, then the exchange (the symbol stays), and only past all of those the
+  change; the symbol, the interval and C are never left out. The library's line is one clipped row with no compact
+  form, width hook or field priority (its switches take O, H, L and C off together), so the page marks what goes and
+  hides it (`src/dom/chart/statusFit.ts`). Measured in Roboto with words a tenth wider, the owner's four futures at their
+  widest Indian-grouped prices (SILVER 1,55,899.00, GOLD 1,25,995.00) and `NATURALGAS23DEC26330CE` keep the symbol, the
+  interval, C and the change at 2 x 2, and a 1 x 1 keeps all of O, H, L and C. The TV check reads GOLD's RSI pane and
+  the four info lines from 3 m.
 - **Symbol search** (task 9b; typed only since task 11a, ruling M2-R21): the top bar's symbol and the pane menu's
   Symbol open it for that pane (`/search?pane=<id>`, the id encoded; the route uses it as expo-router decodes it,
   once). A quick double press opens one search (task 10). Top to bottom: the field (the first focus), the rows found.
