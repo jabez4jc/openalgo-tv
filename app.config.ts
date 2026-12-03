@@ -12,7 +12,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   userInterfaceStyle: 'dark',
   android: {
     package: 'in.openalgo.tv',
-    versionCode: 1,
+    // One more for each release (design section 12): 0.1.0 was 1, 0.1.1 is 2.
+    versionCode: 2,
     allowBackup: false,
     // The app never records (in-app voice search was removed, ruling M2-R21): the microphone is
     // blocked should any library ask for it. The rest are added by libraries and used by nothing.

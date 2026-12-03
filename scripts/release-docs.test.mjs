@@ -11,6 +11,9 @@
 // sign out, and say how to check the WebView. Design 6.3 gives memory in one unit. Ruling M3-R6
 // (release without e2e) is in design 14, and 11 and 12 cite it; 11 says what the offline Expo
 // check no longer compares.
+// 0.1.1 (two fixes from the owner's TV) has short notes in 0.1.0's form: its fixes, an install over
+// 0.1.0 with no new sign-in, its testing and Verify. The 0.1.0 notes stay as they were tagged and
+// hold the Setup a first install follows (FIRST_NOTES), which the README and the 0.1.1 notes link.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -30,6 +33,12 @@ after(() => rmSync(scratch, { recursive: true, force: true }))
 const VERSION = JSON.parse(read('package.json')).version
 const APK = releaseApkName(VERSION)
 const NOTES = join('docs', 'releases', `v${VERSION}.md`)
+/** The first release's notes: the full Setup and "Coming from a CI build" a first install follows. */
+const FIRST_VERSION = '0.1.0'
+const FIRST_APK = releaseApkName(FIRST_VERSION)
+const FIRST_NOTES = join('docs', 'releases', `v${FIRST_VERSION}.md`)
+/** The first release's notes as GitHub shows them at their tag, which a release body can link. */
+const FIRST_NOTES_URL = `https://github.com/marketcalls/openalgo-tv/blob/v${FIRST_VERSION}/docs/releases/v${FIRST_VERSION}.md`
 const DESIGN = join('docs', 'superpowers', 'specs', '2026-11-30-openalgo-tv-design.md')
 
 /** A Markdown file's `## <heading>` section, up to the next `## ` heading. */
@@ -61,20 +70,66 @@ function assertInOrder(text, needles, what) {
 }
 
 test('the notes hold no placeholder, and say the APK SHA-256 is on the release page', () => {
+  for (const version of [VERSION, FIRST_VERSION]) {
+    const notes = read('docs', 'releases', `v${version}.md`)
+    const apk = releaseApkName(version)
+    assert.doesNotMatch(notes, /filled in|placeholder/i)
+    assert.doesNotMatch(notes, /SHA-256: `</)
+    const verify = section(notes, 'Verify')
+    // true in the repository's copy and in the release body alike
+    assert.ok(
+      verify.includes(
+        `The APK's SHA-256 is on the v${version} release page on GitHub (the last line of the release notes there)`,
+      ),
+    )
+    assert.doesNotMatch(verify, /these notes|this release page|\bbelow\b/i)
+    assert.ok(verify.includes(`\`${apk}\``))
+    assert.ok(verify.includes(`\`${apk}.sha256\``))
+    assert.ok(verify.includes(RELEASE_CERT_SHA256), "the certificate is CI's expected one")
+  }
+})
+
+test("the 0.1.1 notes, in 0.1.0's form: the two fixes, an install over 0.1.0 with no new sign-in, and where a first install is told", () => {
   const notes = read(NOTES)
-  assert.doesNotMatch(notes, /filled in|placeholder/i)
-  assert.doesNotMatch(notes, /SHA-256: `</)
-  const verify = section(notes, 'Verify')
-  // true in the repository's copy and in the release body alike
-  assert.ok(
-    verify.includes(
-      `The APK's SHA-256 is on the v${VERSION} release page on GitHub (the last line of the release notes there)`,
-    ),
+  assert.match(
+    notes,
+    new RegExp(`^This is \\*\\*OpenAlgo TV ${VERSION.replaceAll('.', '\\.')}\\*\\*`),
   )
-  assert.doesNotMatch(verify, /these notes|this release page|\bbelow\b/i)
-  assert.ok(verify.includes(`\`${APK}\``))
-  assert.ok(verify.includes(`\`${APK}.sha256\``))
-  assert.ok(verify.includes(RELEASE_CERT_SHA256), "the certificate is CI's expected one")
+  const fixes = flat(section(notes, `What's in ${VERSION}`))
+  // the owner's TV, 3 December: new panes and the Grid lines label; Down from the top bar
+  assert.match(fixes, /\*\*Grid lines\*\*/)
+  assert.match(fixes, /Layout/)
+  assert.match(fixes, /Down from any top bar button/)
+  assert.match(fixes, /as Back does/)
+  const over = section(notes, `Installing over ${FIRST_VERSION}`)
+  assert.match(flat(over), /no new sign-in/)
+  assert.match(flat(over), /stays signed in/)
+  // the app's data stays with an install over it: the chart changes, the theme and Grid lines
+  assert.match(flat(notes), /chart changes, its theme and its \*\*Grid lines\*\* choice/)
+  assertInOrder(
+    flat(over),
+    [
+      `\`${APK}\``,
+      '`adb connect <tv-ip>:5555`',
+      'Allow debugging?',
+      `\`adb -s <tv-ip>:5555 install -r ${APK}\``,
+      'Success',
+      `\`node scripts/install-tv.mjs <tv-ip> ${APK}\``,
+    ],
+    NOTES,
+  )
+  // install-tv.mjs installs with -r too: an install over the app keeps its data
+  const [, install] = adbSteps('<tv-ip>', APK)
+  assert.deepEqual(install, ['adb', '-s', '<tv-ip>:5555', 'install', '-r', APK])
+  // a first install, and a TV with a CI build, follow the 0.1.0 notes, linked at their tag
+  assert.ok(notes.includes(`(${FIRST_NOTES_URL}#setup)`), "a first install links 0.1.0's Setup")
+  assert.ok(notes.includes(`(${FIRST_NOTES_URL}#coming-from-a-ci-build)`))
+  assert.match(flat(notes), /-debugkey\.apk/)
+  assert.match(flat(notes), /INSTALL_FAILED_UPDATE_INCOMPATIBLE/)
+  assert.ok(flat(notes).includes(`\`${APK}\` in place of \`${FIRST_APK}\``))
+  assert.match(section(notes, 'Testing behind this release'), /failed before/)
+  // short: no Setup of its own to drift from 0.1.0's
+  assert.doesNotMatch(notes, /\n## Setup\n/)
 })
 
 /** Section 12's sh block as a reader pastes it (its indent removed). */
@@ -325,7 +380,7 @@ test("design 12's last step finds the APK SHA-256 line in the body that gh print
 // What a new reader does, in order, with nothing but adb: get adb, find the TV's IP address, turn
 // on USB debugging by the menu the TV's Settings shows (and Network debugging where the TV has
 // it), connect, allow (connecting again after "failed to authenticate"), install on the TV.
-const ADB_ONLY = [
+const adbOnly = (apk) => [
   'Android SDK Platform-Tools',
   'Settings, Network & Internet (Network on older TVs)',
   'Settings, Device Preferences, About',
@@ -336,7 +391,7 @@ const ADB_ONLY = [
   'Allow debugging?',
   'failed to authenticate',
   '`adb connect <tv-ip>:5555` again',
-  `\`adb -s <tv-ip>:5555 install ${APK}\``,
+  `\`adb -s <tv-ip>:5555 install ${apk}\``,
   'INSTALL_FAILED_UPDATE_INCOMPATIBLE',
   'Coming from a CI build',
   'node scripts/install-tv.mjs',
@@ -351,12 +406,13 @@ test('the README and the notes install with adb alone, in order, then name insta
   assert.deepEqual(install.slice(0, 3), ['adb', '-s', '<tv-ip>:5555'])
   assert.deepEqual(install.slice(-3), ['install', '-r', '<apk>'])
   const readme = section(read('README.md'), 'Install on your TV')
-  const setup = section(read(NOTES), 'Setup')
-  for (const [name, text] of [
-    ['README.md', readme],
-    [NOTES, setup],
+  const setup = section(read(FIRST_NOTES), 'Setup')
+  // the README installs the current release; the first notes, as tagged, their own
+  for (const [name, text, apk] of [
+    ['README.md', readme, APK],
+    [FIRST_NOTES, setup, FIRST_APK],
   ]) {
-    assertInOrder(flat(text), ADB_ONLY, name)
+    assertInOrder(flat(text), adbOnly(apk), name)
     assert.match(text, /Build\*\* seven times/, `${name}: the Device Preferences menu's Build row`)
     assert.match(text, /Developer options/, name)
     assert.match(text, /USB debugging/, name)
@@ -370,19 +426,21 @@ test('the README and the notes install with adb alone, in order, then name insta
 })
 
 test('every adb command in the README and the notes is aimed at the TV', () => {
-  for (const [name, text] of [
-    ['README.md', read('README.md')],
-    [NOTES, read(NOTES)],
+  for (const [name, text, least] of [
+    ['README.md', read('README.md'), 3],
+    [FIRST_NOTES, read(FIRST_NOTES), 3],
+    // an install over 0.1.0: connect, then install
+    [NOTES, read(NOTES), 2],
   ]) {
     const commands = [...text.matchAll(/`adb ([^`]+)`/g)].map((m) => m[1])
-    assert.ok(commands.length >= 3, `${name} gives its adb commands`)
+    assert.ok(commands.length >= least, `${name} gives its adb commands`)
     for (const args of commands) {
       // `adb connect` names the TV; every other command picks it with -s (a phone may be attached)
       const aimed = args === 'connect <tv-ip>:5555' || args.startsWith('-s <tv-ip>:5555 ')
       assert.ok(aimed, `${name}: \`adb ${args}\` names the TV`)
     }
   }
-  const ci = section(read(NOTES), 'Coming from a CI build')
+  const ci = section(read(FIRST_NOTES), 'Coming from a CI build')
   assert.match(ci, /`adb -s <tv-ip>:5555 uninstall in\.openalgo\.tv`/)
 })
 
@@ -420,7 +478,7 @@ function listStep(text, n) {
 }
 
 test("the TV signs in at the PC's LAN address or an https domain, never 127.0.0.1", () => {
-  const notes = read(NOTES)
+  const notes = read(FIRST_NOTES)
   const setup = section(notes, 'Setup')
   const server = listStep(setup, 4)
   assert.match(server, /`http:\/\/<your-PC's-IP>:5000`/, "server step 4's LAN address")
@@ -428,7 +486,7 @@ test("the TV signs in at the PC's LAN address or an https domain, never 127.0.0.
   assert.ok(tv.length < setup.length, 'the notes have the TV steps')
   const readme = section(read('README.md'), 'Install on your TV')
   for (const [name, step] of [
-    [`${NOTES} Setup, the TV's step 6`, listStep(tv, 6)],
+    [`${FIRST_NOTES} Setup, the TV's step 6`, listStep(tv, 6)],
     ['README.md Install, step 6', listStep(readme, 6)],
   ]) {
     assert.match(step, /`http:\/\/<your-PC's-IP>:5000`/, `${name}: the PC's LAN address`)
@@ -438,7 +496,8 @@ test("the TV signs in at the PC's LAN address or an https domain, never 127.0.0.
   assert.match(flat(subsection(notes, 'Signing in')), /never `127\.0\.0\.1` or `localhost`/)
   for (const [name, text] of [
     ['README.md', read('README.md')],
-    [NOTES, notes],
+    [FIRST_NOTES, notes],
+    [NOTES, read(NOTES)],
   ]) {
     // a browser on the server's own PC opens it at 127.0.0.1, which on the TV is the TV
     assert.doesNotMatch(flat(text), /address you open OpenAlgo at in a browser/, name)
@@ -454,17 +513,18 @@ test("the README gives the requirements before the install, and links the notes'
   assert.match(needs, /device sign-in/, 'a server with device sign-in')
   assert.match(needs, /WebView 120 or later/, 'and the WebView check')
   assert.match(needs, /Settings, Apps, Android System WebView/)
-  const link = `Setup](docs/releases/v${VERSION}.md#setup)`
+  // the Setup is the first notes': the later notes are short and link it too
+  const link = `Setup](docs/releases/v${FIRST_VERSION}.md#setup)`
   const cited = readme.match(/\bSetup\b/g)?.length ?? 0
   assert.ok(cited >= 1, "the README cites the notes' Setup")
   assert.equal(readme.split(link).length - 1, cited, 'each time as a link to it')
-  assert.match(read(NOTES), /\n## Setup\n/, 'the link has its heading')
+  assert.match(read(FIRST_NOTES), /\n## Setup\n/, 'the link has its heading')
 })
 
 test('the README and the notes name the same TVs, and how to check the WebView', () => {
   for (const [name, text] of [
     ['README.md', read('README.md')],
-    [NOTES, read(NOTES)],
+    [FIRST_NOTES, read(FIRST_NOTES)],
   ]) {
     assert.match(text, /Android TV 10 or later/, name)
     assert.match(text, /\bARM\b/, name)
@@ -478,7 +538,7 @@ test('the README and the notes name the same TVs, and how to check the WebView',
 test('a debug build is told by its name or its failed install, not by a commit', () => {
   for (const [name, text] of [
     ['README.md', read('README.md')],
-    [NOTES, read(NOTES)],
+    [FIRST_NOTES, read(FIRST_NOTES)],
   ]) {
     assert.match(text, /-debugkey\.apk/, name)
     assert.match(text, /INSTALL_FAILED_UPDATE_INCOMPATIBLE/, name)
@@ -491,7 +551,7 @@ test('a debug build is told by its name or its failed install, not by a commit',
   const twelve = section(read(DESIGN), '12. Release')
   assert.match(flat(twelve), /built from a branch without release signing/)
   assert.doesNotMatch(flat(twelve), /built after `1a28834`/)
-  const ci = section(read(NOTES), 'Coming from a CI build')
+  const ci = section(read(FIRST_NOTES), 'Coming from a CI build')
   assert.match(ci, /ends in `-debugkey\.apk`, or the install fails that way/)
   const steps = ci.split('\n').filter((line) => /^\d+\. /.test(line))
   assert.equal(steps.length, 5, 'five steps')
@@ -499,7 +559,7 @@ test('a debug build is told by its name or its failed install, not by a commit',
   assert.match(ci.slice(ci.indexOf(steps[0]), ci.indexOf(steps[1])), /Changes made on this TV/)
   assert.match(steps[1], /Uninstall/)
   assert.match(ci.slice(ci.indexOf(steps[1]), ci.indexOf(steps[2])), /theme[\s\S]*Grid lines/)
-  assert.match(steps[2], new RegExp(`Install ${VERSION.replaceAll('.', '\\.')}`))
+  assert.match(steps[2], new RegExp(`Install ${FIRST_VERSION.replaceAll('.', '\\.')}`))
   assert.match(steps[3], /new code/)
   // the uninstall took the server's address with it: Setup's steps 6 to 8 again
   assert.match(steps[3], /Setup's steps 6 to 8/)
@@ -517,25 +577,32 @@ test('a debug build is told by its name or its failed install, not by a commit',
   assert.match(remove, /\*\*Sign out\*\* on the old one/)
   assert.doesNotMatch(remove, /listed second/)
   assert.doesNotMatch(ci, /Sync now/, 'no Sync now first: it does not keep a change')
-  assert.match(section(read(NOTES), 'Known limits'), /no timed sync/i)
+  assert.match(section(read(FIRST_NOTES), 'Known limits'), /no timed sync/i)
 })
 
-test('the README says 0.1.0 is the first release', () => {
-  const status = section(read('README.md'), 'Status')
-  assert.match(status, new RegExp(`${VERSION.replaceAll('.', '\\.')} is the first release`))
+test('the README says 0.1.0 was the first release and names the latest', () => {
+  const status = flat(section(read('README.md'), 'Status'))
+  assert.match(status, new RegExp(`${FIRST_VERSION.replaceAll('.', '\\.')} was the first release`))
+  assert.match(status, new RegExp(`${VERSION.replaceAll('.', '\\.')} is the latest`))
+  assert.match(status, /installs over 0\.1\.0 with no new sign-in/)
   assert.match(status, /GitHub Releases/)
   assert.doesNotMatch(status, /will be the first release|until then/i)
+  // the README installs the latest release's APK
+  const install = section(read('README.md'), 'Install on your TV')
+  assert.ok(install.includes(`\`${APK}\``), "the latest release's APK")
+  assert.ok(!install.includes(`\`${FIRST_APK}\``), "not the first release's")
 })
 
 test("the record's TV and its checks are cited as the design holds them", () => {
   const design = read(DESIGN)
-  const notes = read(NOTES)
+  const notes = read(FIRST_NOTES)
   // 1,841,820 kB is 1,842 MB, as the soak's MemAvailable line gives the total
   const six3 = subsection(design, '6.3 Performance')
   assert.equal(six3.match(/1,842 MB/g)?.length, 2, 'the TV and the soak give the same total')
   for (const [name, text] of [
     [DESIGN, design],
-    [NOTES, notes],
+    [FIRST_NOTES, notes],
+    [NOTES, read(NOTES)],
   ]) {
     assert.doesNotMatch(text, /1\.8 GB/, name)
     // Milestone 3's checks are in 5.0, 5.2, 5.4 and 6.3; 5.1 and 5.3 hold none
