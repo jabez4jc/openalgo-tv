@@ -31,13 +31,19 @@
 //   (useScreenActive), which is also where Android TV's sleep takes it. Back from sleep each shown
 //   pane refreshes once; native's feed coming back live then sends FEED_OPEN, a refresh at once
 //   with the builder reseeded; and the first tick that skips a bucket repairs the gap at once.
+//   Each widget still follows the WebView's own document too (widget.ts: a visibilitychange shows
+//   its data owner), which can show again before native does: each pane's candles let that show
+//   the data owner only while the pane is shown (liveCandles.ts), so Settings on top of the chart
+//   or a pane behind a maximized one stays off. Nothing stops the event, so each widget's saves on
+//   hiding and its bottom bar's clock hear it as they would.
 // - The web's socket closing and opening again (terminal.ts:8104-8118) is native's feed: the
 //   page's socket stays open across native's reconnects, and FEED_OPEN (wsEmulation.ts) is the
 //   web's 'open'.
 // - The web's 4 s quote polling while its socket is down (startLtpFallback, terminal.ts:6578-6626,
 //   8107) is native's: while its feed is not live, native polls each of the page's symbols every
 //   2 s at home and 5 s over a tunnel (polling.ts POLL_RATES) and relays the quotes to the page
-//   (useGridGateway.ts, whenPolling 'relay'), which buckets them at its own clock, as the web does.
+//   (useGridGateway.ts, whenPolling 'relay'), each stamped with the time native took it, as the web
+//   stamps a polled quote on receipt (terminal.ts:6612): a quote delivered late keeps its bucket.
 // A pane's problem reaches native as its `pane` event, once per change and never once per poll:
 // `error` (no candles, its load failed) or `stale` (its candles kept, a refresh failed in session,
 // or after the close before a refresh brought that session's last candles), with the reason. A
@@ -314,7 +320,7 @@ export function openGridPage(
   const firstSettled = new Map<string, () => void>()
   // The grid's own listeners.
   const gridOffs: Array<() => void> = []
-  // The page's live panes put right once the widgets have followed the document's visibility.
+  // The page's live panes put right once the listeners on what happened now have run.
   let liveTimer: ReturnType<typeof setTimeout> | null = null
   // The first load could not be built: the one error that ends the page (a window error does not).
   const fail = (e: unknown) =>
@@ -431,23 +437,6 @@ export function openGridPage(
       applyLive()
     }, 0)
   }
-
-  /**
-   * Each widget follows the document's visibility on its own (openalgo-charts widget.ts: a
-   * visibilitychange shows its controller again, which refreshes it and starts its polls). While
-   * native has the chart screen off, the page, not the document, decides: the event is kept from
-   * the widgets, so the app coming back from the background with Settings on top sends no request
-   * native would hold until it timed out. While the screen shows, the widgets handle it, and the
-   * page puts back what it has off (a pane hidden behind a maximized one) once they have: in a
-   * task of its own, since a browser runs a microtask queued here before the document's
-   * listeners, the widgets', run at all.
-   */
-  const onVisibility = (e: Event) => {
-    if (!visible && grid !== null) e.stopImmediatePropagation()
-    applyLiveSoon()
-  }
-  // On the window in the capture phase: before any listener on the document, the widgets' included.
-  window.addEventListener('visibilitychange', onVisibility, true)
 
   /**
    * A pane's status from its chart's data event. A failure that left the pane its candles is
@@ -886,7 +875,6 @@ export function openGridPage(
     },
     dispose() {
       disposed = true
-      window.removeEventListener('visibilitychange', onVisibility, true)
       window.removeEventListener('resize', onResize)
       if (liveTimer !== null) clearTimeout(liveTimer)
       if (lookTimer !== null) clearTimeout(lookTimer)

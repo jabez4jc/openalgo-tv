@@ -69,9 +69,10 @@ export type EmulationDeps = {
    * The chart host's: one market_data frame per tick in a flush, in order, where every other host
    * gets one per flush. OpenAlgo web builds candles from every frame the server sends
    * (terminal.ts:6636-6664): a coalesced frame loses a bar's extremes and the tick on a bar's
-   * boundary. Each frame carries its tick's price, its market time as `timestamp` (a ws tick that
-   * had one; the page buckets the rest by its own clock, as the web does a frame without one),
-   * its traded quantity as `ltq` on an LTP frame, and on a Depth frame the merged quote's book.
+   * boundary. Each frame carries its tick's price, its time as `timestamp` (a ws tick's market
+   * time; else when native took the tick, as the web stamps a frame without one and a polled
+   * quote with its clock on receipt, terminal.ts:6612, 6649), its traded quantity as `ltq` on an
+   * LTP frame, and on a Depth frame the merged quote's book.
    * RF 5 holds per tick: none from before the subscribe, a polled one only in session, and a book
    * only on a ws tick while the feed is live.
    */
@@ -225,13 +226,15 @@ export function createWsEmulation(d: EmulationDeps): WsEmulation {
   }
 
   /**
-   * One tick's frame data on the chart host (everyTick): its price, and its market time when a
-   * ws tick had one; on LTP its traded quantity, on Quote the merged quote's fields, on Depth the
-   * merged quote's book when the tick came over the live socket (as dataOf's).
+   * One tick's frame data on the chart host (everyTick): its price; its market time when a ws
+   * tick had one, else the time native took it, so a tick delivered late (frames held while the
+   * app's frame loop paused) keeps its own bucket; on LTP its traded quantity, on Quote the merged
+   * quote's fields, on Depth the merged quote's book when the tick came over the live socket (as
+   * dataOf's).
    */
   function tickData(q: Quote, t: StoredTick, mode: Mode): Json {
     const ws = t.source === 'ws'
-    const out: Json = { ltp: t.ltp, timestamp: ws ? t.time : undefined }
+    const out: Json = { ltp: t.ltp, timestamp: (ws ? t.time : undefined) ?? t.ts }
     if (mode === 1) out.ltq = ws ? t.qty : undefined
     else if (mode === 2) Object.assign(out, quoteFields(q))
     else Object.assign(out, depthFields(q, ws && d.feedMode() === 'live' ? q.depth : undefined))

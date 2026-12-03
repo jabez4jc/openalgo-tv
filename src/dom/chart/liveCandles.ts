@@ -8,7 +8,8 @@
 // (feeds.ts), so the bars it streams are the ones pushed here, as the web's terminal pushes them.
 // This module is the terminal's side of that, line for line:
 //
-// - connect (connectLive, terminal.ts:6688-6774): once a load settles, a CandleBuilder for a
+// - connect (connectLive, terminal.ts:6688-6774): once a load settles with bars (an empty one
+//   connects nothing, terminal.ts:7277-7285), a CandleBuilder for a
 //   seconds, minutes or hours interval only ('ltq-sum' volume, the last bar's time as anchor,
 //   buckets from the session calendar when the exchange has one), seeded with the last bar, and
 //   one subscription for the symbol: LTP for an index (QUOTE_ONLY), Depth 5 for anything else.
@@ -23,7 +24,8 @@
 //   the bucket it opens next is provisional, and the tail is refreshed at once (runReconcile,
 //   terminal.ts:6871-6892), its result dropped if another load started meanwhile.
 // - the page shown or hidden (onVisibilityChange, terminal.ts:1581-1585): the data owner's
-//   setVisible, whose hidden stops its poll and repairs and whose shown refreshes once.
+//   setVisible, whose hidden stops its poll and repairs and whose shown refreshes once. The
+//   widget's own document listener makes that call (widget.ts:984), as the web's terminal does.
 //
 // Where the phone differs, and why:
 // - The widget paints the data owner's bars, where the web's terminal paints its own copy. So the
@@ -35,10 +37,21 @@
 //   keeps the page's socket open while its own feed drops and comes back (RF 4), and says when it
 //   is live again (wsEmulation.ts feedOpen).
 // - The page is hidden while native says so (chart.visible, the screen in front with the app in
-//   the foreground) or its document is hidden. Hidden, a socket open only reseeds: native holds a
-//   hidden screen's history requests until it shows again, and its setVisible(true) refreshes.
-// - A load that came back empty is connected too: the web shows no chart then, the widget does,
-//   and its first candle lands in its session bucket.
+//   the foreground) or its document is hidden. A WebView's document can show again behind another
+//   screen, and before native does, so the widget's own setVisible(true) on the document's
+//   visibilitychange is gated on native's word: the data owner shows only when both do. Nothing
+//   stops the event itself, so the widget's other listeners (its saves on hiding, its clock) run
+//   as they would. Hidden, a socket open only reseeds: native holds a hidden screen's history
+//   requests until it shows again, and its setVisible(true) refreshes.
+// - Back from more than 30 s in the background, native has dropped its feed (RF 4) and
+//   reconnects: the shown refresh, then FEED_OPEN's, two requests where a web tab whose socket
+//   survived sends one. The second is the web's own reconnect repair (terminal.ts:8113-8117), as
+//   a web tab sends after a sleep that dropped its socket: it covers the ticks missed until the
+//   feed was live again, which the first cannot.
+// - An empty load connects nothing, as on the web; where the web then waits for another load,
+//   the first refresh that brings bars connects (the poll keeps asking: a contract's first day).
+//   Connected on an empty store, a tick's bar would meet an empty refresh, which the data owner
+//   reports as a failure (data-controller.ts:317) every 30 s and at every bar close.
 import {
   CandleBuilder,
   type CandleUpdate,
@@ -177,7 +190,7 @@ export function attachLiveCandles(
     if (hold && (!next || hold.symbol !== next.symbol || hold.exchange !== next.exchange)) release()
   }
 
-  /** connectLive (terminal.ts:6688-6774), once the load settled with bars, or empty. */
+  /** connectLive (terminal.ts:6688-6774), once the load settled with bars. */
   function connect() {
     const req = request
     if (req === null) return
@@ -209,9 +222,12 @@ export function attachLiveCandles(
     subscribe()
   }
 
-  /** A load is over once it says ready, empty, or stale with bars (a cached history kept). */
+  /**
+   * The load (or, after an empty one, a refresh) has bars to build on: ready, or stale with a
+   * cached history kept. Empty is not: the web returns before connectLive (terminal.ts:7277-7285).
+   */
   const settled = (s: DataLoadingSnapshot) =>
-    s.status === 'ready' || s.status === 'empty' || (s.status === 'stale' && s.bars.length > 0)
+    (s.status === 'ready' || s.status === 'stale') && s.bars.length > 0
 
   /** onTick (terminal.ts:6644-6664). */
   function onTick(e: { ltp: number; ltq?: number | undefined; timeSec?: number | undefined }) {
@@ -281,6 +297,12 @@ export function attachLiveCandles(
     symbol === request.symbol &&
     (exchange === '' || exchange === request.exchange)
 
+  // The widget's document listener (widget.ts:984) shows the data owner whenever the document
+  // shows; native's hidden stands over it (the header). Restored on dispose.
+  const ownSetVisible = controller.setVisible
+  const gated = (visible: boolean) => ownSetVisible.call(controller, visible && shown)
+  controller.setVisible = gated
+
   const offs: UnsubscribeFn[] = [
     controller.subscribe(onSnapshot),
     o.socket.onLtp((e) => {
@@ -305,7 +327,7 @@ export function attachLiveCandles(
   return {
     setVisible(visible) {
       shown = visible
-      if (!disposed) controller.setVisible(visible && doc?.hidden !== true)
+      if (!disposed) ownSetVisible.call(controller, visible && doc?.hidden !== true)
     },
     setLive(on) {
       if (disposed || on === live) return
@@ -319,6 +341,7 @@ export function attachLiveCandles(
       if (disposed) return
       disposed = true
       for (const off of offs.splice(0)) off()
+      if (controller.setVisible === gated) controller.setVisible = ownSetVisible
       release()
       builder = null
     },

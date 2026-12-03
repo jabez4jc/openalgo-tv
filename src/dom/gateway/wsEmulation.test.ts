@@ -1221,7 +1221,7 @@ describe('every tick, for the chart', () => {
     expect(t.posts).toEqual([])
   })
 
-  test('a traded quantity goes on the LTP frame only; a tick without a time has none', () => {
+  test('a traded quantity goes on the LTP frame only; a tick without a time has the time native took it', () => {
     const t = setup({ everyTick: true })
     t.authed(1)
     t.sub(1, 'NIFTY', 1, 'NSE_INDEX')
@@ -1229,32 +1229,40 @@ describe('every tick, for the chart', () => {
     t.sub(2, 'NIFTY', 3, 'NSE_INDEX')
     t.replies(1)
     t.replies(2)
-    t.store.put('NSE_INDEX:NIFTY', { ltp: 26000, tradeQty: 75, tickTime: OPEN_AT }, 'ws')
+    t.store.put('NSE_INDEX:NIFTY', { ltp: 26000, tradeQty: 75, tickTime: OPEN_AT - 2_000 }, 'ws')
+    // taken at OPEN_AT + 1 s, delivered with the flush 4 s later: its own time stands
+    jest.advanceTimersByTime(1_000)
     t.store.put('NSE_INDEX:NIFTY', { ltp: 26001 }, 'ws')
+    jest.advanceTimersByTime(4_000)
     t.flush()
     expect(t.replies(1)).toEqual([
-      tick('NIFTY', 1, { ltp: 26000, timestamp: OPEN_AT, ltq: 75 }, 'NSE_INDEX'),
-      tick('NIFTY', 1, { ltp: 26001 }, 'NSE_INDEX'),
+      tick('NIFTY', 1, { ltp: 26000, timestamp: OPEN_AT - 2_000, ltq: 75 }, 'NSE_INDEX'),
+      tick('NIFTY', 1, { ltp: 26001, timestamp: OPEN_AT + 1_000 }, 'NSE_INDEX'),
     ])
     expect(t.replies(2)).toEqual([
       tick(
         'NIFTY',
         3,
-        { ltp: 26000, timestamp: OPEN_AT, depth: { buy: [], sell: [] } },
+        { ltp: 26000, timestamp: OPEN_AT - 2_000, depth: { buy: [], sell: [] } },
         'NSE_INDEX',
       ),
-      tick('NIFTY', 3, { ltp: 26001, depth: { buy: [], sell: [] } }, 'NSE_INDEX'),
+      tick(
+        'NIFTY',
+        3,
+        { ltp: 26001, timestamp: OPEN_AT + 1_000, depth: { buy: [], sell: [] } },
+        'NSE_INDEX',
+      ),
     ])
   })
 
-  test('a polled tick carries no time and is framed only in session (RF 5)', () => {
+  test('a polled tick carries the time native took it and is framed only in session (RF 5)', () => {
     const t = setup({ everyTick: true, feedMode: 'polling' })
     t.authed(1)
     t.sub(1, 'RELIANCE', 1)
     t.replies(1)
-    t.store.put(KEY, { ltp: 2500 }, 'poll')
+    t.store.put(KEY, { ltp: 2500, ltt: OPEN_AT - 60_000 }, 'poll')
     t.flush()
-    expect(t.replies(1)).toEqual([tick('RELIANCE', 1, { ltp: 2500 })])
+    expect(t.replies(1)).toEqual([tick('RELIANCE', 1, { ltp: 2500, timestamp: OPEN_AT })])
     jest.setSystemTime(CLOSED_AT)
     t.store.put(KEY, { ltp: 2501 }, 'poll')
     t.flush()

@@ -836,6 +836,32 @@ test('with the chart screen hidden, the WebView going to the background and back
   expect(refresh).toHaveBeenCalledTimes(2)
 })
 
+// Only the data owners wait for native (liveCandles.ts): the event itself reaches every listener,
+// so each widget's saves on hiding and its bottom bar's clock still hear it while native has the
+// chart screen off.
+test("with the chart screen hidden, the document's visibilitychange still reaches the page's listeners", async () => {
+  const live = countLive()
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  await waitFor(() => live() === 2)
+  page.push(GRID_TOPICS.visible, false)
+  const loads = page.sent.filter(isHistory).length
+  const heard: string[] = []
+  const listener = () => heard.push(document.visibilityState)
+  document.addEventListener('visibilitychange', listener)
+  try {
+    setDocumentHidden(true)
+    setDocumentHidden(false)
+    await settle()
+    expect(heard).toEqual(['hidden', 'visible'])
+    expect(live()).toBe(0)
+    expect(page.sent.filter(isHistory)).toHaveLength(loads)
+  } finally {
+    document.removeEventListener('visibilitychange', listener)
+  }
+})
+
 test("with the chart screen showing, the WebView's own background and return refresh each pane once", async () => {
   const live = countLive()
   const refresh = jest.spyOn(DataLoadingController.prototype, 'refresh')
@@ -855,8 +881,7 @@ test("with the chart screen showing, the WebView's own background and return ref
  * A browser runs what a listener queued before the next listener runs (a microtask checkpoint
  * after each callback of a dispatch it starts); jsdom runs it after the whole dispatch. Here each
  * document listener for visibilitychange (the widgets') runs from a microtask queued when the
- * event reaches it, so a microtask the page queues from its window listener runs first, as in
- * the WebView.
+ * event reaches it, so anything the page queued before then runs first, as in the WebView.
  */
 function browserCheckpoints() {
   const wrapped = new WeakMap<object, EventListener>()
@@ -897,7 +922,7 @@ test('with p1 maximized, the WebView going to the background and back leaves p0,
   await settle()
   setDocumentHidden(false)
   await settle()
-  // every widget showed its controller again; the page then put the hidden panes' back off
+  // every widget showed its data owner again; the hidden panes' candles kept theirs off
   expect(lastVisible(page, visible)).toEqual({ p0: false, p1: true, p2: false, p3: false })
   expect(live()).toEqual(['INFY'])
 })

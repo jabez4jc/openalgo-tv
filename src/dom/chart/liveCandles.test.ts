@@ -257,13 +257,44 @@ describe('aggregation', () => {
     expect(t.tail()).toMatchObject({ time: at('15:15:00'), close: 103 })
   })
 
-  test('NSE 1h with an empty history still lands on 09:15', async () => {
+  // The web connects no live candles to an empty load (terminal.ts:7277-7285). Here the first
+  // refresh that brings bars connects, and nothing on the way reads as a failed refresh.
+  test('an empty history connects nothing; the first refresh with bars connects on the 09:15 grid, and nothing goes stale', async () => {
     const t = await start({ interval: '1h', now: '09:47:00', history: [] })
     expect(t.c.getState().status).toBe('empty')
+    expect(t.s.held()).toEqual([])
     t.s.depth(100, '09:47:00')
-    expect(t.c.bars()).toEqual([
-      { time: at('09:15:00'), open: 100, high: 100, low: 100, close: 100, volume: 0 },
-    ])
+    expect(t.pushed).not.toHaveBeenCalled()
+    // the poll: history still has nothing, and neither has the chart
+    await settle(30_000)
+    expect(t.asked).toHaveLength(2)
+    expect(t.c.getState()).toMatchObject({ status: 'empty', error: undefined })
+    // history has the first hour by the next poll
+    t.server.bars = [bar('09:15:00', 99, 101, 98, 100, 500)]
+    await settle(30_000)
+    expect(t.asked).toHaveLength(3)
+    expect(t.c.getState()).toMatchObject({ status: 'ready', error: undefined })
+    expect(t.s.held()).toEqual(['Depth:INFY:NSE:5'])
+    t.s.depth(101.5, '09:48:05')
+    expect(t.tail()).toMatchObject({ time: at('09:15:00'), open: 99, high: 101.5, close: 101.5 })
+    jest.setSystemTime(at('10:15:00') * 1000)
+    t.s.depth(102, '10:15:00')
+    expect(t.tail()).toMatchObject({ time: at('10:15:00'), open: 102 })
+    // the bar-close repair and the poll after it
+    await settle(2_500 + 30_000)
+    expect(t.asked.length).toBeGreaterThan(3)
+    expect(t.c.getState()).toMatchObject({ status: 'ready', error: undefined })
+  })
+
+  test('NSE 75m after a day: the first tick lands on 09:15, not on the last bar’s grid', async () => {
+    // yesterday's last bar at 14:15; 75-minute steps from it would open today's first at 09:00
+    const t = await start({
+      interval: '75m',
+      now: '09:20:00',
+      history: [{ ...bar('14:15:00', 100, 101, 99, 100, 10), time: at('14:15:00') - 86_400 }],
+    })
+    t.s.depth(101, '09:20:00')
+    expect(t.tail()).toMatchObject({ time: at('09:15:00'), open: 101 })
   })
 
   test('MCX 1h buckets at 23:00 and drops a tick at 23:55; CRYPTO buckets on the UTC hour', async () => {
@@ -458,7 +489,9 @@ describe('re-backfill', () => {
     expect(t.tail()).toEqual(bar('09:15:00', 100, 104, 98, 102.7, 1500))
   })
 
-  test('a result for an older load is dropped', async () => {
+  // End to end: the data owner's generation and refresh-id guards (data-controller.ts:316, 332)
+  // drop the answer; the next test holds this module's own (terminal.ts:6881-6888).
+  test('a refresh answer for an older load never reaches the new load’s bars', async () => {
     const t = await start({
       interval: '5m',
       now: '09:16:00',
@@ -484,6 +517,39 @@ describe('re-backfill', () => {
     await settle()
     expect(t.c.getState().request?.interval).toBe('15m')
     expect(t.c.bars()).toEqual(fifteen)
+    expect(t.pushed.mock.calls).toHaveLength(pushes)
+  })
+
+  test('a refresh for an older load that settles after the new load refreshed is not applied', async () => {
+    const t = await start({
+      interval: '5m',
+      now: '09:16:00',
+      history: [bar('09:10:00', 98, 100, 98, 99, 10), bar('09:15:00', 100, 102, 99, 101, 1000)],
+    })
+    t.s.depth(101.5, '09:16:10')
+    // the socket is back: the refresh for 5m goes out and is answered only later
+    let answer = () => {}
+    jest.spyOn(t.c, 'refresh').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve(t.c.bars())
+        }),
+    )
+    t.s.open()
+    await settle()
+    // another interval, live, its last word a refresh with the bar it is building
+    t.server.bars = [
+      bar('09:00:00', 97, 100, 96, 99, 30),
+      bar('09:15:00', 100, 102, 99, 101.5, 1000),
+    ]
+    t.load('15m')
+    await settle()
+    t.s.depth(101.8, '09:16:20')
+    const real = t.c.getState.bind(t.c)
+    jest.spyOn(t.c, 'getState').mockImplementation(() => ({ ...real(), reason: 'refresh' }))
+    const pushes = t.pushed.mock.calls.length
+    answer()
+    await settle()
     expect(t.pushed.mock.calls).toHaveLength(pushes)
   })
 
@@ -532,6 +598,29 @@ describe('re-backfill', () => {
     t.candles.setVisible(true)
     await settle()
     expect(t.asked).toHaveLength(asked + 1)
+  })
+
+  test('native hidden: the widget showing the data owner on its document event shows nothing', async () => {
+    const t = await start({
+      interval: '5m',
+      now: '09:16:00',
+      history: [bar('09:10:00', 98, 100, 98, 99, 10), bar('09:15:00', 100, 102, 99, 101, 1000)],
+    })
+    const asked = t.asked.length
+    t.candles.setVisible(false)
+    // the widget's own listener on the document showing (widget.ts:984)
+    t.c.setVisible(true)
+    await settle(60_000)
+    expect(t.asked).toHaveLength(asked)
+    t.candles.setVisible(true)
+    await settle()
+    expect(t.asked).toHaveLength(asked + 1)
+    // disposed, the data owner's setVisible is its own again
+    t.candles.setVisible(false)
+    t.candles.dispose()
+    t.c.setVisible(true)
+    await settle()
+    expect(t.asked).toHaveLength(asked + 2)
   })
 
   test('the poll runs 30 s after the last refresh settled, and not while hidden', async () => {
