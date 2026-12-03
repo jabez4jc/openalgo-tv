@@ -1070,3 +1070,18 @@ Nothing was copied from the phone, and no shared file changed in code. Written f
 "Back: done" inside it and "Back: all panes" on it; TV-only sentences in a file that also holds the phone's chart sync
 sentences) and `src/features/chart/ChartScreen.tsx` (the hint line asks for them while the focused pane is maximized in
 a grid of more than one). The phone needs none of it: it has no remote, no grid of panes and no hint line.
+
+## 0.1.1: new panes follow the grid lines shown, and Down from the top bar returns to the active pane (nothing copied)
+
+From the owner's TV on 3 Dec 2026. Nothing was copied from the phone, and no shared file changed in code. Written for
+the TV (not a copy): `src/dom/chart/grid.ts` (without a TV choice, the web's grid lines as the page found them are the
+lines ready says; a pane that disagrees with them as the page is built takes them, and so does each pane a layout
+makes or brings back; `gridOptions.ts`'s comment says so), `src/features/chart/gridStore.ts` (`gridLinesOn` is null
+before ready with no TV choice; a ready that does not say is the library's lines), `copy.ts` (`TOOL_COPY.gridLines(null)`
+is plain "Grid lines", and `topBarHint` names the line's Reload or Sync now as Down's place while one shows; TV-only
+sentences in a file that also holds the phone's chart sync sentences), `ChartToolbar.tsx`, `TopBar.tsx` (each button
+names the home pane's overlay, or the line's button, as its native Down), `PaneNotice.tsx` and `SyncNote.tsx` (Reload
+and Sync now name the active pane's overlay as their native Down and hand their view to the screen), `remote.ts`
+(`askPane`), `ChartScreen.tsx` (the top bar's `down`, Down's focus ask and the top bar's hint) and
+`src/ui/tv/TvButton.tsx` (`nextFocusDown`). The phone needs none of it: it has no remote, no top bar of buttons and no
+Grid lines tool.

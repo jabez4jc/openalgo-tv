@@ -12,14 +12,19 @@
 //   pane's overlay). `onFocus` tells the screen's remote the focus is above the chart.
 // - It covers one line of the chart at most: PANE_NOTICE_HEIGHT. While it shows, the pane overlays
 //   start under it (ChartScreen), so Down from Reload reaches the pane (fix round 1).
+// - 0.1.1 (from the review of the top bar's Down): Reload names `down`, the active pane's overlay,
+//   as its native Down, so Down goes to the pane whose problem this is, never the pane under the
+//   button (which the focus would make active, taking the notice away). `onView` hands Reload's view
+//   to the screen: the top bar names it as its Down while the notice shows, so the remote reaches it.
 // - Reload is a real pill (TvButton, compact to fit the line), as the sync line's Sync now is, so
 //   it reads as a button at rest, whether or not it has the focus (M2 final review, finding 2).
 import { useEffect, useRef, useState } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { type HostInstance, StyleSheet, View } from 'react-native'
 import type { PaneInfo } from '~/dom/bridge/protocol'
 import { Text } from '~/ui/Text'
 import { useTheme } from '~/ui/theme'
 import { spacing } from '~/ui/tokens'
+import { nativeTag } from '~/ui/tv/nativeTag'
 import { TvButton } from '~/ui/tv/TvButton'
 import { useGridControls } from './controls'
 import { CHART_COPY, paneProblem } from './copy'
@@ -39,12 +44,18 @@ export function PaneNotice({
   onLeave,
   onFocus,
   onBlur,
+  onView,
+  down = null,
   takeFocus = true,
 }: {
   onLeave?: () => void
   onFocus?: () => void
   /** Reload lost the focus (task 9b: the screen's focus asks keep each report with its blur). */
   onBlur?: () => void
+  /** Reload's view on screen, and null as it goes (a stable callback). */
+  onView?: (view: HostInstance | null) => void
+  /** The view Down from Reload goes to (the active pane's overlay); null: the nearest. */
+  down?: HostInstance | null
   /** Reload may take the focus as the notice comes. */
   takeFocus?: boolean
 }) {
@@ -57,6 +68,8 @@ export function PaneNotice({
       onLeave={onLeave}
       onFocus={onFocus}
       onBlur={onBlur}
+      onView={onView}
+      down={down}
       takeFocus={takeFocus}
     />
   )
@@ -68,6 +81,8 @@ function Notice({
   onLeave,
   onFocus,
   onBlur,
+  onView,
+  down,
   takeFocus,
 }: {
   pane: string
@@ -75,6 +90,8 @@ function Notice({
   onLeave?: () => void
   onFocus?: () => void
   onBlur?: () => void
+  onView?: (view: HostInstance | null) => void
+  down: HostInstance | null
   takeFocus: boolean
 }) {
   const controls = useGridControls()
@@ -101,10 +118,12 @@ function Notice({
         {line}
       </Text>
       <TvButton
+        ref={onView}
         testID="pane-notice-reload"
         label={CHART_COPY.reload}
         compact
         preferred={preferred}
+        nextFocusDown={nativeTag(down)}
         onFocus={() => {
           focused.current = true
           onFocus?.()

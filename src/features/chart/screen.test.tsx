@@ -1808,6 +1808,173 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     expect(hint()).toBe(gridHint({ top: false, bottom: true }))
   })
 
+  // 0.1.1, the owner's TV (3 December): with the bottom-left pane active, Down from Indicators
+  // (over the top-right pane) moved the focus to the top-right pane and made it active.
+  /** The top bar's buttons, left to right. */
+  const TOP_BAR = [
+    'topbar-symbol',
+    'topbar-interval',
+    'topbar-charttype',
+    'topbar-indicators',
+    'top-layout',
+    'top-settings',
+  ]
+  /** The view a control names as its native Down (Android's nextFocusDown), by its testID. */
+  const downOf = (id: string) =>
+    mockTags.ids.get(screen.getByTestId(id).props.nextFocusDown as number) ?? null
+
+  test("Down from any top bar button goes to the active pane, not the pane under it: each button names the active pane's overlay as its native Down (0.1.1)", async () => {
+    await readyOnFour('p0')
+    await focusPane('p2')
+    await fireEvent(screen.getByTestId('topbar-indicators'), 'focus')
+    await settle()
+    expect(TOP_BAR.map(downOf)).toEqual(TOP_BAR.map(() => 'pane-overlay-p2'))
+    // the hint stays true: Down goes to the chart's active pane
+    expect(hint()).toBe(HINT_COPY.topBar)
+    expect(HINT_COPY.topBar).toBe('OK: change · Left/Right: move · Down: chart')
+    // Back from the top bar makes the overlays again: the top bar names the new view
+    const old = screen.getByTestId('topbar-indicators').props.nextFocusDown
+    expect(await pressBack()).toBe(true)
+    expect(screen.getByTestId('topbar-indicators').props.nextFocusDown).not.toBe(old)
+    expect(TOP_BAR.map(downOf)).toEqual(TOP_BAR.map(() => 'pane-overlay-p2'))
+    // the pane the focus moved to, before the page's answer: the top bar acts on it, Down goes there
+    await fireEvent(screen.getByTestId('pane-overlay-p1'), 'focus')
+    await settle()
+    expect(TOP_BAR.map(downOf)).toEqual(TOP_BAR.map(() => 'pane-overlay-p1'))
+  })
+
+  test('Down from the top bar asks the active pane for the focus as it is, again every 100 ms up to 1.5 s until it has it; nothing is made again and no other pane is made active (0.1.1)', async () => {
+    await readyOnFour('p0')
+    await focusPane('p2')
+    await fireEvent(screen.getByTestId('topbar-indicators'), 'focus')
+    await settle()
+    const overlay = screen.getByTestId('pane-overlay-p2')
+    const n = commands().length
+    mockAsks.length = 0
+    await tv('down')
+    expect(mockAsks).toEqual(['pane-overlay-p2'])
+    await pass(FOCUS_ASK_EVERY_MS)
+    expect(mockAsks).toEqual(['pane-overlay-p2', 'pane-overlay-p2'])
+    // the active pane reports the focus: the ask is over, and that pane stays the active one
+    await fireEvent(overlay, 'focus')
+    await settle()
+    await pass(FOCUS_ASK_BOUND_MS)
+    expect(mockAsks).toHaveLength(2)
+    expect(screen.getByTestId('pane-overlay-p2')).toBe(overlay)
+    expect(commands()).toHaveLength(n)
+    expect(useGridStore.getState().active).toBe('p2')
+    expect(hint()).toBe(gridHint({ top: false, bottom: true }))
+
+    // from Layout, with no report at all: asked every 100 ms, and no more once 1.5 s have passed
+    await fireEvent(screen.getByTestId('top-layout'), 'focus')
+    await settle()
+    mockAsks.length = 0
+    await tv('down')
+    await pass(FOCUS_ASK_BOUND_MS + 500)
+    expect(mockAsks).toEqual(
+      Array.from({ length: FOCUS_ASK_BOUND_MS / FOCUS_ASK_EVERY_MS }, () => 'pane-overlay-p2'),
+    )
+    expect(commands()).toHaveLength(n)
+  })
+
+  // 0.1.1 review: the line under the top bar (the active pane's notice, or chart sync's line) has a
+  // button the remote must still reach from the top bar, and Down from it goes to the active pane,
+  // never the pane under it (which would make that pane active and take the notice away).
+  test("with the active pane's notice showing, Down from the top bar stops on its Reload and Down from Reload goes to the active pane; once it goes, Down goes to the pane again (0.1.1)", async () => {
+    const p2 = FOUR[2] as (typeof FOUR)[number]
+    await readyOnFour('p0')
+    await focusPane('p2')
+    await fireEvent(screen.getByTestId('topbar-indicators'), 'focus')
+    await settle()
+    // a problem on the active pane (bottom left) while the focus is in the top bar
+    await event({ name: 'pane', pane: { ...p2, status: 'error', message: 'history (502)' } })
+    expect(screen.getByTestId('pane-notice-reload').props.hasTVPreferredFocus).toBeFalsy()
+    expect(TOP_BAR.map(downOf)).toEqual(TOP_BAR.map(() => 'pane-notice-reload'))
+    expect(downOf('pane-notice-reload')).toBe('pane-overlay-p2')
+    expect(hint()).toBe('OK: change · Left/Right: move · Down: reload')
+    const n = commands().length
+    mockAsks.length = 0
+    await tv('down')
+    expect(mockAsks).toEqual(['pane-notice-reload'])
+    await fireEvent(screen.getByTestId('topbar-indicators'), 'blur')
+    await fireEvent(screen.getByTestId('pane-notice-reload'), 'focus')
+    await settle()
+    expect(hint()).toBe(HINT_COPY.reload)
+    await pass(FOCUS_ASK_BOUND_MS)
+    expect(mockAsks).toEqual(['pane-notice-reload'])
+    // Down from Reload: the focus engine's move, to the active pane Reload names; nothing is asked
+    // from here (a Down from the top bar whose focus report came first would look the same)
+    await tv('down')
+    await pass(FOCUS_ASK_BOUND_MS)
+    expect(mockAsks).toEqual(['pane-notice-reload'])
+    await fireEvent(screen.getByTestId('pane-notice-reload'), 'blur')
+    await fireEvent(screen.getByTestId('pane-overlay-p2'), 'focus')
+    await settle()
+    expect(useGridStore.getState().active).toBe('p2')
+    expect(commands()).toHaveLength(n)
+    // the pane is ready again: no notice, and the top bar names the active pane once more
+    await event({ name: 'pane', pane: p2 })
+    expect(screen.queryByTestId('pane-notice')).toBeNull()
+    expect(TOP_BAR.map(downOf)).toEqual(TOP_BAR.map(() => 'pane-overlay-p2'))
+    await fireEvent(screen.getByTestId('topbar-indicators'), 'focus')
+    await settle()
+    expect(hint()).toBe(HINT_COPY.topBar)
+  })
+
+  test("with chart sync's Sync now showing, Down from the top bar stops on it and Down from it goes to the active pane; a line with no button is passed by (0.1.1)", async () => {
+    chartSync = fakeChartSync({ epoch: 1 })
+    const sync = chartSync
+    await readyOnFour('p0')
+    await focusPane('p2')
+    await fireEvent(screen.getByTestId('top-layout'), 'focus')
+    await settle()
+    await act(async () => sync.set({ status: { kind: 'changed' } }))
+    expect(TOP_BAR.map(downOf)).toEqual(TOP_BAR.map(() => 'chart-sync-now'))
+    expect(downOf('chart-sync-now')).toBe('pane-overlay-p2')
+    expect(hint()).toBe('OK: open · Left/Right: move · Down: sync now')
+    mockAsks.length = 0
+    await tv('down')
+    expect(mockAsks).toEqual(['chart-sync-now'])
+    await fireEvent(screen.getByTestId('top-layout'), 'blur')
+    await fireEvent(screen.getByTestId('chart-sync-now'), 'focus')
+    await settle()
+    expect(hint()).toBe(HINT_COPY.syncNow)
+    // Down from Sync now: the focus engine's move to the active pane; nothing asked from here
+    await tv('down')
+    await pass(FOCUS_ASK_BOUND_MS)
+    expect(mockAsks).toEqual(['chart-sync-now'])
+    await fireEvent(screen.getByTestId('chart-sync-now'), 'blur')
+    await fireEvent(screen.getByTestId('pane-overlay-p2'), 'focus')
+    await settle()
+    // a sentence Sync now cannot help: no button on the line, and Down goes to the active pane
+    await act(async () => sync.set({ status: { kind: 'no_scope', message: null } }))
+    expect(screen.getByTestId('chart-sync-line')).toBeTruthy()
+    expect(TOP_BAR.map(downOf)).toEqual(TOP_BAR.map(() => 'pane-overlay-p2'))
+    await fireEvent(screen.getByTestId('top-layout'), 'focus')
+    await settle()
+    expect(hint()).toBe(HINT_COPY.topBarOpen)
+    mockAsks.length = 0
+    await tv('down')
+    expect(mockAsks).toEqual(['pane-overlay-p2'])
+  })
+
+  test('Down from the top bar while the chart loads asks the loading cover, which stands for the panes: the focus engine takes the nearest view, the cover (0.1.1)', async () => {
+    await setup()
+    await open()
+    await load()
+    await fireEvent(screen.getByTestId('top-layout'), 'focus')
+    await settle()
+    expect(['top-layout', 'top-settings'].map(downOf)).toEqual([null, null])
+    mockAsks.length = 0
+    await tv('down')
+    expect(mockAsks).toEqual(['pane-overlay'])
+    await fireEvent(screen.getByTestId('pane-overlay'), 'focus')
+    await settle()
+    expect(hint()).toBe(HINT_COPY.cover)
+    await pass(FOCUS_ASK_BOUND_MS)
+    expect(mockAsks).toEqual(['pane-overlay'])
+  })
+
   test('with Settings over the chart the remote is not the chart’s: Back and the keys go elsewhere', async () => {
     await readyOnFour('p0')
     await focusPane('p2')
@@ -1875,11 +2042,34 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     await press('chart-tool-zoom-in')
     await press('chart-tool-grid')
     expect(commands()).toEqual([])
-    expect(text('chart-tool-grid')).toBe('Grid lines: On')
+    // no TV choice and no page ready: the label claims no state (0.1.1)
+    expect(text('chart-tool-grid')).toBe('Grid lines')
     // a screen of its own, as Layout and Settings are: never dimmed, never passed by
     expect(screen.getByTestId('tool-watchlist').props.focusable).not.toBe(false)
     await press('tool-watchlist')
     expect(mockRouter.push).toHaveBeenCalledWith('/watchlist')
+  })
+
+  test("with no TV choice, Grid lines says no state while the chart loads, then what the page's panes show: never On over a web setup without lines (0.1.1, the owner's TV)", async () => {
+    // on 0.1.0 the row read "Grid lines: On" while the chart loaded and "Off" once it was ready
+    await setup()
+    await open()
+    expect(text('chart-tool-grid')).toBe('Grid lines')
+    await load()
+    expect((pushes(GRID_TOPICS.init) as GridInit[])[0]?.gridLines).toBeNull()
+    expect(text('chart-tool-grid')).toBe('Grid lines')
+    await ready({ ...READY, gridLines: false })
+    expect(text('chart-tool-grid')).toBe('Grid lines: Off')
+    expect(TOOL_COPY.gridLines(null)).toBe('Grid lines')
+    // a page that does not say: the library's own lines, on
+    await act(async () =>
+      useGridStore.getState().fromEvent({ v: 1, kind: 'event', name: 'loaded' }),
+    )
+    expect(text('chart-tool-grid')).toBe('Grid lines')
+    await act(async () =>
+      useGridStore.getState().fromEvent({ v: 1, kind: 'event', name: 'ready', info: READY }),
+    )
+    expect(text('chart-tool-grid')).toBe('Grid lines: On')
   })
 
   test("the tools' D-pad path: Down from a bottom-row pane reaches Watchlist, Up returns to the same pane, nothing traps", async () => {

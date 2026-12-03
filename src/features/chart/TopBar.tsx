@@ -26,9 +26,18 @@
 //   task 5): the value buttons change what the pane shows, Layout and Settings open something.
 //   `onBlur` names the one that lost it, and `onView` hands each button's view to the screen, which
 //   asks it for the focus as it is when the chart comes back (task 9b).
+// - Down from any button goes to the active pane, as Back does (0.1.1, from the owner's TV: with
+//   the bottom-left pane active, Down from Indicators took the focus to the top-right pane under it,
+//   made it active, and the next top bar action acted on it). Every button names `down`, the home
+//   pane's overlay (the one Back returns to), as its native Down, so Android's focus engine takes
+//   the focus straight there on the key down, as the chart tools name it as their Up. While the
+//   line under the bar shows a button (the notice's Reload, Sync now), `down` is that button, so the
+//   remote reaches it (ChartScreen). With no overlay yet (the cover while the chart loads) Down is
+//   the focus engine's nearest, the cover.
 import { useMemo } from 'react'
 import { type HostInstance, StyleSheet, View } from 'react-native'
 import { spacing } from '~/ui/tokens'
+import { nativeTag } from '~/ui/tv/nativeTag'
 import { TvButton } from '~/ui/tv/TvButton'
 import { CHART_COPY, symbolLabel, TOP_COPY } from './copy'
 import { targetPane, useGridStore } from './gridStore'
@@ -61,6 +70,7 @@ export function TopBar({
   onPanel,
   onLayout,
   onSettings,
+  down = null,
 }: {
   /** The chart is ready: the value buttons can act. */
   ready: boolean
@@ -78,6 +88,8 @@ export function TopBar({
   onPanel: (pane: string, panel: TopPanel, from: TopItem) => void
   onLayout: () => void
   onSettings: () => void
+  /** Where Down goes: the active pane's overlay, or the line's button; null: the nearest. */
+  down?: HostInstance | null
 }) {
   const id = useGridStore(targetPane)
   const pane = useGridStore((s) => (id === null ? null : (s.panes[id] ?? null)))
@@ -96,6 +108,7 @@ export function TopBar({
     [onView],
   )
   const blur = (item: TopItem) => () => onBlur?.(item)
+  const downTag = nativeTag(down)
   /** Each button is made again, preferred, when the focus is asked for it. */
   const key = (item: TopItem) => `${item}:${focus.item === item ? focus.n : 0}`
   const preferred = (item: TopItem) => focus.n > 0 && focus.item === item
@@ -108,6 +121,7 @@ export function TopBar({
         key={key('symbol')}
         ref={refs.symbol}
         preferred={preferred('symbol')}
+        nextFocusDown={downTag}
         testID="topbar-symbol"
         label={pane === null ? TOP_COPY.symbol : symbolLabel(pane.symbol)}
         disabled={off}
@@ -122,6 +136,7 @@ export function TopBar({
         key={key('interval')}
         ref={refs.interval}
         preferred={preferred('interval')}
+        nextFocusDown={downTag}
         testID="topbar-interval"
         label={pane === null ? TOP_COPY.interval : pane.interval}
         disabled={off}
@@ -133,6 +148,7 @@ export function TopBar({
         key={key('chartType')}
         ref={refs.chartType}
         preferred={preferred('chartType')}
+        nextFocusDown={downTag}
         testID="topbar-charttype"
         label={chartType ?? TOP_COPY.chartType}
         disabled={off}
@@ -144,6 +160,7 @@ export function TopBar({
         key={key('indicators')}
         ref={refs.indicators}
         preferred={preferred('indicators')}
+        nextFocusDown={downTag}
         testID="topbar-indicators"
         label={TOP_COPY.indicators}
         disabled={off}
@@ -156,6 +173,7 @@ export function TopBar({
         key={key('layout')}
         ref={refs.layout}
         preferred={preferred('layout')}
+        nextFocusDown={downTag}
         testID="top-layout"
         label={CHART_COPY.layout}
         onFocus={() => onFocus?.('layout')}
@@ -166,6 +184,7 @@ export function TopBar({
         key={key('settings')}
         ref={refs.settings}
         preferred={preferred('settings')}
+        nextFocusDown={downTag}
         testID="top-settings"
         label={CHART_COPY.settings}
         onFocus={() => onFocus?.('settings')}

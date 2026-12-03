@@ -98,6 +98,21 @@
 //   chart until a view of the chart reports the focus again, it names no place.
 // - Each focus report is kept with its blur (`focused`): a focus Android clears as it puts the
 //   chart back is a blur with no focus after it, which is no focus.
+//
+// 0.1.1 (the owner's TV, 3 Dec: with the bottom-left pane active, Down from Indicators took the
+// focus to the top-right pane under it and made that one active): Down from any top bar button
+// returns the focus to the active pane, as Back does. Each button names the home pane's overlay as
+// its native Down (TopBar `down`), so the focus engine moves there on the key down, and the screen
+// asks that overlay for the focus as it is (`askPane`: task 9b's ask, at once and again every
+// FOCUS_ASK_EVERY_MS until it reports the focus, up to FOCUS_ASK_BOUND_MS), never making the
+// overlays again. The hint "Down: chart" stays true.
+// While the line under the top bar shows a button (the active pane's notice's Reload, or Sync now),
+// Down from the top bar stops on it first, so the remote still reaches it (0.1.1 review: going
+// straight to the pane left a bottom-row pane's Reload out of reach), and the top bar's hint says
+// "Down: reload" or "Down: sync now". That button names the home pane's overlay as its own Down, so
+// Down from it never makes the pane under it active either. Only Down from the top bar is asked
+// for in JS: the line's button shares the top bar's mode, and a Down from the top bar whose focus
+// report came first would look like one from the line, so from there the focus engine moves alone.
 import { type Href, useRouter } from 'expo-router'
 import { type JSX, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -132,6 +147,7 @@ import {
   REFUSED_COPY,
   TIMEOUT_COPY,
   toolHint,
+  topBarHint,
 } from './copy'
 import { GridDom } from './entry'
 import { type GridState, homePane, targetPane, useGridStore } from './gridStore'
@@ -212,6 +228,9 @@ type Place =
 
 /** A focus ask running for `place`: it held the focus once (`held`), and a key came since (`moved`). */
 type Asking = { place: Place; held: boolean; moved: boolean; stop: () => void }
+
+/** The button of the line under the top bar: the active pane's notice's Reload, or Sync now. */
+type Above = 'noticeReload' | 'syncNow'
 
 /** The hint line's height in dp: one caption line (design 5.0, `ceil(1.2 x size)`), with or without words. */
 export const HINT_LINE = Math.ceil(1.2 * textSize.caption)
@@ -329,6 +348,39 @@ export function ChartScreen(): JSX.Element {
    */
   const syncLine = useSyncLine()
   const lineShown = ready && !notice && syncLine !== null
+  /** The line's button on screen, by place: Down from the top bar goes to it first (0.1.1). */
+  const [aboveViews, setAboveViews] = useState<Readonly<Partial<Record<Above, HostInstance>>>>({})
+  const setAbove = useCallback(
+    (place: Above, view: HostInstance | null) => {
+      setView(place, view)
+      setAboveViews((v) => {
+        if (view !== null) return v[place] === view ? v : { ...v, [place]: view }
+        if (v[place] === undefined) return v
+        const { [place]: _gone, ...rest } = v
+        return rest
+      })
+    },
+    [setView],
+  )
+  const onNoticeReloadView = useCallback(
+    (view: HostInstance | null) => setAbove('noticeReload', view),
+    [setAbove],
+  )
+  const onSyncNowView = useCallback(
+    (view: HostInstance | null) => setAbove('syncNow', view),
+    [setAbove],
+  )
+  /** The line under the top bar shows a button: the place Down from the top bar goes to first. */
+  const above: Above | null =
+    notice && aboveViews.noticeReload !== undefined
+      ? 'noticeReload'
+      : lineShown && aboveViews.syncNow !== undefined
+        ? 'syncNow'
+        : null
+  const aboveRef = useRef(above)
+  aboveRef.current = above
+  /** The home pane's overlay: Down from the line's button goes there, and Up from the tools. */
+  const homeView = home === null ? null : (paneViews[home] ?? null)
   const shown = page.phase === 'loading' || ready
   const shownRef = useRef(shown)
   shownRef.current = shown
@@ -405,7 +457,15 @@ export function ChartScreen(): JSX.Element {
     (e: Exclude<RemoteEffect, null>) => {
       if (e === 'focusTopBar') focusTop('layout')
       else if (e === 'focusPane') paneFocusBack()
-      else if (e === 'openMenu') {
+      else if (e === 'askPane') {
+        // Down from a top bar button (0.1.1): the line's button while one shows, else the home
+        // pane's overlay (the cover while it stands for the panes), which the button names as its
+        // native Down, asked as it is (task 9b). From the line's button nothing is asked (it shares
+        // the top bar's mode): its own native Down, the home pane's overlay, moves the focus.
+        if (!focused.current?.startsWith('top:')) return
+        const home = homePane(useGridStore.getState())
+        askFocus(aboveRef.current ?? (home === null ? 'cover' : `pane:${home}`))
+      } else if (e === 'openMenu') {
         const pane = enteredRef.current
         if (pane !== null) {
           setMenu({ kind: 'pane', pane, start: 'root', from: 'pane', n: ++opened.current })
@@ -413,7 +473,7 @@ export function ChartScreen(): JSX.Element {
       }
       // 'leaveApp' is Android's own Back.
     },
-    [focusTop, paneFocusBack],
+    [focusTop, paneFocusBack, askFocus],
   )
   // With the chart not shown (its message and Reload) there is no pane: Back leaves the app. While
   // a menu is open (or closing) the keys are the menu's.
@@ -726,9 +786,9 @@ export function ChartScreen(): JSX.Element {
     if (mode.kind === 'toolbar') {
       return toolHint({ open: spot === 'open', others: opens.length + (ready ? 4 : 0) > 1 })
     }
-    // a button that opens something: the top bar's Layout and Settings
-    if (spot === 'open' && mode.kind === 'topBar') return HINT_COPY.topBarOpen
-    return HINT_COPY[mode.kind]
+    // the top bar: a button that opens something (Layout and Settings) says "OK: open", and Down
+    // names the line's button while one shows (0.1.1)
+    return topBarHint(spot === 'open', above)
   })()
 
   return (
@@ -747,6 +807,7 @@ export function ChartScreen(): JSX.Element {
             }
             onLayout={openLayout}
             onSettings={() => openAway(settingsHref, 'settings')}
+            down={shown ? ((above === null ? null : aboveViews[above]) ?? homeView) : null}
           />
           <View testID="chart-area" style={styles.chart} onLayout={onArea}>
             {shown ? (
@@ -787,6 +848,8 @@ export function ChartScreen(): JSX.Element {
                     onLeave={paneFocusBack}
                     onFocus={onAboveFocus('reload')}
                     onBlur={() => reportBlur('noticeReload')}
+                    onView={onNoticeReloadView}
+                    down={homeView}
                     takeFocus={active && menu === null && mode.kind === 'grid' && !movedOnto}
                   />
                 ) : null}
@@ -818,6 +881,8 @@ export function ChartScreen(): JSX.Element {
                 onFocus={onAboveFocus('syncNow')}
                 onBlur={() => reportBlur('syncNow')}
                 onLeave={paneFocusBack}
+                onView={onSyncNowView}
+                down={homeView}
               />
             ) : null}
             {menu?.kind === 'layout' ? <LayoutMenu onClose={closeLayout} /> : null}
@@ -840,7 +905,7 @@ export function ChartScreen(): JSX.Element {
               onFocus={onToolbarFocus}
               onBlur={onToolbarBlur}
               onOpenView={onOpenView}
-              up={home === null ? null : (paneViews[home] ?? null)}
+              up={homeView}
             />
           ) : null}
           <Text

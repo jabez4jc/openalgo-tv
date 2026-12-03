@@ -3286,3 +3286,152 @@ test("each pane's info line at 2 x 2 gives way from its least useful end: O, H a
   expect(css).toContain('.oac-statusline[data-oa-drop~="o"] > .oac-statusline__o')
   expect(page.errors()).toEqual([])
 }, 20_000)
+
+// ── new panes draw the grid lines the chart tools show (0.1.1, the owner's TV, 3 December 2026) ──
+// On 0.1.0, after a fresh sign-in with no TV choice, the web's one pane had no grid lines and the
+// chart tools said "Grid lines: Off"; Layout 2 x 2 then made three panes that drew them. Without a
+// TV choice the page applied nothing to the cells a layout made, so each took the library's
+// default (lines on), while ready had said none showed. Now every pane the page makes takes the
+// lines ready said: the TV's choice, else the web's as the page found them.
+
+/** The owner's web desk on 3 December: one pane (p0), its grid lines off on both axes. */
+function webWithoutLines(over: Partial<GridInit> = {}): GridInit {
+  const init = fixtureGridInit()
+  const ws = clone(init.workspace) as Obj & { panes: Array<Obj & { chart: Obj }> }
+  const p0 = ws.panes[0] as Obj & { chart: Obj }
+  const off = { 'canvas.grid.vertLines': false, 'canvas.grid.horzLines': false }
+  const one = {
+    ...ws,
+    panes: [
+      {
+        ...p0,
+        chart: { ...p0.chart, grid: { vertLines: false, horzLines: false } },
+        settings: off,
+      },
+    ],
+    layout: {
+      rows: 1,
+      columns: 1,
+      slots: [{ paneId: 'p0', row: 0, column: 0, rowSpan: 1, columnSpan: 1 }],
+      preset: '1x1',
+      rowWeights: [1],
+      columnWeights: [1],
+    },
+    activePaneId: 'p0',
+  }
+  return {
+    ...init,
+    workspace: one as unknown as GridInit['workspace'],
+    settings: { p0: off },
+    ...over,
+  }
+}
+/** Each pane on screen, in reading order, and whether it draws any grid line. */
+const anyLines = (page: Page) =>
+  linesOf(page).map(({ id, vertLines, horzLines }) => [id, vertLines || horzLines])
+
+test("without a TV choice the panes a layout makes draw the web's grid lines, as ready said them: none, through a fill, a symbol, an interval and a study (0.1.1)", async () => {
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, webWithoutLines() as unknown as JSONValue)
+  await waitFor(page.ready)
+  // what the chart tools' Grid lines says
+  expect(page.info().gridLines).toBe(false)
+  expect(anyLines(page)).toEqual([['p0', false]])
+
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '2x2' })
+  const ids = page
+    .grid()
+    .cells()
+    .map((c) => c.id)
+  expect(ids).toHaveLength(4)
+  expect(anyLines(page)).toEqual(ids.map((id) => [id, false]))
+  // native fills the panes it made, then the owner changes them with the remote
+  page.push(GRID_TOPICS.command, {
+    op: 'fill',
+    cells: [
+      { pane: ids[1], inst: { exchange: 'NSE_INDEX', symbol: 'NIFTY' }, interval: '5m' },
+      { pane: ids[2], inst: { exchange: 'NSE_INDEX', symbol: 'BANKNIFTY' }, interval: '5m' },
+      { pane: ids[3], inst: { exchange: 'NSE', symbol: 'RELIANCE' }, interval: '5m' },
+    ],
+  } as unknown as JSONValue)
+  page.push(GRID_TOPICS.command, {
+    op: 'symbol',
+    pane: ids[1],
+    inst: { exchange: 'NSE', symbol: 'INFY' },
+  } as unknown as JSONValue)
+  page.push(GRID_TOPICS.command, { op: 'interval', pane: ids[2], interval: '15m' })
+  page.push(GRID_TOPICS.command, { op: 'addStudy', pane: ids[3], indicatorId: 'supertrend' })
+  await settle(100)
+  expect(anyLines(page)).toEqual(ids.map((id) => [id, false]))
+  expect(page.errors()).toEqual([])
+}, 20_000)
+
+test("without a TV choice the web's lines shown are what new panes draw: two web panes with lines, made 2 x 2 (0.1.1)", async () => {
+  const page = await mountGrid()
+  // the shared example: p0 with its horizontal lines only, p1 with both
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  expect(page.info().gridLines).toBe(true)
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '2x2' })
+  const made = linesOf(page).slice(2)
+  expect(made).toHaveLength(2)
+  for (const pane of made) expect(pane).toMatchObject({ vertLines: true, horzLines: true })
+  // the web's own panes keep the web's lines
+  expect(linesOf(page).slice(0, 2)).toEqual([
+    { id: 'p0', vertLines: false, horzLines: true },
+    { id: 'p1', vertLines: true, horzLines: true },
+  ])
+  expect(page.errors()).toEqual([])
+})
+
+test('without a TV choice a pane the desk kept off screen comes back with the lines ready said, and the page built again from the snapshot draws none (0.1.1)', async () => {
+  // INFY, kept off screen by an earlier layout: its own chart state has the library's lines
+  const ws = fourPaneInit().workspace as unknown as { panes: Array<{ [k: string]: JSONValue }> }
+  const kept = ws.panes[1] as { [k: string]: JSONValue }
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, webWithoutLines({ source: 'tv', hidden: [kept] }) as never)
+  await waitFor(page.ready)
+  expect(page.info().gridLines).toBe(false)
+  page.push(GRID_TOPICS.command, { op: 'setLayout', preset: '1x2' })
+  expect(shows(page).map((s) => s[0])).toEqual(['NIFTY', 'INFY'])
+  expect(anyLines(page).map(([, any]) => any)).toEqual([false, false])
+
+  // the TV keeps the snapshot as its desk, and the next app open builds the page from it
+  await waitFor(() => snapshots(page).length > 0, 4_000)
+  const desk = snapshots(page).at(-1) as GridInit['workspace']
+  const again = await mountGrid()
+  again.push(GRID_TOPICS.init, webWithoutLines({ source: 'tv', workspace: desk }) as never)
+  await waitFor(again.ready)
+  expect(again.info().gridLines).toBe(false)
+  expect(anyLines(again).map(([, any]) => any)).toEqual([false, false])
+  expect(page.errors()).toEqual([])
+  expect(again.errors()).toEqual([])
+}, 20_000)
+
+test("without a TV choice a desk whose panes disagree opens with every pane drawing the lines ready says: one saved on 0.1.0, the web's pane without lines beside the panes Layout made with the library's (0.1.1)", async () => {
+  // a TV with no Grid lines choice that used Layout on 0.1.0 kept this desk: p0 the web's, with
+  // no lines, and p1 to p3 with the library's own lines, on
+  const four = fourPaneInit()
+  const ws = clone(four.workspace) as Obj & { panes: Array<Obj & { chart: Obj }> }
+  const p0 = ws.panes[0] as Obj & { chart: Obj }
+  ws.panes[0] = { ...p0, chart: { ...p0.chart, grid: { vertLines: false, horzLines: false } } }
+  const off = { 'canvas.grid.vertLines': false, 'canvas.grid.horzLines': false }
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, {
+    ...four,
+    source: 'tv',
+    workspace: ws,
+    // and p1 with its horizontal lines only
+    settings: { p0: off, p1: { 'canvas.grid.vertLines': false } },
+  } as unknown as JSONValue)
+  await waitFor(page.ready)
+  // what the chart tools' Grid lines says, and what every pane draws
+  expect(page.info().gridLines).toBe(true)
+  expect(anyLines(page)).toEqual(['p0', 'p1', 'p2', 'p3'].map((id) => [id, true]))
+  // a pane that shows some of them keeps its own
+  expect(linesOf(page)[1]).toEqual({ id: 'p1', vertLines: false, horzLines: true })
+  // Grid lines pressed: every pane, both ways
+  page.push(GRID_TOPICS.command, { op: 'gridLines', on: false })
+  expect(anyLines(page)).toEqual(['p0', 'p1', 'p2', 'p3'].map((id) => [id, false]))
+  expect(page.errors()).toEqual([])
+}, 20_000)

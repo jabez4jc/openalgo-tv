@@ -7,7 +7,10 @@
 //   native knows it (gridStore `homePane`): the one the focus came from, even before the page's
 //   `active` answer arrives (fix round 1), else the page's, else the first.
 // - Grid lines says what the chart shows and switches every pane's lines at once; the choice is
-//   kept on the TV for the profile (ruling M2-R12) and every later page is built with it.
+//   kept on the TV for the profile (ruling M2-R12) and every later page is built with it. With no
+//   choice it says the web's lines as the page's ready gives them, which every pane a layout makes
+//   then draws too, and plain "Grid lines" until then (0.1.1, from the owner's TV: it said On while
+//   the chart loaded, then Off, while the panes a layout made drew lines).
 // - Until the chart is ready the tools do nothing, as the Layout menu, and they look it: dimmed,
 //   and the focus engine passes them by (task 9a).
 // - The row is one focus guide across the chart's width. Down from any bottom-row pane enters it
@@ -84,7 +87,8 @@ export function ChartToolbar({
     controls.post(c(pane))
   }
   const toggleLines = () => {
-    if (controls === null || !controls.ready) return
+    // nothing to switch while no state is known (a page ready always says one)
+    if (controls === null || !controls.ready || lines === null) return
     const next = !lines
     useGridStore.getState().setGridLines(next)
     void saveGridLines(storage, next)

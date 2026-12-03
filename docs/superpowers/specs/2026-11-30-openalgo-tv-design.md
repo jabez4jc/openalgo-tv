@@ -348,7 +348,9 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   the chart loads or cannot be shown, the value buttons are dimmed and the focus passes them by (so are the chart
   tools); Layout and Settings work all the time, as the bottom row's Watchlist does. Its hint: "OK: change ·
   Left/Right: move · Down: chart"; on Layout and Settings "OK: open · Left/Right: move · Down: chart" (Claude's call,
-  Milestone 3 plan; task 5). Settings opens as every screen over the chart does (Milestone 3, task 8, from task 5's
+  Milestone 3 plan; task 5). Down from any of them goes to the active pane, the one the bar acts on, or first to the
+  Reload or Sync now of the line under the bar while one shows, when the hint says "Down: reload" or "Down: sync now"
+  (0.1.1, Remote, below). Settings opens as every screen over the chart does (Milestone 3, task 8, from task 5's
   review): a quick double press opens one, and Back from it with no change gives Settings the focus. Milestone 3 leaves the
   top bar as it is: its 20 sp pills, chart controls only (the symbol, the interval, the chart type, Indicators,
   Layout, Settings); Watchlist and Option chain are on the chart's bottom row (ruling M3-R1, below).
@@ -376,7 +378,8 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   your OpenAlgo web layout" (while the web layout, not one the TV picked, is on screen). Its Sync now is a pill like the
   top bar's buttons, so it reads as a button at rest (task 9b). It never stacks with a pane's notice: the notice wins. Like the notice, it lies over the chart rather than in the layout, so the chart never changes
   size as either comes or goes, and the pane overlays start under it so Down from Sync now reaches the pane (task 9a fix
-  round 1); and like the notice it shows only over a chart that is ready, never over the loading cover or a chart that
+  round 1): the active pane, which Sync now names as its native Down, and Down from the top bar stops on Sync now first
+  (0.1.1, Remote, below); and like the notice it shows only over a chart that is ready, never over the loading cover or a chart that
   cannot be shown (fix round 2). Settings has the same status with Sync now (section 5.5, task 10).
 - **The Layout picker** (owner, 2026-11-30): a Layout item in the top bar offers `web` (the web layout, the default),
   `1x1`, `2 side by side` (1 row, 2 columns), `2 stacked` (2 rows, 1 column), `1 + 2` (one large pane left, two stacked
@@ -463,8 +466,23 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   change the interval" (the symbol, the chart type, the indicators, the <study> settings), never focusable; nothing
   fails silently.
 - Remote:
-  - D-pad moves focus between panes. Up from a top-row pane, or the Menu key, reaches the top bar; Back from the top bar
-    returns to the active pane.
+  - D-pad moves focus between panes. Up from a top-row pane, or the Menu key, reaches the top bar; Back or Down from any
+    top bar button returns to the active pane (0.1.1, from the owner's TV on 3 Dec 2026: Down went to the pane under
+    the button and made it active, so the next top bar action acted on that pane). Each top bar button names the
+    active pane's overlay as its native Down (`nextFocusDown`), as the chart tools name it as their Up, and the screen
+    asks that overlay for the focus as it is (task 9b's ask: `requestTVFocus` at once and every 100 ms until it reports
+    the focus, up to 1.5 s), never making the overlays again. The top bar's hint "Down: chart" stays true.
+  - The line under the top bar (0.1.1, from the review of the fix above): while the active pane's notice or the sync
+    line shows a button (Reload, Sync now), every top bar button names that button as its native Down instead, and the
+    screen asks it for the focus the same way, so Down from the top bar stops on it first and the top bar's hint says
+    "Down: reload" or "Down: sync now". Going straight to the pane would leave the notice's Reload out of the remote's
+    reach for a pane that is not in the top row under it: Up from the pane under Reload makes that pane active, and the
+    notice is the active pane's. Reload and Sync now name the active pane's overlay as their native Down, so Down from
+    them goes to the active pane (their hint "Down: chart"), never the pane under the button. The screen asks for the
+    focus only on Down from a top bar button: the line's button shares the top bar's mode, and a Down from the top bar
+    whose focus report arrived first would look like a Down from the line, so from the line the focus engine moves
+    alone. A line without a button (an empty web setup, how many panes show) is passed by. Sync now is also in the pane
+    menu and in Settings.
   - Select on a pane **enters the pane**:
     - Left and Right scroll the time axis.
     - Up and Down zoom.
@@ -519,12 +537,18 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   - Back in the grid restores a maximized pane; otherwise it leaves the app, as Milestone 1's Home did. It never signs out.
   - Media play/pause, where the remote has it, toggles full screen for the focused pane.
 - **The chart tools** (owner, 2026-12-01, ruling M2-R17): one row under the chart, inside the safe area: `Zoom in`,
-  `Zoom out`, `Reset view`, `Grid lines: On` / `Grid lines: Off` (the label says what the chart shows). From Milestone 3
+  `Zoom out`, `Reset view`, `Grid lines: On` / `Grid lines: Off` (the label says what the chart shows; with no TV choice,
+  plain `Grid lines` until the page is ready, so it never names a state the panes do not show). From Milestone 3
   the row starts with `Watchlist` and `Option chain` (ruling M3-R1, above). Zoom in, Zoom out and Reset view act on
   the active pane; Reset view is the pane's first view, the web's (the latest 120 bars with a 4-bar pad, the
   price scale on auto). Grid lines switches every pane's lines at once; the choice is kept on the TV for the signed-in
-  profile (ruling M2-R12), and every page is built with it before its first paint. Without a choice each pane keeps
-  the web's lines. Down from a bottom-row pane reaches the row's first button (Zoom in until Milestone 3, Watchlist
+  profile (ruling M2-R12), and every page is built with it before its first paint. Without a choice each of the web's
+  panes keeps the web's lines, and the label says the web's setting as the page found it (On when any of its panes
+  shows lines); every pane the TV makes then (a layout's new cell, one brought back, then filled, picked or changed)
+  draws that setting too, and as the page is built a pane that disagrees with it (one with no lines beside panes with
+  some, as in a desk 0.1.0 kept after its Layout added panes with the library's lines) takes it, while a pane that
+  agrees keeps its own (the web's horizontal lines only, say), so the label and every pane agree (0.1.1, from the
+  owner's TV on 3 Dec 2026: the label said Off while the three panes Layout 2 x 2 made drew the library's lines). Down from a bottom-row pane reaches the row's first button (Zoom in until Milestone 3, Watchlist
   since its task 5), Left and Right move along the row, and Up or Back returns to the pane. The arrows inside a pane
   stay as shortcuts. Up is the focus engine's own: each tool names the overlay of the pane the focus came from as its
   native Up (`nextFocusUp`), and the row traps Down, Left and Right only. The tools and the top bar's items are pills
@@ -821,12 +845,15 @@ The WebView never takes D-pad focus on its own: it is patched non-focusable. Nat
   open and the focus is on a pane or nowhere (task 8); it goes when the pane is ready again. Reload is a pill, as Sync
   now is, so it reads as a button whether or not it has the focus, and so is a failed page's Reload (M2 final
   review). While it shows, the pane
-  overlays start under it, so Down from Reload reaches the pane, and Back from Reload returns to the pane.
+  overlays start under it, so Down from Reload reaches the pane (the active one, which Reload names as its native
+  Down, 0.1.1), and Back from Reload returns to the pane. Down from the top bar stops on Reload first (section 5.3's
+  Remote).
   When OpenAlgo is reachable again (the feed live or polling, the broker logged in), the panes in trouble reload once
   by themselves.
 - **Overlays.** In the grid, a transparent focusable overlay sits on each cell rectangle the page reports, scaled by the
   host width over the page width. The Android focus engine moves between them, and Up from the top row reaches the top
-  bar. The overlays do not grow when focused; the focus ring is 3 dp.
+  bar; Down from the top bar returns to the active pane's overlay, which every top bar button names as its native Down
+  (0.1.1, section 5.3's Remote), after the Reload or Sync now of the line under the top bar while one shows. The overlays do not grow when focused; the focus ring is 3 dp.
 - **Keys.** The remote reaches the chart as key downs: react-native-tvos sends `useTVEventHandler` a key's up only
   unless `ReactFeatureFlags.enableKeyDownEvents` is set, which the app's config plugin does in `MainApplication`
   (`plugins/withKeyDownEvents.js`); the reducer takes the key down and ignores the key up. A held key is one key

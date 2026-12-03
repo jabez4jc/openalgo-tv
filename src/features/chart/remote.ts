@@ -7,7 +7,13 @@
 // - Inside a pane: Left and Right scroll, Up zooms in and Down out, Select and Menu open the pane
 //   menu, Play/Pause toggles the pane's full screen, Back leaves to the grid.
 // - The top bar (and the pane notice's Reload, which sits above the chart): Back returns the focus
-//   to the pane.
+//   to the pane. Down from a top bar button goes to the active pane too (0.1.1, from the owner's TV:
+//   it went to the pane under the button and made that one active): each top bar button names the
+//   active pane's overlay as its native Down (TopBar), so the focus engine moves there on the key
+//   down, and the screen asks that overlay for the focus as it is (`askPane`, task 9b's ask), never
+//   making the overlays again as Back does, which would take the focus from where it just landed.
+//   While the line under the top bar shows a button (Reload, Sync now), that button is the top
+//   bar's Down instead, and its own native Down is the active pane (ChartScreen).
 // - The chart tools: Back returns the focus to the pane it came from. Up is the focus engine's:
 //   each tool names that pane's view as its native Up (ChartToolbar), so the focus moves on the
 //   key down with no round through here; along the row the focus engine moves too.
@@ -37,7 +43,7 @@ export type RemoteMode =
 /** Where the focus is, the pane it was last on, and the pane the page has maximized. */
 export type RemoteState = { mode: RemoteMode; focused: string | null; maximized: string | null }
 
-export type RemoteEffect = null | 'openMenu' | 'focusTopBar' | 'focusPane' | 'leaveApp'
+export type RemoteEffect = null | 'openMenu' | 'focusTopBar' | 'focusPane' | 'askPane' | 'leaveApp'
 
 /** `handled` false lets Android's Back go on: out of the app. */
 export type RemoteResult = {
@@ -116,7 +122,10 @@ export function onRemoteKey(s: RemoteState, key: RemoteKey): RemoteResult {
           return passOn(s)
       }
     case 'topBar':
-      return key === 'back' ? done(s, [], 'focusPane') : passOn(s)
+      if (key === 'back') return done(s, [], 'focusPane')
+      // the focus engine's move comes first (the button's native Down): the ask follows it there
+      if (key === 'down') return { ...passOn(s), effect: 'askPane' }
+      return passOn(s)
     case 'toolbar':
       if (key === 'back') return done(s, [], 'focusPane')
       if (key === 'menu') return done(s, [], 'focusTopBar')

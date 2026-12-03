@@ -34,7 +34,12 @@
 // (navigate.ts), and an older page asked for that way that fails is that pane's `error`. Grid lines
 // are the TV's for every pane when native has a choice: the grid is built with them, they are put
 // over the web's workspace and settings before the first frame, and each pane a layout makes gets
-// them too. Without a choice each pane keeps the web's, and ready says whether any shows.
+// them too. Without a choice the web's setting is the page's: lines when any pane shows some once
+// the web's workspace and settings are on, and ready says it, as the chart tools' Grid lines does.
+// Each pane keeps its own lines while they agree with it; one that does not (a pane with none
+// beside panes with some, as a desk 0.1.0's Layout made has) takes it, and so does each pane a
+// layout makes or brings back (0.1.1, from the owner's TV: those took the library's lines, on,
+// while Grid lines said Off). So the label and every pane agree, and a snapshot keeps it.
 //
 // The pane menu (task 9a): a symbol, interval, chart type, study or study setting the remote
 // changed is said at once as that pane's `pane` event (loading again for a new symbol or
@@ -170,12 +175,26 @@ function applyGridLines(cells: readonly ChartGridCell[], on: boolean) {
   }
 }
 
+/** The pane shows grid lines, on either axis. */
+function showsLines(cell: ChartGridCell): boolean {
+  const o = cell.widget.chart.gridOptions()
+  return o.vertLines || o.horzLines
+}
+
 /** Some pane shows grid lines, on either axis. */
 function gridLinesShow(grid: ChartGrid): boolean {
-  return grid.cells().some((cell) => {
-    const o = cell.widget.chart.gridOptions()
-    return o.vertLines || o.horzLines
-  })
+  return grid.cells().some(showsLines)
+}
+
+/**
+ * The page's lines with no TV choice (0.1.1): a pane that shows lines while `on` says none, or none
+ * while `on` says some, takes `on`; one that agrees keeps its own (the web's horizontal ones only).
+ */
+function agreeGridLines(cells: readonly ChartGridCell[], on: boolean) {
+  applyGridLines(
+    cells.filter((cell) => showsLines(cell) !== on),
+    on,
+  )
 }
 
 /** Each pane's drawings for its other instruments, shown when the pane moves there. */
@@ -288,8 +307,14 @@ export function openGridPage(
   // The first load could not be built: the one error that ends the page (a window error does not).
   const fail = (e: unknown) =>
     send({ v: 1, kind: 'event', name: 'error', message: messageOf(e), load: true })
-  // The TV's grid lines for every pane, from grid.init or the chart tools; null keeps the web's.
-  let gridLines: boolean | null = null
+  // The grid lines the page shows (0.1.1): the TV's choice for every pane, from grid.init or the
+  // chart tools (`chosen`), else the web's as the page found them once its workspace and settings
+  // were on (some pane shows them). Ready says it, and every pane agrees with it.
+  let lines = true
+  let chosen = false
+  /** The page's lines on these panes: the TV's choice on both axes, else the web's where not so. */
+  const putLines = (cells: readonly ChartGridCell[]) =>
+    chosen ? applyGridLines(cells, lines) : agreeGridLines(cells, lines)
   // The snapshot due after the pane menu's last change.
   let snapshotTimer: ReturnType<typeof setTimeout> | null = null
   // The panes a smaller layout took off the grid, kept to come back, the next first (task 11b),
@@ -594,7 +619,8 @@ export function openGridPage(
     made(cells, fill) {
       // the cells the layout made may have taken the ids of panes still kept off screen
       if (grid !== null && !grid.isDestroyed) keepApart(grid)
-      if (gridLines !== null) applyGridLines(cells, gridLines)
+      // the lines the page shows, on a new cell and on one brought back with its own (0.1.1)
+      putLines(cells)
       fitCells(cells)
       for (const cell of cells) {
         statuses.set(cell.id, { status: 'loading' })
@@ -644,7 +670,8 @@ export function openGridPage(
     },
     nav,
     setGridLines(on) {
-      gridLines = on
+      lines = on
+      chosen = true
       if (grid !== null && !grid.isDestroyed) applyGridLines(grid.cells(), on)
     },
     changed(cells, loads) {
@@ -683,9 +710,9 @@ export function openGridPage(
     feeds = paneFeeds
     paneFeeds.setAllLive(visible)
     const feed = (c: { id: string }): DataFeed => paneFeeds.forPane(c.id)
-    // a grid lines choice the page cannot read is none: each pane keeps the web's
-    gridLines = typeof init.gridLines === 'boolean' ? init.gridLines : null
-    const options = gridOptions({ ...init, gridLines }, { scheme: scheme(), feed })
+    // a grid lines choice the page cannot read is none: the web's lines are the page's
+    const choice = typeof init.gridLines === 'boolean' ? init.gridLines : null
+    const options = gridOptions({ ...init, gridLines: choice }, { scheme: scheme(), feed })
     calendars = options.sessionCalendar
     if (pendingCalendars) calendars.replace(pendingCalendars)
     const filtered = filterWorkspace(init.workspace, setup, reg, options.intervals ?? [])
@@ -741,8 +768,12 @@ export function openGridPage(
     }
     // the panes the desk kept off screen apart from the cells the workspace made
     keepApart(g)
-    // The TV's grid lines over the web's workspace and settings, before any frame paints them.
-    if (gridLines !== null) applyGridLines(g.cells(), gridLines)
+    // The TV's grid lines over the web's workspace and settings, before any frame paints them;
+    // without a choice, the web's lines as they are now are the ones the page shows, and a pane
+    // that disagrees with them takes them (0.1.1).
+    chosen = choice !== null
+    lines = choice ?? gridLinesShow(g)
+    putLines(g.cells())
     fitCells(g.cells())
     applyLive()
     await firstLoads(g)
@@ -758,7 +789,8 @@ export function openGridPage(
       ...(settingsRefused.length > 0 ? { settingsRefused } : {}),
       ...(setup === null ? {} : { customJs: reg.customJs }),
       catalog: catalog(),
-      gridLines: gridLinesShow(g),
+      // what the chart tools' Grid lines says, and the lines each pane a layout makes takes
+      gridLines: lines,
     }
     ready = true
     send({ v: 1, kind: 'event', name: 'ready', info })

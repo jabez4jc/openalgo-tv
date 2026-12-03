@@ -86,6 +86,16 @@ export function gridHint(row: { top: boolean; bottom: boolean; full?: boolean })
  * the bottom row, so its hints say so; the top bar's Layout and Settings open something, so theirs
  * says "OK: open" (design 5.3), where its value buttons say "OK: change".
  */
+/**
+ * The top bar's hint (ruling M2-R18; Layout and Settings say "OK: open") with where Down goes: the
+ * chart's active pane, or while the line under the top bar shows a button, that button (0.1.1, from
+ * the review: the notice's Reload or Sync now), which Down from the top bar reaches first.
+ */
+export function topBarHint(open: boolean, down: 'noticeReload' | 'syncNow' | null = null): string {
+  const to = down === 'noticeReload' ? 'reload' : down === 'syncNow' ? 'sync now' : 'chart'
+  return `OK: ${open ? 'open' : 'change'} · Left/Right: move · Down: ${to}`
+}
+
 export const HINT_COPY = {
   /**
    * Back from a screen over the chart, until a place of the chart reports the focus: the line names
@@ -95,9 +105,9 @@ export const HINT_COPY = {
   grid: gridHint({ top: true, bottom: true }),
   pane: PANE_HINT,
   toolbar: 'OK: apply · Left/Right: move · Up: back to the chart',
-  topBar: 'OK: change · Left/Right: move · Down: chart',
+  topBar: topBarHint(false),
   /** The top bar's Layout and Settings: a menu and a screen. */
-  topBarOpen: 'OK: open · Left/Right: move · Down: chart',
+  topBarOpen: topBarHint(true),
   cover: 'The chart is loading · Up: top bar',
   reload: 'OK: reload · Up: top bar · Down: chart',
   syncNow: 'OK: sync now · Up: top bar · Down: chart',
@@ -298,12 +308,17 @@ export const REFUSED_COPY = {
   settings: (study: string) => `the ${study} settings`,
 } as const
 
-/** The chart tools under the chart (ruling M2-R17): plain words, and the grid lines as they are. */
+/**
+ * The chart tools under the chart (ruling M2-R17): plain words, and the grid lines as they are.
+ * Grid lines says no state while nothing says it (null: no TV choice, and the page not ready yet),
+ * so it never names one the panes do not show (0.1.1, from the owner's TV).
+ */
 export const TOOL_COPY = {
   zoomIn: 'Zoom in',
   zoomOut: 'Zoom out',
   reset: 'Reset view',
-  gridLines: (on: boolean) => `Grid lines: ${on ? 'On' : 'Off'}`,
+  gridLines: (on: boolean | null) =>
+    on === null ? 'Grid lines' : `Grid lines: ${on ? 'On' : 'Off'}`,
 } as const
 
 /**

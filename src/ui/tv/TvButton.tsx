@@ -37,6 +37,7 @@ export function TvButton({
   dense = false,
   selected = false,
   nextFocusUp,
+  nextFocusDown,
   ref,
 }: {
   label: string
@@ -52,6 +53,8 @@ export function TvButton({
   selected?: boolean
   /** The native tag of the view Up goes to (Focusable). */
   nextFocusUp?: number
+  /** The native tag of the view Down goes to (Focusable). */
+  nextFocusDown?: number
   ref?: Ref<HostInstance>
 }) {
   const { c } = useTheme()
@@ -67,6 +70,7 @@ export function TvButton({
       onBlur={onBlur}
       onPress={onPress}
       nextFocusUp={nextFocusUp}
+      nextFocusDown={nextFocusDown}
       restBorderColor={selected ? c.ring : c.border}
       style={[
         styles.pill,

@@ -73,6 +73,8 @@ export function gridOptions(
     sessionCalendar: sessionCalendarOf(init.calendars),
     theme: chartTheme(o.scheme),
     // The TV's grid lines (task 8): every chart is made with them, so none paints the web's first.
+    // Without a choice a chart is made with the library's (on); the page puts the web's on each
+    // pane a layout makes before any frame paints it (grid.ts, 0.1.1).
     ...(typeof init.gridLines === 'boolean'
       ? { grid: { vertLines: init.gridLines, horzLines: init.gridLines } }
       : {}),
