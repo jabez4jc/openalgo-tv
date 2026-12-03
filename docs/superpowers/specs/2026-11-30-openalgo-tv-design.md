@@ -111,13 +111,14 @@ the focused view read after each press:
 - A symbol opened from the first tile: OK (1).
 - Back to the chart: Back (1).
 - The chart to the option chain: Down, Right, OK (3).
-- To another expiry: Menu (1) to the shown expiry's pill, then Right once per expiry and OK (1).
+- To another expiry: Menu (1) to the shown expiry's pill, then Right once per expiry and OK (1) (checked after the
+  close on 3 Dec, 5.4).
 - A leg opened, with the ATM call focused as the chain opens: OK (1).
 - Back from any of them: 1, the focus returning to where you left (from the watchlist or the option chain, its button
   on the bottom row).
 
-The owner walked the option chain and the watchlist himself (09:16 to 11:10). His walk was not counted in presses:
-only his answer, "No, it was easy", is recorded (ruling M3-R5). Zoom and a layout change, the walk's other two steps,
+The owner walked the option chain and the watchlist (09:16 to 11:10). That walk was not counted in presses:
+only the owner's answer, "No, it was easy", is recorded (ruling M3-R5). Zoom and a layout change, the walk's other two steps,
 were not counted in this check.
 
 ### 5.1 First run
@@ -305,14 +306,20 @@ chart does not show it.
   enters the bottom row at Watchlist, with a true hint; Back from the watchlist leaves the Watchlist button focused
   ("OK: open · Left/Right: move · Up: back to the chart"); a tile pick (RELIANCE) leaves the pane it opened in
   focused; the Menu key gives the Watchlist tab the focus ("OK or Down: symbols"; ruling M3-R3).
-- **The owner's picks.** 3 columns ("Keep 3"), and of his own walk: "No, it was easy" (ruling M3-R5). No line-by-line
+- **The owner's picks.** 3 columns ("Keep 3"), and of the owner's own walk: "No, it was easy" (ruling M3-R5). No line-by-line
   read from 3 m of a tile or the depth panel was recorded beyond those answers.
-- **Not checked on the TV** (tests cover them): the depth panel following the focus to another tile (it was seen only
-  on RELIANCE, the first tile); more than one web list (the owner's web had one, "Watchlist", so Left and Right on the
+- **Not checked on the TV** (tests cover them): more than one web list (the owner's web had one, "Watchlist", so Left and Right on the
   tabs had no list to switch to); an index tile's depth sentence, "Indices have no market depth", with its open, high,
   low and close; the no-depth sentence; a CRYPTO symbol; the default list on a 2.0.3.8 server; and a long list
   scrolled down and back.
-- **After the close:** to be recorded after 15:40 IST on 2 Dec.
+- **After the close** (3 Dec, 21:50 to 21:57 IST; the 2 Dec pass was missed). On the release-signed 7a2e2c8 build,
+  the same app code as 661f997, installed after an uninstall and signed in with a new code, as the 0.1.0 notes' "Coming
+  from a CI build" says: the router had given the server's PC a new address, so the old sign-in could not reach it.
+  The watchlist opened with all six tiles priced, none at `--`: RELIANCE 1,335.70, WIPRO 190.55, ITC 299.00, INFY
+  1,151.80, HDFCBANK 862.00, ICICIBANK 1,643.00. The depth panel followed the focus from RELIANCE to WIPRO and then to
+  ICICIBANK; each read "Market closed" with its own `Updated` time and the last values (the closing bid, such as
+  RELIANCE's 13K at 1,335.70 with no asks, then Open, High, Low, Prev close, Volume and ATP), and no broker sentence.
+  MCX depth was not checked: the owner's web list has no MCX symbol.
 
 ### 5.3 Chart: the landing screen
 
@@ -724,7 +731,7 @@ bottom row (ruling M3-R1, section 5.3).
 - **Live** (817299f, 09:02): GOLD's chain with its 7 expiry pills fitting the row, live leg LTPs ticking (3,546 to
   3,550), the spot's change in `dayText` red, Indian digit grouping, and the chain poll about every 30 s
   (`Updated 09:03:22`, then `09:03:53`). NATURALGAS's chain (92d171e) was live at two opens: `Updated 11:11:40`, then
-  `Updated 11:13:43`, its 330 call 22.95 then 23.10 and the spot 329.10 then 329.40. The owner checked his own NIFTY
+  `Updated 11:13:43`, its 330 call 22.95 then 23.10 and the spot 329.10 then 329.40. The owner checked their own NIFTY
   chain (09:16 to 11:10): live at 11:10:06, the spot line and ATM 25,600 right.
 - **Back and Menu** (92d171e, 11:10 to 11:20, the focused view read after each press): Back from the chain leaves the
   Option chain button focused; a leg pick (NATURALGAS 330 CE) opens in the NatGas pane and leaves it focused, the grid
@@ -734,7 +741,11 @@ bottom row (ruling M3-R1, section 5.3).
   whole, its value one line ending in an ellipsis.
 - **Not checked on the TV:** the Greeks changing with the poll (the Greeks view was seen with the market closed), and a
   line-by-line read from 3 m of a ladder row in both views.
-- **After the close:** to be recorded after 15:40 IST on 2 Dec.
+- **After the close** (3 Dec, 21:57 to 21:59 IST, the same build as 5.2's). NIFTY's chain (08 Dec) showed the last
+  values (spot 25,648.50; at the 25,650 strike, call 193.20 and put 151.00) and `Updated 21:57:04`, and read nothing
+  more: 45 s later it still said `Updated 21:57:04`. Menu, Right and OK opened the 15 Dec chain, read once
+  (`Updated 21:58:06`, the 25,650 call 310.10), with the ATM call focused. CRUDEOIL's chain (16 Dec, MCX open) kept
+  polling: `Updated 21:59:00`, then `21:59:30`.
 
 ### 5.5 Settings
 
@@ -1163,7 +1174,7 @@ without e2e"; section 14).
     bottom row, before the chart tools; the top bar keeps its 20 sp pills and stays chart controls (section 5.3).
 16. 2026-12-02 (ruling M3-R4, "Accept, limit 420 MB"): the 4-pane cap stays, and the memory limit at 4 panes is 420 MB
     of app plus renderer PSS, from the Milestone 3 soak on the owner's TV (section 6.3).
-17. 2026-12-02 (ruling M3-R5): the watchlist's tiles stay 3 columns ("Keep 3"); of his own walk of the option chain
+17. 2026-12-02 (ruling M3-R5): the watchlist's tiles stay 3 columns ("Keep 3"); of the owner's own walk of the option chain
     and the watchlist: "No, it was easy" (sections 5.0 and 5.2).
 18. 2026-12-03 (ruling M3-R6, "Release without e2e"): 0.1.0 is released without an e2e run. `CLAUDE.md`'s release
     process asks for `main`'s CI green with e2e, and the TV has no e2e job yet (section 11: the Maestro TV e2e comes

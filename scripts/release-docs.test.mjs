@@ -504,14 +504,18 @@ test('a debug build is told by its name or its failed install, not by a commit',
   // the uninstall took the server's address with it: Setup's steps 6 to 8 again
   assert.match(steps[3], /Setup's steps 6 to 8/)
   assert.match(steps[3], /address/)
-  // both sign-ins are named `OpenAlgo TV (<model>)` (src/core/auth/deviceName.ts); OpenAlgo lists
-  // the newest first, and the old one's Last used stopped at the uninstall
+  // both sign-ins are named `OpenAlgo TV (<model>)` (src/core/auth/deviceName.ts). OpenAlgo's
+  // Connected devices card shows a New badge for a grant under 24 hours old and "Approved on <day>"
+  // (frontend/src/pages/ConnectedDevices.tsx, services/device_auth_service.py NEW_FOR); other
+  // devices can sit between the two, so the old one is told by its date, not its place
   const remove = ci.slice(ci.indexOf(steps[4]))
   assert.match(remove, /Connected devices/)
   assert.match(remove, /`OpenAlgo TV \(MiTV-MOOQ0\)`/)
-  assert.match(remove, /newest first/)
+  assert.match(remove, /\*\*New\*\* badge/)
+  assert.match(remove, /\*\*Approved on\*\*/)
   assert.match(remove, /\*\*Last used\*\*/)
-  assert.match(remove, /\*\*Sign out\*\* on the one listed second/)
+  assert.match(remove, /\*\*Sign out\*\* on the old one/)
+  assert.doesNotMatch(remove, /listed second/)
   assert.doesNotMatch(ci, /Sync now/, 'no Sync now first: it does not keep a change')
   assert.match(section(read(NOTES), 'Known limits'), /no timed sync/i)
 })

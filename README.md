@@ -56,8 +56,9 @@ computer on the same network as the TV, with `adb` alone:
    TV when a phone is plugged in too). It ends with `Success`. If it fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`,
    the TV has a build signed with another key: see "Coming from a CI build", below.
 6. Open OpenAlgo TV from the TV's home screen and enter your OpenAlgo server's address: on your home network, your
-   PC's address, `http://<your-PC's-IP>:5000`, or from the internet, your server's https domain. Never `127.0.0.1` or
-   `localhost`: on the TV, that is the TV itself. Then sign in with a code;
+   PC's address, `http://<your-PC's-IP>:5000` (with OpenAlgo listening on the network: `FLASK_HOST_IP` and
+   `WEBSOCKET_HOST` set to `0.0.0.0`, the notes' server step 4), or from the internet, your server's https domain.
+   Never `127.0.0.1` or `localhost`: on the TV, that is the TV itself. Then sign in with a code;
    [the release notes' Setup](docs/releases/v0.1.0.md#setup) says what the server needs.
 
 With a clone of this repository and Node.js, `node scripts/install-tv.mjs <tv-ip> openalgo-tv-0.1.0.apk` runs steps 4
