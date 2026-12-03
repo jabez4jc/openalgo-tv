@@ -408,16 +408,21 @@ The TV's release APK is signed with the phone's OpenAlgo release key (owner, 202
 phone's signing plugin, release check and CI signing steps are copied. `fa1ae03` and `3462d14` are on openalgo-mobile's
 `main`. A row's commit is the phone's version of the file that the TV's copy was made from, with the changes in its row:
 
-- `plugins/releaseSigning.js`, `plugins/releaseSigning.test.js`, `plugins/withReleaseSigning.js` and the Gradle
-  fixture are the phone's files at `fa1ae03`; `scripts/lib/release.mjs`, `scripts/release-check.mjs`,
-  `scripts/release.test.mjs` and `.github/actions/android-build/action.yml` are its files at `3462d14` (the action's
-  keystore inputs came in `fa1ae03`, its keystore kept inside the build step in `25575ba`, and its certificate check in
-  `3462d14`). None of these files changed on the phone's `main` after those commits, through `f085058` (its v0.3.0
-  notes).
-- `.github/workflows/ci.yml` is copied in part: the `android` job's Build APK inputs, `HAS_KEYSTORE` and the four
-  secrets as `fa1ae03` wrote them and `expect-cert-sha256` as `3462d14` added it. Those lines are unchanged through
-  `f085058`, but the phone's `ci.yml` did change after `3462d14`, in parts the TV did not copy: its `e2e-android`
-  job's timeout and its 0.3.0 flows (`c4746d4`, `1ccda89` and `21f29c1`).
+- Whole files: `plugins/releaseSigning.js`, `plugins/releaseSigning.test.js`, `plugins/withReleaseSigning.js` and
+  the Gradle fixture are the phone's files at `fa1ae03`; `scripts/lib/release.mjs`, `scripts/release-check.mjs` and
+  `scripts/release.test.mjs` are its files at `3462d14`. None of these files changed on the phone's `main` after
+  those commits, through `f085058` (its v0.3.0 notes).
+- Parts, copied into files of the TV's own:
+  - `.github/actions/android-build/action.yml` is the TV's own file (written in `e2191e4`, the TV's APK build), with
+    three parts copied from the phone's at `3462d14`: the keystore inputs (which came in `fa1ae03`), the build step's
+    keystore handling (kept inside the build step since `25575ba`) and the verify step (its certificate check came in
+    `3462d14`). The phone's action did not change after `3462d14`, through `f085058`.
+  - `.github/workflows/ci.yml` is copied in part: the `android` job's Build APK inputs, `HAS_KEYSTORE` and the four
+    secrets as `fa1ae03` wrote them and `expect-cert-sha256` as `3462d14` added it. Those lines are unchanged through
+    `f085058`, but the phone's `ci.yml` did change after `3462d14`, in parts the TV did not copy: its `e2e-android`
+    job's timeout and its 0.3.0 flows (`c4746d4`, `1ccda89` and `21f29c1`).
+
+Whole files:
 
 | Mobile path | Mobile commit | TV path | What changed |
 |---|---|---|---|
@@ -428,7 +433,12 @@ phone's signing plugin, release check and CI signing steps are copied. `fa1ae03`
 | `scripts/lib/release.mjs` | `3462d14` | `scripts/lib/release.mjs` | `PACKAGE = 'in.openalgo.tv'`; `releaseApkName` gives `openalgo-tv-<version>.apk`; comments name the key as the OpenAlgo release key the phone has signed with since its v0.1.0. `RELEASE_CERT_SHA256` and the readers are unchanged. |
 | `scripts/release-check.mjs` | `3462d14` | `scripts/release-check.mjs` | The header names the TV's asset and says 0.1.0's `--min-version-code` is 0 (the TV's first release). The code is unchanged. |
 | `scripts/release.test.mjs` | `3462d14` | `scripts/release.test.mjs` | The phone's apksigner captures kept (the same certificate); the badging is the TV's (`in.openalgo.tv`, version code 1, from CI's APK of `57d6a9f`), with a debug-key capture from the same APK; versions are 0.1.0 and 0.1.1. New: `app.config.ts` names `PACKAGE`; the build step is run with a stand-in `gradlew` (the keystore reaches Gradle as `OA_` variables, the inputs are unset first, the keystore file is gone after the step when Gradle passes or fails, and nothing reaches `GITHUB_ENV` or another step); the verify step's names (`openalgo-tv-<version>-<sha7>.apk`, `-debugkey` without the keystore) and its summary; the `android-tv` job passes the four secrets and `expect-cert-sha256`. |
-| `.github/actions/android-build/action.yml` (the keystore inputs, the build step's keystore, the verify step) | `3462d14` | `.github/actions/android-build/action.yml` | The inputs and the build step's keystore handling as the phone's. The phone's "Verify signature and rename APK" replaces the TV's "Rename APK", after the TV's own APK check: it reads the signer through `scripts/lib/release.mjs` with the keystore and without (the phone's `sed` reads build-tools 36's lines only, so its debug summary is blank on 37); the names have no build number; the summary is headed "Android TV APK (release key)" or "(debug key)". |
+
+Parts, copied into files of the TV's own:
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `.github/actions/android-build/action.yml` (the keystore inputs, the build step's keystore, the verify step) | `3462d14` | `.github/actions/android-build/action.yml` (the TV's own, since `e2191e4`) | The inputs and the build step's keystore handling as the phone's. The phone's "Verify signature and rename APK" replaces the TV's "Rename APK", after the TV's own APK check: it reads the signer through `scripts/lib/release.mjs` with the keystore and without (the phone's `sed` reads build-tools 36's lines only, so its debug summary is blank on 37); the names have no build number; the summary is headed "Android TV APK (release key)" or "(debug key)". |
 | `.github/workflows/ci.yml` (Build APK's signing inputs) | `fa1ae03`, `3462d14` | `.github/workflows/ci.yml` | `HAS_KEYSTORE` and the five inputs as the phone's, in the `android-tv` job. |
 
 The phone needs none of the TV's changes: its verify step's debug summary could read build-tools 37's lines the same

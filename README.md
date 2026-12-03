@@ -16,33 +16,47 @@ TV remote.
 
 Milestones 1 to 3 are built: sign-in with a code; the chart with your OpenAlgo web layout up to 4 panes, its
 indicators and one-way sync from the web; your web watchlists as live tiles with a market depth panel; and the option
-chain. 0.1.0 will be the first release; until then CI builds an APK you can install (below). The design is in
+chain. 0.1.0 is the first release
+([GitHub Releases](https://github.com/marketcalls/openalgo-tv/releases)). The design is in
 [docs/superpowers/specs/2026-11-30-openalgo-tv-design.md](docs/superpowers/specs/2026-11-30-openalgo-tv-design.md).
 
 ## Install on your TV
 
-A release APK, `openalgo-tv-<version>.apk`, comes from this repository's
-[GitHub Releases](https://github.com/marketcalls/openalgo-tv/releases). It is signed with the OpenAlgo release key, the
-key that signs OpenAlgo Mobile; its certificate's SHA-256 is in the release notes. All you need on a computer on the
-same network as the TV is `adb` (Android's platform tools):
+The release APK, `openalgo-tv-0.1.0.apk`, is on this repository's
+[GitHub Releases](https://github.com/marketcalls/openalgo-tv/releases) page. It is signed with the OpenAlgo release
+key, the key that signs OpenAlgo Mobile; its certificate's SHA-256 is in the release notes. You install it from a
+computer on the same network as the TV, with `adb` alone:
 
-1. On the TV, turn on USB debugging: Settings, System, About, press the Android TV OS build seven times; then
-   Developer options, USB debugging.
-2. Download the APK from [Releases](https://github.com/marketcalls/openalgo-tv/releases). An APK from a CI run comes
-   as the run's `android-tv-apk` artifact, a zip: unzip it to get the APK (`gh run download` unzips it for you).
-3. Run `adb connect <tv-ip>:5555`, and accept "Allow debugging?" on the TV.
-4. Run `adb install <apk>`.
-5. Open OpenAlgo TV from the TV's home screen, enter your OpenAlgo server's address and sign in with a code; the
+1. **Get adb** on the computer: download Android SDK Platform-Tools
+   (https://developer.android.com/tools/releases/platform-tools), unzip it, and put its `platform-tools` folder on
+   your PATH, so that `adb` runs in any folder. Download the APK to the computer too.
+2. **Find the TV's IP address:** on the TV, Settings, Network (Network & Internet on some TVs), then the network the
+   TV is on: it shows the IP address, such as `192.168.1.20`.
+3. **Turn on USB debugging** on the TV, once:
+   - **Android TV 10:** Settings, Device Preferences, About: press **Build** seven times. Then Settings, Device
+     Preferences, **Developer options**: turn on **USB debugging**.
+   - **Google TV:** Settings, System, About: press **Android TV OS build** seven times. Then Settings, System,
+     **Developer options**: turn on **USB debugging**.
+4. On the computer, run `adb connect <tv-ip>:5555`, with the TV's IP address from step 2, and accept
+   "Allow debugging?" on the TV.
+5. In the folder that holds the APK, run `adb install openalgo-tv-0.1.0.apk`. It ends with `Success`. If it fails
+   with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, the TV has a build signed with another key: see
+   "Coming from a CI build", below.
+6. Open OpenAlgo TV from the TV's home screen, enter your OpenAlgo server's address and sign in with a code; the
    release notes' Setup says what the server needs.
 
-Optionally, with a clone of this repository, `node scripts/install-tv.mjs <tv-ip> <apk>` runs steps 3 and 4 for you.
+With a clone of this repository and Node.js, `node scripts/install-tv.mjs <tv-ip> openalgo-tv-0.1.0.apk` runs steps 4
+and 5 for you.
 
-A CI run in this repository signs its APK with the release key too (`openalgo-tv-<version>-<commit>.apk`), from commit
-`1a28834` (2 Dec 2026) on. Every CI build before it, and a build from a fork's pull request, is signed with the debug
-key and named `...-debugkey.apk`, and Android refuses to install an APK over one signed with another key. So a TV with
-a `-debugkey.apk` installed uninstalls it before installing a release (on the TV: Settings, Apps, OpenAlgo TV,
-Uninstall; or `adb uninstall in.openalgo.tv`), and then signs in again with a code; the chart changes made on the TV go
-with it ([the 0.1.0 notes](docs/releases/v0.1.0.md), "Coming from a CI build"). How a release is cut is in
+**Coming from a CI build.** A CI run's APK is its `android-tv-apk` artifact, a zip: unzip it to get the APK
+(`gh run download` unzips it for you). CI signs it with the release key (`openalgo-tv-<version>-<commit>.apk`) once
+the commit has release signing; a CI build made before release signing came in, and a build from a fork's pull
+request, is signed with the debug key and named `...-debugkey.apk`. Android refuses to install an APK over one
+signed with another key: `adb install` fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, and an install on the TV
+itself says "App not installed". So if the APK on a TV ends in `-debugkey.apk`, or the install fails that way, follow
+"Coming from a CI build" in [the 0.1.0 notes](docs/releases/v0.1.0.md): put any chart change to keep on OpenAlgo web
+first, uninstall the CI build, install the release, sign in with a new code, and remove the old device from OpenAlgo
+web's Connected devices. How a release is cut is in
 [design section 12](docs/superpowers/specs/2026-11-30-openalgo-tv-design.md#12-release).
 
 ## Requirements
@@ -51,7 +65,9 @@ with it ([the 0.1.0 notes](docs/releases/v0.1.0.md), "Coming from a CI build"). 
   OpenAlgo 2.0.3.9 or later.
 - An Android TV or Google TV device on Android TV 10 or later, with an ARM processor (32-bit or 64-bit) and Android
   System WebView 120 or later, as the release notes say; on the same network as OpenAlgo, or with OpenAlgo on an
-  HTTPS domain.
+  HTTPS domain. The app does not check the WebView's version, so check it yourself: on the TV,
+  Settings, Apps, Android System WebView shows it (it is a system app: on some TVs it is under See all apps, then
+  Show system apps), and the Play Store updates it.
 
 ## Related projects
 

@@ -289,7 +289,7 @@ chart does not show it.
   widened to three rows of three.
 
 **Checked on the owner's TV (2 Dec 2026)** (Milestone 3 task 9; the owner's Xiaomi TV of section 6.3, on Android TV
-10, 32-bit ARM, 1.8 GB; builds 08ffe70, 817299f and 92d171e):
+10, 32-bit ARM, 1,842 MB; builds 08ffe70, 817299f and 92d171e):
 
 - **The list.** The owner's web watchlist of 6 NSE symbols: RELIANCE, WIPRO, ITC, INFY, HDFCBANK and ICICIBANK. The
   250-symbol list the plan asked for was not made. Before the owner added them (08ffe70, 07:48) the list was empty: the
@@ -878,7 +878,7 @@ one bar cache and one bridge.
 
 **The owner's TV**, on which Milestones 1 to 3 were checked with the remote: a Xiaomi MiTV-MOOQ0 on Android TV 10
 (API 29), 32-bit ARM only (`armeabi-v7a` and `armeabi`), a TV-only device (`leanback` and `leanback_only`) with Google
-Assistant, as `adb shell getprop` read them on 2 Dec 2026, and 1.8 GB of memory (1,841,820 kB in the readings below).
+Assistant, as `adb shell getprop` read them on 2 Dec 2026, and 1,842 MB of memory (the readings' 1,841,820 kB).
 
 **The measurement rule.** Memory is measured on the owner's TV (above) with `scripts/tv-check.mjs mem`, which
 reads the app's `dumpsys meminfo` plus the WebView renderer's own process if it has one. It is read at 1 pane, at 4
@@ -1016,8 +1016,9 @@ requests:
   the debug key where the secrets are absent, as on a fork's pull request), uploaded as an artifact.
 - **Android TV e2e** (not in CI yet): Maestro flows on an Android TV emulator, driven by D-pad keys, against the
   phone's mock OpenAlgo server; at 1080p, dark and light. The Maestro TV e2e was moved to the release plan (owner,
-  2026-12-01: the release is its own plan); 0.1.0's release work added release signing only (task R1), so the e2e
-  joins later, and until then a release runs without it (section 12).
+  2026-12-01: the release is its own plan). 0.1.0's release work (task R1) added release signing, the release check
+  (`scripts/release-check.mjs`, `scripts/lib/release.mjs`) and the 0.1.0 notes, not the e2e, so the e2e comes later.
+  0.1.0 is released without it (ruling M3-R6, owner, 2026-12-03: "Release without e2e"; sections 12 and 14).
 
 ## 12. Release
 
@@ -1046,19 +1047,23 @@ on `marketcalls/openalgo-tv`: `ANDROID_KEYSTORE_BASE64` (the PKCS12 keystore in 
   debug-key one `openalgo-tv-<version>-<sha7>-debugkey.apk`. The job summary says which key signed it and prints the
   certificate's SHA-256.
 
-**TVs with a debug build.** Every CI APK before commit `1a28834` (2 Dec 2026) was signed with the debug key, the
-owner's TV's install included, and so is a fork's pull request build; each is named `...-debugkey.apk`. CI's builds
-from `1a28834` on are release-signed. Android refuses an update signed with another key, so a TV with a debug build
-uninstalls it before its first release-signed install, and then signs in again with a code. The app's data goes with
-the uninstall, and with it the chart changes made on the TV over the web setup (section 5.3.1). Settings' Chart setup
-line starts "Changes made on this TV" on a TV that has them, and Sync now, chosen before the uninstall, shows the web's
-setup that the TV opens with after the new sign-in (it lets the TV's changes go, as the uninstall would). Later
-releases install over 0.1.0.
+**TVs with a debug build.** Release signing came in with commit `1a28834` (2 Dec 2026). A CI APK is release-signed
+only when its commit has `1a28834` in its history and the run has the secrets; every other CI APK, and a fork's pull
+request build, is signed with the debug key and named `...-debugkey.apk`. The owner's TV's install is one: it was
+built after `1a28834`, on a branch without it. So a TV with a debug build is told by its APK's name, ending in
+`-debugkey.apk`, or by a release install that fails (adb: `INSTALL_FAILED_UPDATE_INCOMPATIBLE`; on the TV: "App not
+installed"), not by a date or a commit. Android refuses an update signed with another key, so such a TV uninstalls the
+debug build before its first release-signed install, and then signs in again with a new code. The app's data goes
+with the uninstall: the chart changes made on the TV over the web setup (section 5.3.1), the theme and the Grid lines
+choice. Settings' Chart setup line starts "Changes made on this TV" on a TV that has them, so a change to keep is made
+on OpenAlgo web first; the old sign-in is then removed from OpenAlgo web's Connected devices (the 0.1.0 notes, "Coming
+from a CI build"). Later releases install over 0.1.0.
 
 **Cutting a release** (the controller runs it with the owner's OK; it is `CLAUDE.md`'s release process).
 `CLAUDE.md`'s step 3 asks for `main`'s CI all green, e2e included. The TV's CI has no e2e job yet (section 11: the
-Maestro TV e2e joins later), so a release runs on CI's two jobs, Checks and Android TV APK, plus the check on the
-owner's TV recorded in sections 5.0 to 5.4 and 6.3.
+Maestro TV e2e comes later), so 0.1.0 is released on CI's two jobs, Checks and Android TV APK, and the owner's-TV
+checks recorded in sections 5.0, 5.2, 5.4 and 6.3 stand in for the e2e (ruling M3-R6, owner, 2026-12-03: "Release
+without e2e"; section 14).
 
 1. A release-candidate CI run on the branch, every job green, its summary saying "release key".
 2. A pull request into `main`, its CI green; merge it with a merge commit.
@@ -1070,15 +1075,20 @@ owner's TV recorded in sections 5.0 to 5.4 and 6.3.
    requires the certificate above, the package `in.openalgo.tv`, the version name and a higher version code, and only
    then writes `dist-release/openalgo-tv-<version>.apk` and its `.sha256` in that folder, and prints the APK's SHA-256.
 5. Tag the merge commit, push the tag and publish, from the same folder (the clone's root, which holds
-   `dist-release/` and `docs/releases/`). The notes in `docs/releases/v<version>.md` hold no SHA-256, since the APK is
-   built from the commit that holds them: they say it is on the release page, and `gh release create` puts it there,
-   as the release body's last line, `APK SHA-256: <hex>`, read from release-check's `.sha256`
-   (`scripts/release-docs.test.mjs` runs the block's `SHA=` line and the release body's commands on a release-check
-   `.sha256`). Set `VERSION` and the merge commit first; `<(...)` needs bash or zsh.
+   `dist-release/` and `docs/releases/`), switched to the merge commit: the block's `git switch --detach "$MERGE"`
+   comes before anything reads the notes, so the release body is the notes the tag holds (`dist-release/` is ignored
+   by git and stays). The notes in `docs/releases/v<version>.md` hold no APK SHA-256 (the certificate's SHA-256 is in
+   them), since the APK is built from the commit that holds them: they say it is on the release page, and
+   `gh release create` puts it there, as the release body's last line, `APK SHA-256: <hex>`, read from
+   release-check's `.sha256` (`scripts/release-docs.test.mjs` runs the block's `git switch`, `SHA=` and release body
+   lines on a release-check `.sha256`, in a git clone whose checkout is a later commit with other notes). Set
+   `VERSION` and the merge commit first (the clone must have it: `git fetch origin` after the merge); `<(...)` needs
+   bash or zsh.
 
    ```sh
    VERSION=0.1.0
    MERGE=<the merge commit>
+   git switch --detach "$MERGE"
    SHA=$(cut -d ' ' -f 1 "dist-release/openalgo-tv-$VERSION.apk.sha256")
    git tag -a "v$VERSION" "$MERGE" -m "OpenAlgo TV $VERSION"
    gitleaks git --redact . && git push origin "v$VERSION"
@@ -1140,6 +1150,9 @@ owner's TV recorded in sections 5.0 to 5.4 and 6.3.
     of app plus renderer PSS, from the Milestone 3 soak on the owner's TV (section 6.3).
 17. 2026-12-02 (ruling M3-R5): the watchlist's tiles stay 3 columns ("Keep 3"); of his own walk of the option chain
     and the watchlist: "No, it was easy" (sections 5.0 and 5.2).
+18. 2026-12-03 (ruling M3-R6, "Release without e2e"): 0.1.0 is released without an e2e run. `CLAUDE.md`'s release
+    process asks for `main`'s CI green with e2e, and the TV has no e2e job yet (section 11: the Maestro TV e2e comes
+    later); for 0.1.0 the owner's-TV checks recorded in sections 5.0, 5.2, 5.4 and 6.3 stand in for it (section 12).
 
 Ruling M3-R2 (a watchlist row or an option leg picked keeps the grid) is Claude's, not the owner's: it is recorded in
 section 5.3, "Where a picked symbol opens", with the owner's complaint behind ruling M2-R22 that it follows.
