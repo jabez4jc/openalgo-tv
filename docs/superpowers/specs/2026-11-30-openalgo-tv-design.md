@@ -905,9 +905,11 @@ one bar cache and one bridge.
   once. Its price scale shows no countdown to a bar's close (task 11a: the owner's TV counted down 00:10:22 on an NFO
   pane at 20:19). openalgo-charts 2.7.5 draws the countdown wherever it is on, so the page switches a countdown the
   web turned on off through the chart's `setAxisChromeOptions` while the market is closed, and on again in session (a
-  little after the open, when the page looks again); a snapshot the TV keeps carries the web's countdown on. A refresh
-  that comes back empty while the market is closed, or before a bar of the session has closed in its window, is not a
-  problem (task 7b), and nor is one that fails while the market is closed once a refresh after the close answered.
+  little after the open, when the page looks again; it looks only while the chart screen shows, and at once when the
+  screen shows again, so nothing waits in the background); a snapshot the TV keeps carries the web's countdown on. A
+  refresh that comes back empty while the market is closed, or before a bar of the session has closed in its window,
+  is not a problem (task 7b), and nor is one that fails while the market is closed once a refresh after the close
+  answered.
 - Each pane holds at most 10,000 bars. Its first load reaches back as OpenAlgo web does (`lookbackDays`: 7 days for
   1m, 30 for 5m, 60 for 15m, 180 for an hour, 3 years for a day), but never further than 10,000 bars of its interval
   would reach in clock time (M2 final review): a 1s pane about 2.8 hours, 5s about 14 hours, 2m about 14 days, so a

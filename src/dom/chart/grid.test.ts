@@ -877,6 +877,29 @@ test("with the chart screen showing, the WebView's own background and return ref
   expect(live()).toBe(2)
 })
 
+// Review of 0.1.1 (nit): nothing waits in the background. While native has the chart screen off
+// the page arms no look at its panes' sessions; shown again, it looks at once and arms the next.
+test('grid.visible false leaves no look at the sessions armed; true looks at once and arms the next', async () => {
+  const look = jest.spyOn(sessionsModule, 'nextLookMs').mockReturnValue(50)
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  // shown: the page looks every 50 ms
+  const shown = look.mock.calls.length
+  await settle(200)
+  expect(look.mock.calls.length).toBeGreaterThan(shown)
+
+  page.push(GRID_TOPICS.visible, false)
+  const hidden = look.mock.calls.length
+  await settle(200)
+  expect(look.mock.calls.length).toBe(hidden)
+
+  page.push(GRID_TOPICS.visible, true)
+  expect(look.mock.calls.length).toBe(hidden + 1)
+  await settle(200)
+  expect(look.mock.calls.length).toBeGreaterThan(hidden + 1)
+})
+
 /**
  * A browser runs what a listener queued before the next listener runs (a microtask checkpoint
  * after each callback of a dispatch it starts); jsdom runs it after the whole dispatch. Here each

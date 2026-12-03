@@ -440,11 +440,15 @@ export function openGridPage(
     lookAgain(changes, nowMs)
   }
 
-  /** The sessions' next change, a little after it: the panes' countdowns are put right then. */
+  /**
+   * The sessions' next change, a little after it: the panes' countdowns are put right then. Only
+   * while the screen shows: hidden (another screen in front, the app in the background) nothing
+   * waits, and grid.visible true looks again at once.
+   */
   function lookAgain(changes: ReadonlyArray<number | null>, nowMs: number) {
     if (lookTimer !== null) clearTimeout(lookTimer)
     lookTimer = null
-    if (disposed) return
+    if (disposed || !visible) return
     lookTimer = setTimeout(
       () => {
         lookTimer = null

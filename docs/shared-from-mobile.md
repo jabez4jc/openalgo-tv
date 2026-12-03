@@ -1119,6 +1119,7 @@ time native took it, and `FEED_OPEN` when the app's feed is live again (`feedOpe
 | `src/dom/chart/calendars.ts` | `2ac762a` | `src/dom/chart/calendars.ts` | Unchanged (`calendarOf`, the calendar in force, read at each tick). |
 | `src/core/realtime/tickStore.ts` | `2ac762a` | `src/core/realtime/tickStore.ts` | Unchanged (`ticksOf`: every priced put until the flush, at most 256). |
 | `src/core/realtime/tickStore.test.ts` | `2ac762a` | `src/core/realtime/tickStore.test.ts` | Unchanged. |
+| `src/core/realtime/useScreenActive.test.tsx` | `2ac762a` | `src/core/realtime/useScreenActive.test.tsx` | Unchanged. New on the TV: the shared `useScreenActive.ts` (above) drives the TV's `grid.visible`, the page's tab hidden and Android TV sleep. |
 | `src/core/realtime/protocol.ts` | `574752f` | `src/core/realtime/protocol.ts` | The phone's hunks, in the TV's modified copy: the frame's `last_trade_time`, `exchange_timestamp` and `timestamp`, `ltt` read as the other three (a number, a numeric string or an ISO string), the patch's `tickTime` (epoch ms, the first of those and `ltt`, openalgo-ws.ts:254-273) and `tradeQty` (`last_trade_quantity ?? ltq`), and `Quote` without them. The rest of the diff is the TV's earlier differences (no order stream; a closed market's zeros). |
 | `src/core/realtime/protocol.test.ts` | `574752f` | `src/core/realtime/protocol.test.ts` | The phone's three new cases (the tick times, the traded quantity, an ISO `ltt`), in the TV's modified copy. |
 | `src/dom/gateway/wsEmulation.ts` | `2ac762a` | `src/dom/gateway/wsEmulation.ts` | The phone's hunks (`everyTick` with an untimed tick at the time native took it, `feedOpen`, `tickData`, `watchFeed`), in the TV's modified copy (no order stream, so its bridge import has no `Inst`, and no `MAX_TOOL_SYMBOLS`). |
@@ -1131,14 +1132,15 @@ Written for the TV (not a copy):
 - `src/dom/chart/grid.ts`: one page socket for every pane (`createLiveSocket`), each pane's live candles attached with
   its load watch and disposed with it; `applyLive` gives each pane `setLive` and `setVisible` (shown: the chart screen
   showing and no other pane maximized). The session poll gate of task 7b is gone (a pane polls every 30 s while shown,
-  in session or not, as the web; its cause, a pre-open candle, no longer forms because the builder has no bucket outside
-  the session); the countdowns and `lookAgain` stay. The `onVisibility` swallow is gone: each pane's candles keep its
-  data owner hidden while the pane is not shown, so the document's visibilitychange reaches every listener (each
-  widget's saves on hiding, its bottom bar's clock). `statusFrom` keeps its rules and adds one for the polls outside the
-  session: a refresh that fails while the market is closed is not a problem once one after the close answered for that
-  load (`sessionRanBetween`), so a TV left on overnight shows no Reload when the owner's server ends its broker session
-  at 03:00 IST. Its header maps the web's tab visibility, socket reopening and 4 s quote fallback to the TV's
-  `grid.visible` (Android TV sleep), `FEED_OPEN` and native's own polling.
+  in session or not, as the web; its cause, a pre-open candle, no longer forms because the builder has no bucket
+  outside the session); the countdowns and `lookAgain` stay, `lookAgain` armed only while the chart screen shows
+  (nothing waits in the background; shown again, the page looks at once). The `onVisibility` swallow is gone: each
+  pane's candles keep its data owner hidden while the pane is not shown, so the document's visibilitychange reaches
+  every listener (each widget's saves on hiding, its bottom bar's clock). `statusFrom` keeps its rules and adds one
+  for the polls outside the session: a refresh that fails while the market is closed is not a problem once one after
+  the close answered for that load (`sessionRanBetween`), so a TV left on overnight shows no Reload when the owner's
+  server ends its broker session at 03:00 IST. Its header maps the web's tab visibility, socket reopening and 4 s
+  quote fallback to the TV's `grid.visible` (Android TV sleep), `FEED_OPEN` and native's own polling.
 - `src/dom/chart/paneFeeds.ts`: history only. The live hold (`setLive`, `setAllLive`, `holding`), the session filter
   (`inSession`, `onLiveBar`) and `subscribeDepth` are gone; `firstLoadFrom` and `emptyReply` stay.
 - `src/dom/chart/sessions.ts`: `barInSession` is gone; `sessionRanBetween` is new.
@@ -1146,8 +1148,8 @@ Written for the TV (not a copy):
 - Tests: `grid.test.ts` (the page socket's subscriptions, FEED_OPEN, a pane maximized and restored, two panes on one
   instrument, two panes on one symbol at two exchanges, a pre-open tick, the forming bar after a poll, a study after a
   repair, a failed refresh after the close with and without an answer since the close, the document's visibilitychange
-  heard while the chart screen is hidden), `paneFeeds.test.ts`, `sessions.test.ts`, `chart.test.ts` (`feeds`) and
-  `gateway.test.ts`.
+  heard while the chart screen is hidden, no look at the sessions armed while it is hidden), `paneFeeds.test.ts`,
+  `sessions.test.ts`, `chart.test.ts` (`feeds`) and `gateway.test.ts`.
 
 The phone needs none of the TV-only changes above (it has one chart, no `paneFeeds.ts` and no session gate). Every
 copied file is the phone's; a later change to one of them goes back to the phone first.
