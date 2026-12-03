@@ -17,6 +17,7 @@ import { createDomClient } from '~/dom/web/client'
 import { guardLinks } from '~/dom/web/links'
 import { type GridPage, messageOf, openGridPage } from './grid'
 import { DOM_BUNDLE } from './marker'
+import { LINE_FIT_CSS } from './statusFit'
 
 // The grid fills the WebView; the remote, not a pointer, drives it, through native.
 const ROOT_STYLE: CSSProperties = {
@@ -103,9 +104,11 @@ export default function GridDom({
     pageRef.current?.setScheme(scheme)
   }, [scheme])
 
+  // Beside the quiet widget, each pane's info line leaves out whole items rather than cut a number
+  // (task 9c): LINE_FIT_CSS hides what the page marked left out (statusFit.ts).
   return (
     <>
-      <style>{QUIET_WIDGET}</style>
+      <style>{`${QUIET_WIDGET}\n${LINE_FIT_CSS}`}</style>
       <div ref={rootRef} style={ROOT_STYLE} />
     </>
   )

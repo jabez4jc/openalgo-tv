@@ -50,6 +50,20 @@ export type ChartSyncEndpoints = {
 }
 
 /**
+ * The web watchlists' device route (OpenAlgo 2.0.3.9, TV design 8). Discovery's `watchlists` block
+ * counts only when its URL is the profile's origin plus exactly this path; otherwise the web's lists
+ * are off for that server and device sign-in is unaffected.
+ */
+export const WATCHLIST_PATHS = { lists: '/watchlist/api/device/lists' } as const
+
+/** Discovery's `watchlists` block once validated (TV design 8). Not secret. */
+export type WatchlistsEndpoints = {
+  /** The block's own `version` (a positive integer); the reply's version is checked per read. */
+  version: number
+  lists: string
+}
+
+/**
  * Every scope the app knows, in this order: what a server may offer (scopes_supported) or grant
  * (a token's `scope`). The TV asks for TV_SCOPES only.
  */
@@ -97,6 +111,12 @@ export type DeviceEndpoints = {
    * chart sync, or when a URL is not the origin plus its CHART_SYNC_PATHS path.
    */
   chartSync?: ChartSyncEndpoints | null
+  /**
+   * Discovery's `watchlists` block (OpenAlgo 2.0.3.9, TV design 8): absent on an older server, null
+   * when its URL is not the origin plus WATCHLIST_PATHS.lists or its version is not a positive
+   * integer.
+   */
+  watchlists?: WatchlistsEndpoints | null
 }
 
 /**

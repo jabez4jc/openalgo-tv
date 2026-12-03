@@ -3,6 +3,7 @@
 // by the test. The page itself is played by the test too (the DOM host is mocked, as on the phone):
 // it loads, gets its grid.init, says ready, asks for history and search, and opens its socket.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native'
+import type { ComponentProps } from 'react'
 import { AppState, type AppStateStatus, BackHandler, TVEventHandler } from 'react-native'
 import {
   type ChartSync,
@@ -44,7 +45,8 @@ import {
 import { DEFAULT_CALENDARS, DEFAULT_TIMINGS, IST_OFFSET_MS } from '~/market/chart/calendar'
 import { FALLBACK_INTERVALS } from '~/market/chart/intervals'
 import { buildTheme } from '~/ui/theme'
-import { type as size, tokens } from '~/ui/tokens'
+import { focus as focusRing, type as size, tokens } from '~/ui/tokens'
+import { FOCUS_ASK_BOUND_MS, FOCUS_ASK_EVERY_MS } from '~/ui/tv/focusAsk'
 import fixture from '../../../test/fixtures/chartSync/state-reply.json'
 import grid8 from '../../../test/fixtures/chartSync/state-reply-grid8.json'
 import { expectLog, keepExpectedLogs } from '../../../test/helpers/consoleLogs'
@@ -60,10 +62,23 @@ import { AUTH_OK } from '../../../test/helpers/fakeSocket'
 import { memoryKV } from '../../../test/helpers/memoryKV'
 import { DEVICE_NAME, endpointsFor, ORIGIN, seedSignedIn } from '../../../test/helpers/signedIn'
 import { flexRow, textWidth } from '../../../test/helpers/textWidth'
-import { ChartScreen, MENU_CLOSE_WAIT_MS } from './ChartScreen'
-import { GONE_COPY, gridHint, HINT_COPY, PANE_HINT, TIMEOUT_COPY, TOOL_COPY } from './copy'
+import { optionChainHref, watchlistHref } from './away'
+import { ChartScreen, MENU_CLOSE_WAIT_MS, SEARCH_OPEN_GUARD_MS } from './ChartScreen'
+import {
+  CHART_COPY,
+  GONE_COPY,
+  gridHint,
+  HINT_COPY,
+  PANE_HINT,
+  paneHint,
+  TIMEOUT_COPY,
+  TOOL_COPY,
+  TOOL_HINT,
+  toolHint,
+} from './copy'
 import { useGridStore } from './gridStore'
 import { PANE_NOTICE_HEIGHT } from './PaneNotice'
+import { pickForChart } from './pick'
 import { TV_DESK_NAME } from './tvDesk'
 import { KEEP_AWAKE_TAG } from './useChartKeepAwake'
 import {
@@ -153,6 +168,19 @@ jest.mock('~/ui/tv/nativeTag', () => ({
       mockTags.ids.set(tag, String(v.props?.testID))
     }
     return tag
+  },
+}))
+
+/**
+ * The views asked for the focus with react-native-tvos's requestTVFocus (task 9b), by the testID
+ * each had when it was asked, in order: the test renderer's views have no such call.
+ */
+const mockAsks: string[] = []
+jest.mock('~/ui/tv/requestTVFocus', () => ({
+  requestTVFocus: (view: unknown) => {
+    if (view === null || view === undefined) return false
+    mockAsks.push(String((view as { props?: { testID?: string } }).props?.testID))
+    return true
   },
 }))
 
@@ -376,6 +404,7 @@ beforeEach(() => {
   chartSync = null
   mockAwake.on.clear()
   mockAwake.calls = []
+  mockAsks.length = 0
   delivered = []
   everything = []
   keepExpectedLogs(HARNESS_LOGS)
@@ -1444,7 +1473,10 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
   const hint = () => text('chart-hint')
   const overlayIds = () =>
     screen.queryAllByTestId(/^pane-overlay-/).map((n) => String(n.props.testID))
+  /** The chart tools, which act on the chart (ruling M2-R17). */
   const TOOLS = ['chart-tool-zoom-in', 'chart-tool-zoom-out', 'chart-tool-reset', 'chart-tool-grid']
+  /** The whole bottom row: the screens it opens at its left (ruling M3-R1), then the tools. */
+  const ROW = ['tool-watchlist', 'tool-optionchain', ...TOOLS]
   /** The view a control names as its native Up (Android's nextFocusUp), by its testID. */
   const upOf = (id: string) =>
     mockTags.ids.get(screen.getByTestId(id).props.nextFocusUp as number) ?? null
@@ -1544,7 +1576,8 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     // a top-row pane of 2 x 2 (task 9a: the hint is true for the pane's place)
     expect(hint()).toBe(gridHint({ top: true, bottom: false }))
     expect(gridHint({ top: true, bottom: false })).toBe('OK: open chart · Down: move · Up: top bar')
-    expect(HINT_COPY.grid).toBe('OK: open chart · Down: chart tools · Up: top bar')
+    // Down from a bottom-row pane lands on Watchlist, the row's first button (from task 5's review)
+    expect(HINT_COPY.grid).toBe('OK: open chart · Down: watchlist and tools · Up: top bar')
     await focusPane('p1')
     const overlay = screen.getByTestId('pane-overlay-p1')
     await press('pane-overlay-p1')
@@ -1573,9 +1606,8 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     // nothing else in the chart takes the focus while the pane has it
     expect(overlayIds()).toEqual([])
     expect(hint()).toBe(PANE_HINT)
-    expect(PANE_HINT).toBe(
-      'Left and Right scroll, Up and Down zoom, Select for the menu, Back to leave',
-    )
+    // the app's own form, as every other hint (from the owner's TV, 2026-12-02 02:36 IST)
+    expect(PANE_HINT).toBe('OK: menu · Left/Right: scroll · Up/Down: zoom · Back: grid')
     // entering asks the page for nothing
     expect(commands()).toEqual([{ op: 'focus', pane: 'p1' }])
   })
@@ -1670,6 +1702,93 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     expect(commands().at(-1)).toEqual({ op: 'maximize', pane: null })
   })
 
+  test("a full-screen pane's hints say what Back does there: inside it Back is done and the pane stays full screen, then Back brings all panes back, each Back as the hint says (task 9d, from the owner's TV)", async () => {
+    await readyOnFour('p0')
+    await focusPane('p2')
+    // not full screen: the owner's words (ruling M2-R17)
+    expect(hint()).toBe(gridHint({ top: false, bottom: true }))
+    await press('pane-overlay-p2')
+    expect(hint()).toBe(PANE_HINT)
+    // the owner's way on the TV: the pane menu's Full screen, from inside the pane
+    await press('pane-entered-p2')
+    await press('pane-menu-fullscreen')
+    expect(commands().at(-1)).toEqual({ op: 'maximize', pane: 'p2' })
+    await event({
+      name: 'layout',
+      cells: [{ id: 'p2', x: 0, y: 0, w: 1728, h: 884 }],
+      maximized: 'p2',
+      viewport: VIEWPORT,
+    })
+    await pass(MENU_CLOSE_WAIT_MS)
+    await fireEvent(screen.getByTestId('pane-entered-p2'), 'focus')
+    await settle()
+    expect(screen.queryByTestId('pane-menu')).toBeNull()
+    // inside the full-screen pane: Back is done there, never "grid"
+    expect(hint()).toBe(paneHint({ full: true }))
+    expect(hint()).toBe('OK: menu · Left/Right: scroll · Up/Down: zoom · Back: done')
+    // Back: out of the pane, which stays full screen (no restore asked), the focus on its overlay
+    const n = commands().length
+    expect(await pressBack()).toBe(true)
+    expect(commands()).toHaveLength(n)
+    expect(screen.queryByTestId('pane-entered-p2')).toBeNull()
+    expect(overlayIds()).toEqual(['pane-overlay-p2'])
+    // the full-screen pane's own hint names Back, the way to the other panes
+    expect(hint()).toBe(gridHint({ top: true, bottom: true, full: true }))
+    expect(hint()).toBe(
+      'OK: open chart · Down: watchlist and tools · Up: top bar · Back: all panes',
+    )
+    // Back: all the panes again, as the hint said, and the app stays
+    expect(await pressBack()).toBe(true)
+    expect(commands().at(-1)).toEqual({ op: 'maximize', pane: null })
+    await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
+    expect(overlayIds()).toEqual([
+      'pane-overlay-p0',
+      'pane-overlay-p1',
+      'pane-overlay-p2',
+      'pane-overlay-p3',
+    ])
+    expect(hint()).toBe(gridHint({ top: false, bottom: true }))
+    // inside it again, not full screen: the owner's words again
+    await press('pane-overlay-p2')
+    expect(hint()).toBe(PANE_HINT)
+    // full screen by Play/Pause from the grid: the same two hints
+    expect(await pressBack()).toBe(true)
+    await tv('playPause')
+    expect(commands().at(-1)).toEqual({ op: 'maximize', pane: 'p2' })
+    await event({
+      name: 'layout',
+      cells: [{ id: 'p2', x: 0, y: 0, w: 1728, h: 884 }],
+      maximized: 'p2',
+      viewport: VIEWPORT,
+    })
+    expect(hint()).toBe(gridHint({ top: true, bottom: true, full: true }))
+    await press('pane-overlay-p2')
+    expect(hint()).toBe(paneHint({ full: true }))
+  })
+
+  test('a grid of one has no full screen: its hints keep their words, inside the pane and out (task 9d)', async () => {
+    await setup()
+    await open()
+    await load()
+    await ready()
+    await hostLaidOut()
+    const ONE = [{ id: 'p0', x: 0, y: 0, w: 1728, h: 884 }]
+    await event({ name: 'layout', cells: ONE, maximized: null, viewport: VIEWPORT })
+    await focusPane('p0')
+    expect(hint()).toBe(HINT_COPY.grid)
+    await press('pane-overlay-p0')
+    expect(hint()).toBe(PANE_HINT)
+    // Play/Pause asks; the page answers a grid of one with no full screen, so nothing changes
+    await tv('playPause')
+    expect(hint()).toBe(PANE_HINT)
+    // even a page's word that its one pane is maximized: there is no other pane to bring back
+    await event({ name: 'layout', cells: ONE, maximized: 'p0', viewport: VIEWPORT })
+    expect(useGridStore.getState().maximized).toBe('p0')
+    expect(hint()).toBe(PANE_HINT)
+    expect(await pressBack()).toBe(true)
+    expect(hint()).toBe(HINT_COPY.grid)
+  })
+
   test('Menu in the grid takes the focus to the top bar; Back there returns it to the pane', async () => {
     await readyOnFour('p0')
     await focusPane('p3')
@@ -1679,7 +1798,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     expect(screen.getByTestId('top-layout')).not.toBe(layout)
     expect(screen.getByTestId('top-layout').props.hasTVPreferredFocus).toBe(true)
     await fireEvent(screen.getByTestId('top-layout'), 'focus')
-    expect(hint()).toBe(HINT_COPY.topBar)
+    expect(hint()).toBe(HINT_COPY.topBarOpen)
     const overlay = screen.getByTestId('pane-overlay-p3')
     expect(await pressBack()).toBe(true)
     // the overlays are made again, and p3's, the active pane's, takes the focus
@@ -1707,20 +1826,22 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     expect(commands()).toHaveLength(n)
   })
 
-  test('the chart tools sit under the chart, one row in order, and act on the active pane', async () => {
+  test('the chart tools sit under the chart, one row in order after Watchlist and Option chain, and act on the active pane', async () => {
     await readyOnFour('p0')
-    const tools = [
-      'chart-tool-zoom-in',
-      'chart-tool-zoom-out',
-      'chart-tool-reset',
-      'chart-tool-grid',
-    ]
-    expect(tools.map(text)).toEqual(['Zoom in', 'Zoom out', 'Reset view', 'Grid lines: On'])
+    const tools = TOOLS.slice(0, 3)
+    // Watchlist and Option chain at the row's left, before the tools (ruling M3-R1)
+    expect(ROW.map(text)).toEqual([
+      'Watchlist',
+      'Option chain',
+      'Zoom in',
+      'Zoom out',
+      'Reset view',
+      'Grid lines: On',
+    ])
+    expect(CHART_COPY.watchlist).toBe('Watchlist')
     expect(TOOL_COPY.gridLines(false)).toBe('Grid lines: Off')
     const row = screen.getByTestId('chart-toolbar')
-    expect(row.children.map((c) => (c as { props: { testID?: string } }).props.testID)).toEqual(
-      tools,
-    )
+    expect(row.children.map((c) => (c as { props: { testID?: string } }).props.testID)).toEqual(ROW)
     // the screen's order: the top bar, the chart, the tools, the hint line
     expect(
       screen
@@ -1729,7 +1850,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     ).toEqual(['chart-top-bar', 'chart-area', 'chart-toolbar', 'chart-hint'])
 
     await focusPane('p2')
-    for (const id of tools.slice(0, 3)) await press(id)
+    for (const id of tools) await press(id)
     expect(commands().slice(1)).toEqual([
       { op: 'zoom', pane: 'p2', dir: 1 },
       { op: 'zoom', pane: 'p2', dir: -1 },
@@ -1743,10 +1864,11 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     ) as Record<string, unknown>
     expect(style).toMatchObject({ borderWidth: 3, borderColor: tokens.dark.primary })
     expect(hint()).toBe(HINT_COPY.toolbar)
-    expect(HINT_COPY.toolbar).toBe('OK: apply · Up: back to the chart')
+    // Left and Right move along the row: every hint in it says so (Milestone 3, task 5)
+    expect(HINT_COPY.toolbar).toBe('OK: apply · Left/Right: move · Up: back to the chart')
   })
 
-  test('before the chart is ready the tools do nothing', async () => {
+  test('before the chart is ready the tools do nothing; Watchlist works all the time', async () => {
     await setup()
     await open()
     await load()
@@ -1754,13 +1876,35 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     await press('chart-tool-grid')
     expect(commands()).toEqual([])
     expect(text('chart-tool-grid')).toBe('Grid lines: On')
+    // a screen of its own, as Layout and Settings are: never dimmed, never passed by
+    expect(screen.getByTestId('tool-watchlist').props.focusable).not.toBe(false)
+    await press('tool-watchlist')
+    expect(mockRouter.push).toHaveBeenCalledWith('/watchlist')
   })
 
-  test("the tools' D-pad path: Down from a bottom-row pane reaches Zoom in, Up returns to the same pane, nothing traps", async () => {
+  test("the tools' D-pad path: Down from a bottom-row pane reaches Watchlist, Up returns to the same pane, nothing traps", async () => {
+    // the module the toolbar reads the guide from (an import's namespace is a copy of its getters)
+    const rn = require('react-native') as typeof import('react-native')
+    const Guide = rn.TVFocusGuideView
+    const seen: unknown[][] = []
+    const spy = (p: ComponentProps<typeof Guide>) => {
+      if (p.testID === 'chart-toolbar') seen.push([...(p.destinations ?? [])])
+      return <Guide {...p} />
+    }
+    // react-native exports it through a getter; typed here as a plain value so the getter can be spied
+    type Getter = { TVFocusGuideView: { component: typeof spy } }
+    jest
+      .spyOn(rn as unknown as Getter, 'TVFocusGuideView', 'get')
+      .mockReturnValue(spy as unknown as Getter['TVFocusGuideView'])
+    /** The guide's destinations by testID (each is the view a button's ref holds). */
+    const named = () =>
+      (seen.at(-1) ?? []).map((d) => String((d as { props?: { testID?: unknown } }).props?.testID))
     await readyOnFour('p0')
     await focusPane('p3')
-    // the tools are one guide across the chart's width: on the TV its destination is Zoom in,
-    // whichever bottom-row pane Down comes from, and the focus stays in its row
+    // the row is one guide across the chart's width: on the TV its destination is Watchlist, the
+    // row's first and most used button (design 5.0: the most used first), whichever bottom-row
+    // pane Down comes from, and the focus stays in its row
+    expect(named()).toEqual(['tool-watchlist'])
     const row = screen.getByTestId('chart-toolbar')
     expect(row.props).toMatchObject({
       trapFocusDown: true,
@@ -1779,7 +1923,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     expect(hint()).toBe(HINT_COPY.toolbar)
     // Up: every tool names p3's overlay, which it came from, as its native Up, so the focus engine
     // takes it there; the remote leaves the overlays as they are
-    expect(TOOLS.map(upOf)).toEqual(TOOLS.map(() => 'pane-overlay-p3'))
+    expect(ROW.map(upOf)).toEqual(ROW.map(() => 'pane-overlay-p3'))
     const overlay = screen.getByTestId('pane-overlay-p3')
     await tv('up')
     expect(screen.getByTestId('pane-overlay-p3')).toBe(overlay)
@@ -1865,34 +2009,34 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       maximized: null,
       viewport: VIEWPORT,
     })
-    expect(TOOLS.map(upOf)).toEqual(TOOLS.map(() => 'pane-overlay-p0'))
+    expect(ROW.map(upOf)).toEqual(ROW.map(() => 'pane-overlay-p0'))
     await focusPane('p0')
     await fireEvent(screen.getByTestId('chart-tool-reset'), 'focus')
-    expect(hint()).toBe('OK: apply · Up: back to the chart')
-    expect(TOOLS.map(upOf)).toEqual(TOOLS.map(() => 'pane-overlay-p0'))
+    expect(hint()).toBe('OK: apply · Left/Right: move · Up: back to the chart')
+    expect(ROW.map(upOf)).toEqual(ROW.map(() => 'pane-overlay-p0'))
     expect(screen.getByTestId('chart-toolbar').props.trapFocusUp).toBeFalsy()
     // Back makes the overlay again: the tools name the new view
     const old = screen.getByTestId('chart-tool-reset').props.nextFocusUp
     expect(await pressBack()).toBe(true)
     expect(screen.getByTestId('chart-tool-reset').props.nextFocusUp).not.toBe(old)
-    expect(TOOLS.map(upOf)).toEqual(TOOLS.map(() => 'pane-overlay-p0'))
+    expect(ROW.map(upOf)).toEqual(ROW.map(() => 'pane-overlay-p0'))
   })
 
   test('Up from the chart tools in 2 x 2 returns to the pane it came from, even before the page has made it active (fix round 1)', async () => {
     await readyOnFour('p0')
-    expect(TOOLS.map(upOf)).toEqual(TOOLS.map(() => 'pane-overlay-p0'))
+    expect(ROW.map(upOf)).toEqual(ROW.map(() => 'pane-overlay-p0'))
     await focusPane('p3')
-    expect(TOOLS.map(upOf)).toEqual(TOOLS.map(() => 'pane-overlay-p3'))
+    expect(ROW.map(upOf)).toEqual(ROW.map(() => 'pane-overlay-p3'))
     await fireEvent(screen.getByTestId('pane-overlay-p2'), 'focus')
     await settle()
-    expect(TOOLS.map(upOf)).toEqual(TOOLS.map(() => 'pane-overlay-p2'))
+    expect(ROW.map(upOf)).toEqual(ROW.map(() => 'pane-overlay-p2'))
   })
 
   test('the tools and the top bar look pressable at rest: a rounded pill with a soft fill and edge; focused, the large ring (fix round 1)', async () => {
     await readyOnFour('p0')
     const look = (id: string) =>
       Object.assign({}, ...[screen.getByTestId(id).props.style].flat(9)) as Record<string, unknown>
-    for (const id of [...TOOLS, 'top-layout', 'top-settings']) {
+    for (const id of [...ROW, 'top-layout', 'top-settings']) {
       expect([id, look(id)]).toEqual([
         id,
         expect.objectContaining({
@@ -1903,7 +2047,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
         }),
       ])
     }
-    for (const id of ['chart-tool-grid', 'top-settings']) {
+    for (const id of ['tool-watchlist', 'chart-tool-grid', 'top-settings']) {
       await fireEvent(screen.getByTestId(id), 'focus')
       expect(look(id)).toMatchObject({
         borderRadius: 999,
@@ -1953,7 +2097,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     await event({ name: 'active', id: 'p1' })
     expect(noneTurnedOn(before, preferredFlags())).toEqual([])
     expect(screen.getByTestId('top-layout').props.hasTVPreferredFocus).toBe(true)
-    expect(hint()).toBe(HINT_COPY.topBar)
+    expect(hint()).toBe(HINT_COPY.topBarOpen)
 
     // Up, Up quickly from p2 to the top bar (through p0), and then the late answer
     await fireEvent(screen.getByTestId('top-layout'), 'blur')
@@ -1963,7 +2107,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     before = preferredFlags()
     await event({ name: 'active', id: 'p0' })
     expect(noneTurnedOn(before, preferredFlags())).toEqual([])
-    expect(hint()).toBe(HINT_COPY.topBar)
+    expect(hint()).toBe(HINT_COPY.topBarOpen)
   })
 
   /** The whole chart's overlay, which holds the first focus until the panes' overlays are made. */
@@ -1992,7 +2136,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     await ready({ ...READY, panes: FOUR, active: 'p1' })
     await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
     expect(preferredFlags()).toEqual({ p0: false, p1: true, p2: false, p3: false })
-    expect(TOOLS.map(upOf)).toEqual(TOOLS.map(() => 'pane-overlay-p1'))
+    expect(ROW.map(upOf)).toEqual(ROW.map(() => 'pane-overlay-p1'))
     expect(hint()).toBe(gridHint({ top: true, bottom: false }))
     // Up to the top bar and Back: the overlays made again, the active pane's preferred
     await fireEvent(screen.getByTestId('top-settings'), 'focus')
@@ -2042,7 +2186,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
     expect(preferredFlags()).toEqual({ p0: false, p1: false, p2: false, p3: false })
     await ready({ ...READY, panes: FOUR, active: 'p1' })
     expect(preferredFlags()).toEqual({ p0: false, p1: false, p2: false, p3: false })
-    expect(hint()).toBe(HINT_COPY.topBar)
+    expect(hint()).toBe(HINT_COPY.topBarOpen)
     // Back from the top bar: the overlays made again, the active pane's takes the focus
     expect(await pressBack()).toBe(true)
     expect(preferredFlags()).toEqual({ p0: false, p1: true, p2: false, p3: false })
@@ -2220,8 +2364,10 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       }
       // what each one is, in plain words, until the chart says
       expect(VALUES.map(text)).toEqual(['Symbol', 'Interval', 'Chart type', 'Indicators'])
-      // Layout and Settings work while the chart loads
-      for (const id of ['top-layout', 'top-settings']) expect(off(id)).toEqual([id, false])
+      // Layout and Settings work while the chart loads, and so does Watchlist (Milestone 3, task 5)
+      for (const id of ['top-layout', 'top-settings', 'tool-watchlist']) {
+        expect(off(id)).toEqual([id, false])
+      }
       await press('topbar-interval')
       expect(screen.queryByTestId('pane-menu')).toBeNull()
       await ready()
@@ -2653,7 +2799,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       expect(HINT_COPY.cover).toBe('The chart is loading · Up: top bar')
       await fireEvent(screen.getByTestId('pane-overlay'), 'blur')
       await fireEvent(screen.getByTestId('top-settings'), 'focus')
-      expect(hint()).toBe(HINT_COPY.topBar)
+      expect(hint()).toBe(HINT_COPY.topBarOpen)
       // back on the cover: the remote knows it (task 8 left it in the top bar)
       await fireEvent(screen.getByTestId('top-settings'), 'blur')
       await fireEvent(screen.getByTestId('pane-overlay'), 'focus')
@@ -2664,7 +2810,7 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       await focusPane('p0')
       expect(hint()).toBe('OK: open chart · Down: move · Up: top bar')
       await focusPane('p3')
-      expect(hint()).toBe('OK: open chart · Down: chart tools · Up: move')
+      expect(hint()).toBe('OK: open chart · Down: watchlist and tools · Up: move')
       expect(gridHint({ top: false, bottom: false })).toBe('OK: open chart · Up/Down: move')
       await tv('playPause')
       await event({
@@ -2673,7 +2819,8 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
         maximized: 'p3',
         viewport: VIEWPORT,
       })
-      expect(hint()).toBe(HINT_COPY.grid)
+      // the maximized pane names Back, which brings the other panes back (task 9d)
+      expect(hint()).toBe(gridHint({ top: true, bottom: true, full: true }))
       await event({ name: 'pane', pane: { ...four(3), status: 'error', message: 'x' } })
       await fireEvent(screen.getByTestId('pane-notice-reload'), 'focus')
       expect(hint()).toBe(HINT_COPY.reload)
@@ -2759,6 +2906,8 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       await press('topbar-symbol')
       expect(mockRouter.push).toHaveBeenLastCalledWith('/search?pane=p2')
       const n = commands().length
+      const asked = mockAsks.length
+      const overlay = screen.getByTestId('pane-overlay-p2')
       await searched({ inst: RELIANCE, pane: 'p2' })
       expect(commands().slice(n)).toEqual([{ op: 'symbol', pane: 'p2', inst: RELIANCE }])
       expect(useGridStore.getState().pick).toBeNull()
@@ -2766,14 +2915,16 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       expect(chartSync.tvChanges).toBe(0)
       await event({ name: 'pane', pane: { ...four(2), ...RELIANCE, status: 'loading' } })
       expect(chartSync.tvChanges).toBe(1)
-      // the four overlays stay, and the focus goes to that pane, in the grid, never nowhere
+      // the four overlays stay, and the focus is asked for that pane's, as it is (task 9b: never
+      // made again), in the grid, never nowhere; not the top bar's symbol it left from
       expect(overlayIds()).toEqual([
         'pane-overlay-p0',
         'pane-overlay-p1',
         'pane-overlay-p2',
         'pane-overlay-p3',
       ])
-      expect(screen.getByTestId('pane-overlay-p2').props.hasTVPreferredFocus).toBe(true)
+      expect(screen.getByTestId('pane-overlay-p2')).toBe(overlay)
+      expect(new Set(mockAsks.slice(asked))).toEqual(new Set(['pane-overlay-p2']))
       await arrive('pane-overlay-p2')
       expect(hint()).toBe(gridHint({ top: false, bottom: true }))
       // Back in the grid with nothing maximized is the app's: no restore to ask for
@@ -2807,9 +2958,13 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       await arrive('topbar-symbol')
       await press('topbar-symbol')
       const button = screen.getByTestId('topbar-symbol')
+      let asked = mockAsks.length
       await searched(null)
-      expect(screen.getByTestId('topbar-symbol')).not.toBe(button)
-      expect(screen.getByTestId('topbar-symbol').props.hasTVPreferredFocus).toBe(true)
+      // asked for the focus as it is, never made again (task 9b, from the owner's TV)
+      expect(screen.getByTestId('topbar-symbol')).toBe(button)
+      expect(mockAsks.slice(asked)).toEqual(['topbar-symbol'])
+      // the hint names no place until the focus is reported
+      expect(hint()).toBe(HINT_COPY.none)
       await arrive('topbar-symbol')
       expect(hint()).toBe(HINT_COPY.topBar)
       // from the pane menu, opened inside p1
@@ -2821,10 +2976,14 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       expect(mockRouter.push).toHaveBeenLastCalledWith('/search?pane=p1')
       await pass(MENU_CLOSE_WAIT_MS)
       const inside = screen.getByTestId('pane-entered-p1')
+      asked = mockAsks.length
       await searched(null)
       expect(screen.queryByTestId('pane-menu')).toBeNull()
-      expect(screen.getByTestId('pane-entered-p1')).not.toBe(inside)
-      expect(screen.getByTestId('pane-entered-p1').props.hasTVPreferredFocus).toBe(true)
+      // the pane it was opened inside, asked as it is: still entered, never made again
+      expect(screen.getByTestId('pane-entered-p1')).toBe(inside)
+      expect(mockAsks.slice(asked)).toEqual(['pane-entered-p1'])
+      expect(hint()).toBe(HINT_COPY.none)
+      await arrive('pane-entered-p1')
       expect(hint()).toBe(PANE_HINT)
     })
 
@@ -2891,12 +3050,12 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
      * its style says and never goes below its padding and ring; the row is the 960 dp screen inside
      * the safe area, less the gaps and the spacer at its least.
      */
-    function topBarLaidOut() {
+    function topBarLaidOut(wider = 1) {
       const boxes = BAR.map((id) => {
         const s = look(id)
         const edge = 2 * Number(s.paddingHorizontal) + 2 * Number(s.borderWidth)
         return {
-          basis: textWidth(text(id), size.body) + edge,
+          basis: wider * textWidth(text(id), size.body) + edge,
           shrink: Number(s.flexShrink ?? 0),
           min: Math.max(Number(s.minWidth ?? 0), edge),
         }
@@ -2917,33 +3076,40 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       return { whole, used: widths.reduce((sum, w) => sum + w, 0), room }
     }
 
-    test('in a full row the symbol and Indicators keep their width: the chart type gives it up (C1, fix round 1; task 10, C5)', async () => {
+    // Task 9b, from the owner's TV (08ffe70): beside NATURALGAS 325 CE 23 Dec the chart type read
+    // "Can..." although Roboto said the row fits, so the TV's words are wider than the table's.
+    // The symbol gives way first, its words ending in an ellipsis; no other pill is ever cut.
+    test('in a full row the symbol gives up width first, its words ending in an ellipsis: the chart type, the interval, Indicators, Layout and Settings never shrink (task 9b, from the owner’s TV)', async () => {
       await readyOnFour('p0')
       await event({
         name: 'pane',
-        pane: { ...four(0), symbol: 'BANKNIFTY30DEC2656000CE', exchange: 'NFO' },
+        pane: { ...four(0), symbol: 'NATURALGAS23DEC26325CE', exchange: 'MCX' },
       })
-      expect(text('topbar-symbol')).toBe('BANKNIFTY 56000 CE 30 Dec')
+      expect(text('topbar-symbol')).toBe('NATURALGAS 325 CE 23 Dec')
       // React Native's flexShrink is 0 unless a style sets it: these keep their width
       for (const id of [
-        'topbar-symbol',
         'topbar-interval',
+        'topbar-charttype',
         'topbar-indicators',
         'top-layout',
         'top-settings',
       ]) {
         expect([id, look(id).flexShrink ?? 0]).toEqual([id, 0])
       }
-      expect(look('topbar-charttype')).toEqual(
-        expect.objectContaining({ flexShrink: 1, minWidth: 0 }),
-      )
+      expect(look('topbar-symbol')).toEqual(expect.objectContaining({ flexShrink: 1, minWidth: 0 }))
+      // its words end in an ellipsis on one line where it gives up width
+      const words = screen.getByText('NATURALGAS 325 CE 23 Dec')
+      expect(words.props.numberOfLines).toBe(1)
+      expect(words.props.ellipsizeMode ?? 'tail').toBe('tail')
     })
 
-    test('measured in Roboto on the 960 dp screen, the longest options and Indicators stay whole beside every chart type the library has, and Layout and Settings stay on the screen (C1, fix round 1; task 10, C5)', async () => {
+    test('measured in Roboto on the 960 dp screen, with the longest options the app can show beside every chart type the library has, every pill but the symbol stays whole and the row fits (C1; task 10, C5; task 9b)', async () => {
       await readyOnFour('p0', { catalog: { chartTypes: LIBRARY_CHART_TYPES, studies: [] } })
       const LONG = [
+        ['MIDCPNIFTY30DEC2613250PE', 'NFO', 'MIDCPNIFTY 13250 PE 30 Dec'],
+        ['NIFTYNXT5030DEC2672500CE', 'NFO', 'NIFTYNXT50 72500 CE 30 Dec'],
+        ['NATURALGAS23DEC26325CE', 'MCX', 'NATURALGAS 325 CE 23 Dec'],
         ['BANKNIFTY30DEC2656000CE', 'NFO', 'BANKNIFTY 56000 CE 30 Dec'],
-        ['NIFTYNXT5030DEC2670000PE', 'NFO', 'NIFTYNXT50 70000 PE 30 Dec'],
         ['BAJAJ-AUTO30DEC2610000CE', 'NFO', 'BAJAJ-AUTO 10000 CE 30 Dec'],
         ['NATURALGAS26DEC26325.5CE', 'MCX', 'NATURALGAS 325.5 CE 26 Dec'],
         // the widest any other symbol can be: 15 capital Ws and the ellipsis
@@ -2964,14 +3130,28 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
             symbol,
             t.id,
             expect.arrayContaining([
-              'topbar-symbol',
               'topbar-interval',
+              'topbar-charttype',
               'topbar-indicators',
               'top-layout',
               'top-settings',
             ]),
           ])
           expect([symbol, t.id, used <= room + 0.01]).toEqual([symbol, t.id, true])
+          // and words wider than Roboto's by a tenth (the TV's) still cut only the symbol
+          const wide = topBarLaidOut(1.1)
+          expect([symbol, t.id, wide.whole]).toEqual([
+            symbol,
+            t.id,
+            expect.arrayContaining([
+              'topbar-interval',
+              'topbar-charttype',
+              'topbar-indicators',
+              'top-layout',
+              'top-settings',
+            ]),
+          ])
+          expect([symbol, t.id, wide.used <= wide.room + 0.01]).toEqual([symbol, t.id, true])
         }
       }
       // a weekly NIFTY option at Candles and 15m: every word whole, nothing gives up width
@@ -3043,12 +3223,688 @@ describe('inside a pane, and the chart tools (task 8, rulings M2-R16 and M2-R17)
       await focusPane('p2')
       await press('topbar-symbol')
       const n = commands().length
+      const asked = mockAsks.length
       await searched({ inst: { exchange: 'NSE_INDEX', symbol: 'BANKNIFTY' }, pane: 'p2' })
       // the grid stays as it was (ruling M2-R22): nothing to post at all
       expect(commands().slice(n)).toEqual([])
-      expect(screen.getByTestId('pane-overlay-p2').props.hasTVPreferredFocus).toBe(true)
+      expect(mockAsks.slice(asked)).toEqual(['pane-overlay-p2'])
       await pass(10_000)
       expect(chartSync.tvChanges).toBe(0)
+    })
+  })
+
+  describe('the watchlist from the bottom row (Milestone 3, task 5; rulings M3-R1, M3-R2)', () => {
+    const look = (id: string) =>
+      Object.assign({}, ...[screen.getByTestId(id).props.style].flat(9)) as Record<string, unknown>
+    const arrive = async (id: string) => {
+      await fireEvent(screen.getByTestId(id), 'focus')
+      await settle()
+    }
+    const four = (i: number) => FOUR[i] as (typeof FOUR)[number]
+    const RELIANCE = { exchange: 'NSE', symbol: 'RELIANCE' }
+    /** The watchlist over the chart, which picks `inst` for the chart (or nothing) and goes back. */
+    async function watchlisted(inst: typeof RELIANCE | null) {
+      await setFocus(false)
+      if (inst !== null) await act(async () => pickForChart(inst))
+      await setFocus(true)
+    }
+
+    test('Watchlist opens /watchlist once on a quick double press, and again once back from it', async () => {
+      await readyOnFour('p0')
+      await focusPane('p2')
+      await arrive('tool-watchlist')
+      await fireEvent.press(screen.getByTestId('tool-watchlist'))
+      await fireEvent.press(screen.getByTestId('tool-watchlist'))
+      await settle()
+      expect(mockRouter.push).toHaveBeenCalledTimes(1)
+      expect(mockRouter.push).toHaveBeenLastCalledWith('/watchlist')
+      // the guard is the search's own (task 10, C6), for every screen the chart opens
+      expect(SEARCH_OPEN_GUARD_MS).toBe(1_000)
+      // back from it: the next press opens it again
+      await watchlisted(null)
+      await pass(SEARCH_OPEN_GUARD_MS)
+      await press('tool-watchlist')
+      expect(mockRouter.push).toHaveBeenCalledTimes(2)
+      // and the symbol search, opened after it, is guarded as before
+      await setFocus(false)
+      await setFocus(true)
+      await pass(SEARCH_OPEN_GUARD_MS)
+      await press('topbar-symbol')
+      await press('topbar-symbol')
+      expect(mockRouter.push).toHaveBeenCalledTimes(3)
+      expect(mockRouter.push).toHaveBeenLastCalledWith('/search?pane=p2')
+    })
+
+    test("Back from the watchlist with no pick gives the bottom row's Watchlist the focus", async () => {
+      await readyOnFour('p0')
+      await focusPane('p3')
+      await arrive('tool-watchlist')
+      await press('tool-watchlist')
+      const button = screen.getByTestId('tool-watchlist')
+      expect(button.props.hasTVPreferredFocus).toBeFalsy()
+      const n = commands().length
+      const before = new Set(preferredNow())
+      const asked = mockAsks.length
+      await watchlisted(null)
+      // asked for the focus as it is, never made again (task 9b: on the TV a view made again
+      // while the chart came back was lost, and so was the view Android would have put back)
+      expect(screen.getByTestId('tool-watchlist')).toBe(button)
+      expect(mockAsks.slice(asked)).toEqual(['tool-watchlist'])
+      // nothing is made preferred (on the TV each one would ask)
+      expect(preferredNow().filter((v) => !before.has(v))).toEqual([])
+      // the hint names no place until the focus is reported there
+      expect(hint()).toBe(HINT_COPY.none)
+      await arrive('tool-watchlist')
+      expect(hint()).toBe(TOOL_HINT.open)
+      // nothing was posted to the chart
+      expect(commands().slice(n)).toEqual([])
+      // Up from it still goes to the pane the focus came down from
+      expect(upOf('tool-watchlist')).toBe('pane-overlay-p3')
+    })
+
+    test('an old ask never takes the focus again: the row made again after a page that could not be shown (Reload) does not pull the focus to Watchlist', async () => {
+      await readyOnFour('p0')
+      await focusPane('p3')
+      await press('tool-watchlist')
+      const asked = mockAsks.length
+      await watchlisted(null)
+      expect(mockAsks.slice(asked)).toEqual(['tool-watchlist'])
+      await arrive('tool-watchlist')
+      // the renderer lost twice within a minute: the page cannot be shown, and the row goes
+      const rebuilt = expectLog(
+        'warn',
+        /\[chart\] the chart was closed to free memory: built again$/,
+      )
+      await act(async () => host().onGone())
+      await pass(20)
+      expect(rebuilt).toHaveLength(1)
+      await load()
+      await ready({ ...READY, panes: FOUR, active: 'p0' })
+      await act(async () => host().onGone())
+      await pass(20)
+      expect(screen.getByTestId('chart-failed')).toBeTruthy()
+      expect(screen.queryByTestId('chart-toolbar')).toBeNull()
+      // Reload: the chart loads again and the row is made again, with no button asking for the
+      // focus (on the TV a preferred button made now would take it from where the remote is)
+      await press('chart-reload')
+      expect(screen.getByTestId('chart-toolbar')).toBeTruthy()
+      expect(screen.getByTestId('tool-watchlist').props.hasTVPreferredFocus).toBeFalsy()
+      const quiet = mockAsks.length
+      await pass(FOCUS_ASK_BOUND_MS)
+      expect(mockAsks.slice(quiet)).toEqual([])
+      // a new ask after it is still heard
+      await press('tool-watchlist')
+      await watchlisted(null)
+      expect(mockAsks.slice(quiet)).toEqual(['tool-watchlist'])
+    })
+
+    test("a pick from the watchlist goes into the active pane: in 2 x 2 the grid stays as it was and that pane has the focus, and it is markTvChange'd once shown (ruling M3-R2, as M2-R22)", async () => {
+      chartSync = fakeChartSync({ epoch: 1 })
+      await readyOnFour('p0')
+      await focusPane('p2')
+      await arrive('tool-watchlist')
+      await press('tool-watchlist')
+      expect(mockRouter.push).toHaveBeenLastCalledWith('/watchlist')
+      const n = commands().length
+      const asked = mockAsks.length
+      await watchlisted(RELIANCE)
+      // into p2, the active pane; no maximize, no other command
+      expect(commands().slice(n)).toEqual([{ op: 'symbol', pane: 'p2', inst: RELIANCE }])
+      expect(useGridStore.getState().pick).toBeNull()
+      // the four overlays stay, and that pane is asked for the focus, in the grid: not the
+      // Watchlist button
+      expect(overlayIds()).toEqual([
+        'pane-overlay-p0',
+        'pane-overlay-p1',
+        'pane-overlay-p2',
+        'pane-overlay-p3',
+      ])
+      expect(mockAsks.slice(asked)).toEqual(['pane-overlay-p2'])
+      expect(screen.getByTestId('tool-watchlist').props.hasTVPreferredFocus).toBeFalsy()
+      // the hint waits for the focus: no grid hint before the pane has it
+      expect(hint()).toBe(HINT_COPY.none)
+      await arrive('pane-overlay-p2')
+      expect(hint()).toBe(gridHint({ top: false, bottom: true }))
+      // the TV's change once the page shows it, once
+      expect(chartSync.tvChanges).toBe(0)
+      await event({ name: 'pane', pane: { ...four(2), ...RELIANCE, status: 'loading' } })
+      expect(chartSync.tvChanges).toBe(1)
+      await event({ name: 'pane', pane: { ...four(2), ...RELIANCE, status: 'ready' } })
+      await pass(10_000)
+      expect(chartSync.tvChanges).toBe(1)
+      // nothing is maximized: Back in the grid is the app's
+      expect(useGridStore.getState().maximized).toBeNull()
+      expect(await pressBack()).toBe(false)
+      expect(commands().slice(n)).toEqual([{ op: 'symbol', pane: 'p2', inst: RELIANCE }])
+    })
+
+    test('a pick from the watchlist in 1 x 1 goes into the one pane, and nothing is maximized', async () => {
+      chartSync = fakeChartSync({ epoch: 1 })
+      await setup()
+      await open()
+      await load()
+      await ready()
+      await hostLaidOut()
+      await event({
+        name: 'layout',
+        cells: [{ id: 'p0', x: 0, y: 0, w: 1728, h: 884 }],
+        maximized: null,
+        viewport: VIEWPORT,
+      })
+      await press('tool-watchlist')
+      const n = commands().length
+      const asked = mockAsks.length
+      await watchlisted(RELIANCE)
+      expect(commands().slice(n)).toEqual([{ op: 'symbol', pane: 'p0', inst: RELIANCE }])
+      expect(mockAsks.slice(asked)).toEqual(['pane-overlay-p0'])
+      await event({ name: 'pane', pane: { ...PANE, ...RELIANCE, status: 'ready' } })
+      expect(chartSync.tvChanges).toBe(1)
+    })
+
+    test('with /watchlist in front, every pane is switched off and its live subscription released (design 6.3)', async () => {
+      const { s, svc } = await setup({}, { wsUrl: WS_URL })
+      s.ws.last().serverOpen()
+      s.ws.last().serverSend(AUTH_OK)
+      await pass(0)
+      /** The quotes the feed holds for the page now, by key. */
+      const held = new Map<string, number>()
+      const acquire = svc.realtime.acquire
+      jest.spyOn(svc.realtime, 'acquire').mockImplementation((r) => {
+        const k = `${r.exchange}:${r.symbol}`
+        held.set(k, (held.get(k) ?? 0) + 1)
+        const release = acquire(r)
+        return () => {
+          const left = (held.get(k) ?? 1) - 1
+          if (left === 0) held.delete(k)
+          else held.set(k, left)
+          release()
+        }
+      })
+      await open()
+      await load()
+      await sock(1, { op: 'open', url: DOM_WS_URL })
+      await send(1, { action: 'authenticate', api_key: '__native__' })
+      await send(1, { action: 'subscribe', symbol: 'NIFTY', exchange: 'NSE_INDEX', mode: 1 })
+      await ready()
+      expect([...held.keys()]).toEqual(['NSE_INDEX:NIFTY'])
+
+      await press('tool-watchlist')
+      expect(mockRouter.push).toHaveBeenLastCalledWith('/watchlist')
+      await setFocus(false)
+      // every pane off: the page stops each pane's live feed and polls (grid.test.ts) ...
+      expect(pushes(GRID_TOPICS.visible)).toEqual([false])
+      // ... and lets its subscription go, which leaves the feed holding nothing for the chart
+      await send(1, { action: 'unsubscribe', symbol: 'NIFTY', exchange: 'NSE_INDEX', mode: 1 })
+      expect(held.size).toBe(0)
+      // native holds the page's requests back while the watchlist is in front
+      const history = request(7, '/api/v1/history', {
+        symbol: 'NIFTY',
+        exchange: 'NSE_INDEX',
+        interval: '5m',
+        start_date: '2026-11-24',
+        end_date: '2026-12-01',
+      })
+      await answered()
+      expect(history.reply).toBeNull()
+      // back from it: on again, redrawn, and the request answered
+      await setFocus(true)
+      await answered()
+      expect(pushes(GRID_TOPICS.visible)).toEqual([false, true])
+      expect(pushes(GRID_TOPICS.redraw)).toEqual([null])
+      expect(history.reply?.status).toBe(200)
+    })
+
+    test("hints: Watchlist says 'OK: open', the tools 'OK: apply', both with Left/Right; the top bar says 'OK: open' on Layout and Settings and 'OK: change' on the value buttons", async () => {
+      await readyOnFour('p0')
+      await focusPane('p2')
+      await arrive('tool-watchlist')
+      expect(hint()).toBe(TOOL_HINT.open)
+      expect(TOOL_HINT.open).toBe('OK: open · Left/Right: move · Up: back to the chart')
+      await arrive('chart-tool-zoom-out')
+      expect(hint()).toBe(HINT_COPY.toolbar)
+      expect(HINT_COPY.toolbar).toBe('OK: apply · Left/Right: move · Up: back to the chart')
+      await arrive('tool-watchlist')
+      expect(hint()).toBe(TOOL_HINT.open)
+      // the top bar (design 5.3): Layout and Settings open something, the value buttons change it
+      for (const id of ['top-layout', 'top-settings']) {
+        await arrive(id)
+        expect([id, hint()]).toEqual([id, HINT_COPY.topBarOpen])
+      }
+      expect(HINT_COPY.topBarOpen).toBe('OK: open · Left/Right: move · Down: chart')
+      for (const id of [
+        'topbar-symbol',
+        'topbar-interval',
+        'topbar-charttype',
+        'topbar-indicators',
+      ]) {
+        await arrive(id)
+        expect([id, hint()]).toEqual([id, HINT_COPY.topBar])
+      }
+      // and from the top bar back down to the row, its own again
+      await arrive('top-settings')
+      await arrive('tool-watchlist')
+      expect(hint()).toBe(TOOL_HINT.open)
+      await arrive('chart-tool-grid')
+      expect(hint()).toBe(HINT_COPY.toolbar)
+    })
+
+    test('measured in Roboto, the fullest bottom row fits in 864 dp: Watchlist, Option chain, Zoom in, Zoom out, Reset view and Grid lines: Off, with their padding, ring and the focus grow, and the row gaps (Review Focus 1)', async () => {
+      await readyOnFour('p0', { gridLines: false })
+      expect(text('chart-tool-grid')).toBe('Grid lines: Off')
+      /** A button's box: its words at the size its label is drawn at, its padding and its ring. */
+      const box = (id: string, words: string = text(id)) => {
+        const s = look(id)
+        // the native text view: its style is the one the TV draws with
+        const label = screen.getByTestId(id).queryAll((n) => n.type === 'Text')[0]
+        const fontSize = Number(
+          (Object.assign({}, ...[label?.props.style].flat(9)) as Record<string, unknown>).fontSize,
+        )
+        return {
+          fontSize,
+          width:
+            textWidth(words, fontSize) +
+            2 * Number(s.paddingHorizontal) +
+            2 * Number(s.borderWidth),
+        }
+      }
+      // the real buttons' size: the body text the top bar's pills have (no dense pills here)
+      for (const id of ROW) expect([id, box(id).fontSize]).toEqual([id, size.body])
+      expect(text('tool-optionchain')).toBe('Option chain')
+      const widths = ROW.map((id) => box(id).width)
+      expect(widths).toHaveLength(6)
+      const gap = Number(look('chart-toolbar').gap)
+      // the focused button grows to 1.05 (design 5.0): the widest one's grow is room the row keeps
+      const grow = Math.max(...widths) * (focusRing.scale - 1)
+      const used = widths.reduce((sum, w) => sum + w, 0) + (widths.length - 1) * gap + grow
+      const room = 960 - 2 * Number(look('screen').paddingHorizontal)
+      expect(room).toBe(864)
+      expect({ used: Math.ceil(used), fits: used <= room }).toEqual({
+        used: Math.ceil(used),
+        fits: true,
+      })
+    })
+  })
+
+  describe('the option chain from the bottom row, Settings, and the hints the row and the grid give (Milestone 3, task 8; rulings M3-R1, M3-R2)', () => {
+    const arrive = async (id: string) => {
+      await fireEvent(screen.getByTestId(id), 'focus')
+      await settle()
+    }
+    const CALL = { exchange: 'NFO', symbol: 'NIFTY02DEC2626000CE' }
+    /** The 2 x 2 with a weekly NIFTY call in p2. */
+    async function readyWithCall(active = 'p0') {
+      await setup()
+      await open()
+      await load()
+      const panes = FOUR.map((p) => (p.id === 'p2' ? { ...p, ...CALL } : p))
+      await ready({ ...READY, panes, active })
+      await hostLaidOut()
+      await event({ name: 'layout', cells: CELLS, maximized: null, viewport: VIEWPORT })
+    }
+    /** A screen over the chart, which picks `inst` for the chart (or nothing) and goes back. */
+    async function away(inst: { exchange: string; symbol: string } | null) {
+      await setFocus(false)
+      if (inst !== null) await act(async () => pickForChart(inst))
+      await setFocus(true)
+    }
+
+    test("Option chain opens /optionchain?exchange=NFO&symbol=NIFTY02DEC2626000CE for the active pane once on a double press (the 1,000 ms guard), and Back with no pick focuses the row's Option chain", async () => {
+      await readyWithCall('p0')
+      await focusPane('p2')
+      await arrive('tool-optionchain')
+      expect(text('tool-optionchain')).toBe(CHART_COPY.optionChain)
+      expect(CHART_COPY.optionChain).toBe('Option chain')
+      expect(hint()).toBe(TOOL_HINT.open)
+      await fireEvent.press(screen.getByTestId('tool-optionchain'))
+      await fireEvent.press(screen.getByTestId('tool-optionchain'))
+      await settle()
+      expect(mockRouter.push).toHaveBeenCalledTimes(1)
+      expect(mockRouter.push).toHaveBeenLastCalledWith(
+        '/optionchain?exchange=NFO&symbol=NIFTY02DEC2626000CE',
+      )
+      expect(optionChainHref(CALL)).toBe('/optionchain?exchange=NFO&symbol=NIFTY02DEC2626000CE')
+      // each part encoded; no pane: the default chain
+      expect(optionChainHref({ exchange: 'NSE', symbol: 'M&M' })).toBe(
+        '/optionchain?exchange=NSE&symbol=M%26M',
+      )
+      expect(optionChainHref(null)).toBe('/optionchain')
+      expect(watchlistHref).toBe('/watchlist')
+      // Back with no pick: Option chain asked for the focus as it is, and nothing else
+      const button = screen.getByTestId('tool-optionchain')
+      const before = new Set(preferredNow())
+      const n = commands().length
+      const asked = mockAsks.length
+      await away(null)
+      expect(screen.getByTestId('tool-optionchain')).toBe(button)
+      expect(mockAsks.slice(asked)).toEqual(['tool-optionchain'])
+      expect(preferredNow().filter((v) => !before.has(v))).toEqual([])
+      expect(commands().slice(n)).toEqual([])
+      await arrive('tool-optionchain')
+      expect(hint()).toBe(TOOL_HINT.open)
+      // Up from it still goes to the pane the focus came down from
+      expect(upOf('tool-optionchain')).toBe('pane-overlay-p2')
+      // back from it, the next press opens it again, for the pane active then
+      await pass(SEARCH_OPEN_GUARD_MS)
+      await focusPane('p0')
+      await press('tool-optionchain')
+      expect(mockRouter.push).toHaveBeenCalledTimes(2)
+      expect(mockRouter.push).toHaveBeenLastCalledWith(
+        '/optionchain?exchange=NSE_INDEX&symbol=NIFTY',
+      )
+    })
+
+    test('Left/Right move through Watchlist, Option chain, Zoom in, Zoom out, Reset view and Grid lines; Down from a bottom-row pane still enters the row at Watchlist', async () => {
+      await readyWithCall('p0')
+      const row = screen.getByTestId('chart-toolbar')
+      // left to right as the focus engine moves along the row
+      expect(row.children.map((c) => (c as { props: { testID?: string } }).props.testID)).toEqual(
+        ROW,
+      )
+      // the row's guide is entered at its first button, whichever pane Down comes from
+      expect(row.props).toMatchObject({
+        trapFocusDown: true,
+        trapFocusLeft: true,
+        trapFocusRight: true,
+      })
+      await focusPane('p3')
+      expect(hint()).toBe(gridHint({ top: false, bottom: true }))
+      expect(gridHint({ top: false, bottom: true })).toBe(
+        'OK: open chart · Down: watchlist and tools · Up: move',
+      )
+      for (const id of ROW) {
+        await arrive(id)
+        expect([id, hint()]).toEqual([
+          id,
+          id.startsWith('tool-') ? TOOL_HINT.open : HINT_COPY.toolbar,
+        ])
+      }
+    })
+
+    test("while the chart loads, Watchlist and Option chain are the row's only buttons: their hint offers Left/Right between them", async () => {
+      await setup()
+      await open()
+      await load()
+      // the tools are dimmed and passed by; the two open buttons are not
+      for (const id of TOOLS)
+        expect([id, screen.getByTestId(id).props.focusable]).toEqual([id, false])
+      for (const id of ['tool-watchlist', 'tool-optionchain']) {
+        expect([id, screen.getByTestId(id).props.focusable]).not.toEqual([id, false])
+        await arrive(id)
+        expect([id, hint()]).toEqual([id, toolHint({ open: true, others: true })])
+      }
+      expect(toolHint({ open: true, others: true })).toBe(TOOL_HINT.open)
+      // the option chain opens while the chart loads, on its default (no pane yet)
+      await press('tool-optionchain')
+      expect(mockRouter.push).toHaveBeenLastCalledWith('/optionchain')
+    })
+
+    test('a leg picked on the option chain goes into the active pane: in 2 x 2 the grid stays and that pane has the focus (ruling M3-R2)', async () => {
+      chartSync = fakeChartSync({ epoch: 1 })
+      await readyWithCall('p0')
+      await focusPane('p1')
+      await press('tool-optionchain')
+      expect(mockRouter.push).toHaveBeenLastCalledWith('/optionchain?exchange=NSE&symbol=INFY')
+      const n = commands().length
+      const asked = mockAsks.length
+      const leg = { exchange: 'NFO', symbol: 'INFY30DEC261800CE' }
+      await away(leg)
+      expect(commands().slice(n)).toEqual([{ op: 'symbol', pane: 'p1', inst: leg }])
+      expect(overlayIds()).toHaveLength(4)
+      // the pane the leg went into is asked for the focus, not the button the chain opened from
+      expect(mockAsks.slice(asked)).toEqual(['pane-overlay-p1'])
+      expect(screen.getByTestId('tool-optionchain').props.hasTVPreferredFocus).toBeFalsy()
+      expect(useGridStore.getState().maximized).toBeNull()
+    })
+
+    test('with /optionchain in front, every pane is switched off and its live subscription released (design 6.3)', async () => {
+      const { s, svc } = await setup({}, { wsUrl: WS_URL })
+      s.ws.last().serverOpen()
+      s.ws.last().serverSend(AUTH_OK)
+      await pass(0)
+      const held = new Map<string, number>()
+      const acquire = svc.realtime.acquire
+      jest.spyOn(svc.realtime, 'acquire').mockImplementation((r) => {
+        const k = `${r.exchange}:${r.symbol}`
+        held.set(k, (held.get(k) ?? 0) + 1)
+        const release = acquire(r)
+        return () => {
+          const left = (held.get(k) ?? 1) - 1
+          if (left === 0) held.delete(k)
+          else held.set(k, left)
+          release()
+        }
+      })
+      await open()
+      await load()
+      await sock(1, { op: 'open', url: DOM_WS_URL })
+      await send(1, { action: 'authenticate', api_key: '__native__' })
+      await send(1, { action: 'subscribe', symbol: 'NIFTY', exchange: 'NSE_INDEX', mode: 1 })
+      await ready()
+      expect([...held.keys()]).toEqual(['NSE_INDEX:NIFTY'])
+      await press('tool-optionchain')
+      expect(mockRouter.push).toHaveBeenLastCalledWith(
+        '/optionchain?exchange=NSE_INDEX&symbol=NIFTY',
+      )
+      await setFocus(false)
+      expect(pushes(GRID_TOPICS.visible)).toEqual([false])
+      await send(1, { action: 'unsubscribe', symbol: 'NIFTY', exchange: 'NSE_INDEX', mode: 1 })
+      expect(held.size).toBe(0)
+      await setFocus(true)
+      await answered()
+      expect(pushes(GRID_TOPICS.visible)).toEqual([false, true])
+    })
+
+    test("Settings opens once on a quick double press, through the same guard, and Back from it with no change gives the top bar's Settings the focus", async () => {
+      await readyOnFour('p0')
+      await focusPane('p0')
+      await arrive('top-settings')
+      await fireEvent.press(screen.getByTestId('top-settings'))
+      await fireEvent.press(screen.getByTestId('top-settings'))
+      await settle()
+      expect(mockRouter.push).toHaveBeenCalledTimes(1)
+      expect(mockRouter.push).toHaveBeenLastCalledWith('/settings')
+      const button = screen.getByTestId('top-settings')
+      const before = new Set(preferredNow())
+      const asked = mockAsks.length
+      await away(null)
+      expect(screen.getByTestId('top-settings')).toBe(button)
+      expect(mockAsks.slice(asked)).toEqual(['top-settings'])
+      expect(preferredNow().filter((v) => !before.has(v))).toEqual([])
+      expect(hint()).toBe(HINT_COPY.none)
+      await arrive('top-settings')
+      expect(hint()).toBe(HINT_COPY.topBarOpen)
+      // back from it, the next press opens it again
+      await pass(SEARCH_OPEN_GUARD_MS)
+      await press('top-settings')
+      expect(mockRouter.push).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  // The owner's TV, build 08ffe70 (2 Dec 07:48-08:03 IST): every return to the chart left no view
+  // focused. On Android TV the chart's views are attached again only after the navigation state
+  // (and useIsFocused) has changed; a view made preferred before then took a focus that was
+  // cleared as the screen was put back, and Android then restored the view it had saved, which
+  // the remake had taken away (or, after a leg pick, the Option chain button). Now the asked place
+  // is asked as it is, again every 100 ms until it reports the focus, for up to 1.5 s; the hint
+  // waits for the report; and with no focus at the bound the active pane's overlay is asked.
+  describe('back to the chart: the asked place takes the focus (task 9b, the owner’s TV)', () => {
+    const arrive = async (id: string) => {
+      await fireEvent(screen.getByTestId(id), 'focus')
+      await settle()
+    }
+    /** A focus or a blur the TV reports, with no time passing. */
+    const report = (id: string, what: 'focus' | 'blur') =>
+      act(async () => {
+        fireEvent(screen.getByTestId(id), what)
+      })
+    /** A remote key down, with no time passing. */
+    const keyDown = (eventType: string) =>
+      act(async () => {
+        for (const key of [...keys]) key({ eventType, eventKeyAction: 0 })
+      })
+    async function away(inst: { exchange: string; symbol: string } | null) {
+      await setFocus(false)
+      if (inst !== null) await act(async () => pickForChart(inst))
+      await setFocus(true)
+    }
+    const BOUND_ASKS = FOCUS_ASK_BOUND_MS / FOCUS_ASK_EVERY_MS
+
+    test('the ask is made again every 100 ms until the asked view reports the focus, and then stops; the hint names no place until the report', async () => {
+      await readyOnFour('p0')
+      await focusPane('p3')
+      await arrive('tool-watchlist')
+      await press('tool-watchlist')
+      const asked = mockAsks.length
+      await away(null)
+      expect(mockAsks.slice(asked)).toEqual(['tool-watchlist'])
+      expect(hint()).toBe(HINT_COPY.none)
+      await pass(3 * FOCUS_ASK_EVERY_MS)
+      expect(mockAsks.slice(asked)).toEqual(Array(4).fill('tool-watchlist'))
+      // still no report: the hint does not change
+      expect(hint()).toBe(HINT_COPY.none)
+      await arrive('tool-watchlist')
+      expect(hint()).toBe(TOOL_HINT.open)
+      await pass(FOCUS_ASK_BOUND_MS)
+      expect(mockAsks.slice(asked)).toEqual(Array(4).fill('tool-watchlist'))
+    })
+
+    test('no focus reported within 1.5 s: the asks stop and the active pane’s overlay is asked (the safety net); the hint waits for it', async () => {
+      await readyOnFour('p0')
+      await focusPane('p3')
+      await arrive('tool-watchlist')
+      await press('tool-watchlist')
+      const asked = mockAsks.length
+      await away(null)
+      await pass(FOCUS_ASK_BOUND_MS)
+      expect(mockAsks.slice(asked)).toEqual([
+        ...Array(BOUND_ASKS).fill('tool-watchlist'),
+        'pane-overlay-p3',
+      ])
+      expect(hint()).toBe(HINT_COPY.none)
+      await arrive('pane-overlay-p3')
+      expect(hint()).toBe(gridHint({ top: false, bottom: true }))
+      await pass(FOCUS_ASK_BOUND_MS)
+      expect(mockAsks.slice(asked)).toHaveLength(BOUND_ASKS + 1)
+    })
+
+    test('a focus Android gave elsewhere and kept at the bound is left where it is: no safety net', async () => {
+      await readyOnFour('p0')
+      await focusPane('p3')
+      await press('tool-watchlist')
+      const asked = mockAsks.length
+      await away(null)
+      // the remote's first key with no view focused: Android's default, the top bar's symbol
+      await arrive('topbar-symbol')
+      await pass(FOCUS_ASK_BOUND_MS)
+      expect(mockAsks.slice(asked)).toEqual(Array(BOUND_ASKS).fill('tool-watchlist'))
+      expect(hint()).toBe(HINT_COPY.topBar)
+    })
+
+    test('a focus that went with the screen put back (a blur, no focus after it) counts as none: the ask goes on', async () => {
+      await readyOnFour('p0')
+      await focusPane('p3')
+      await press('tool-watchlist')
+      const asked = mockAsks.length
+      await away(null)
+      await report('tool-watchlist', 'focus')
+      await report('tool-watchlist', 'blur')
+      await pass(FOCUS_ASK_EVERY_MS)
+      expect(mockAsks.slice(asked)).toEqual(['tool-watchlist', 'tool-watchlist'])
+    })
+
+    test('a pick gives the ask to the pane it went into, not to the row button; the view Android puts back is asked over (the leg pick on the TV)', async () => {
+      chartSync = fakeChartSync({ epoch: 1 })
+      await readyOnFour('p0')
+      await focusPane('p1')
+      await arrive('tool-optionchain')
+      await press('tool-optionchain')
+      const asked = mockAsks.length
+      await away({ exchange: 'NFO', symbol: 'INFY30DEC261800CE' })
+      expect(mockAsks.slice(asked)).toEqual(['pane-overlay-p1'])
+      // the hint does not change before a focus report: not the grid's yet
+      expect(hint()).toBe(HINT_COPY.none)
+      // the pane takes it, then Android puts back the button it saved when the chain opened
+      await report('pane-overlay-p1', 'focus')
+      await report('tool-optionchain', 'focus')
+      await pass(FOCUS_ASK_EVERY_MS)
+      expect(mockAsks.slice(asked)).toEqual(['pane-overlay-p1', 'pane-overlay-p1'])
+      await arrive('pane-overlay-p1')
+      expect(hint()).toBe(gridHint({ top: true, bottom: false }))
+      await pass(FOCUS_ASK_BOUND_MS)
+      expect(mockAsks.slice(asked)).toEqual(['pane-overlay-p1', 'pane-overlay-p1'])
+      expect(screen.getByTestId('tool-optionchain').props.hasTVPreferredFocus).toBeFalsy()
+    })
+
+    test('a symbol picked in the search opened from the pane menu goes into that pane, which is asked for the focus in the grid', async () => {
+      await readyOnFour('p0')
+      await focusPane('p2')
+      await press('pane-overlay-p2')
+      await press('pane-entered-p2')
+      await press('pane-menu-symbol')
+      expect(mockRouter.push).toHaveBeenLastCalledWith('/search?pane=p2')
+      await pass(MENU_CLOSE_WAIT_MS)
+      const inside = screen.getByTestId('pane-entered-p2')
+      const asked = mockAsks.length
+      await setFocus(false)
+      await act(async () =>
+        useGridStore.getState().setPick({ exchange: 'NSE', symbol: 'RELIANCE' }, 'p2'),
+      )
+      await setFocus(true)
+      // the grid again, the pane asked as it is: its one view, entered as it was asked, then in
+      // the grid (the remote left the pane), never made again
+      expect(overlayIds()).toHaveLength(4)
+      expect(screen.getByTestId('pane-overlay-p2')).toBe(inside)
+      expect(mockAsks.slice(asked).length).toBeGreaterThan(0)
+      expect(
+        mockAsks.slice(asked).filter((id) => id !== 'pane-entered-p2' && id !== 'pane-overlay-p2'),
+      ).toEqual([])
+      expect(hint()).toBe(HINT_COPY.none)
+      await arrive('pane-overlay-p2')
+      expect(hint()).toBe(gridHint({ top: false, bottom: true }))
+    })
+
+    test('the remote moving on from the asked place ends the ask: a key after the place had the focus, or Back', async () => {
+      await readyOnFour('p0')
+      await focusPane('p3')
+      await press('tool-watchlist')
+      let asked = mockAsks.length
+      await away(null)
+      // Watchlist takes it, and Right moves on to Option chain before the next look
+      await report('tool-watchlist', 'focus')
+      await keyDown('right')
+      await report('tool-optionchain', 'focus')
+      await pass(FOCUS_ASK_BOUND_MS)
+      expect(mockAsks.slice(asked)).toEqual(['tool-watchlist'])
+      expect(hint()).toBe(TOOL_HINT.open)
+      // again, and Back from Watchlist to the pane: Back's own place, not Watchlist again
+      await pass(SEARCH_OPEN_GUARD_MS)
+      await press('tool-watchlist')
+      asked = mockAsks.length
+      await away(null)
+      await report('tool-watchlist', 'focus')
+      expect(await pressBack()).toBe(true)
+      await pass(FOCUS_ASK_BOUND_MS)
+      expect(mockAsks.slice(asked)).toEqual(['tool-watchlist'])
+    })
+
+    test('a page that cannot be shown when the chart comes back: Reload is asked, as it is', async () => {
+      await readyOnFour('p0')
+      await focusPane('p3')
+      await press('tool-watchlist')
+      await setFocus(false)
+      expectLog('warn', /\[chart\] the chart was closed to free memory: built again$/)
+      await act(async () => host().onGone())
+      await pass(20)
+      await load()
+      await ready({ ...READY, panes: FOUR, active: 'p0' })
+      await act(async () => host().onGone())
+      await pass(20)
+      const asked = mockAsks.length
+      await setFocus(true)
+      expect(screen.getByTestId('chart-failed')).toBeTruthy()
+      expect(mockAsks.slice(asked)).toEqual(['chart-reload'])
+      await arrive('chart-reload')
+      expect(hint()).toBe(HINT_COPY.failed)
     })
   })
 })

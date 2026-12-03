@@ -142,8 +142,12 @@ export function createPollingEngine(d: PollingDeps) {
         }))
       calls.quotes++
       const results = await d.api.call('multiquotes', { symbols }, MultiQuotesSchema)
+      const t = d.now()
       for (const r of results) {
-        if (r.data) d.store.put(quoteKey(r.exchange, r.symbol), multiquoteToPatch(r.data), 'poll')
+        if (!r.data) continue
+        // after the close a 0 volume or OI is no answer (final review (c))
+        const closed = !d.isExchangeOpen(r.exchange, t)
+        d.store.put(quoteKey(r.exchange, r.symbol), multiquoteToPatch(r.data, { closed }), 'poll')
       }
     }
     return todo.length > 0
@@ -155,7 +159,9 @@ export function createPollingEngine(d: PollingDeps) {
     if ((d.isDepthLive ?? d.isLive)(exchange, symbol)) return false
     calls.depth++
     const data = await d.api.call('depth', { symbol, exchange }, DepthSchema)
-    d.store.put(key, depthRestToPatch(data), 'poll')
+    // after the close a 0 total, volume or OI is no answer, field by field (final review (b), (c))
+    const closed = !d.isExchangeOpen(exchange, d.now())
+    d.store.put(key, depthRestToPatch(data, { closed }), 'poll')
     return true
   }
 

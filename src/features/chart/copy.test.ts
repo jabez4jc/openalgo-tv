@@ -5,7 +5,22 @@
 // other symbol is shown whole up to 16 characters. And the words Settings says of chart sync (task
 // 10): the phone's sentences, with "phone" changed to "TV".
 import type { ChartSyncStatus } from '~/core/chartsync/contract'
-import { droppedLine, SYMBOL_CHARS, statusLine, symbolLabel, syncNowOffered } from './copy'
+import { type as textSize } from '~/ui/tokens'
+import { CONTENT } from '~/ui/tv/box'
+import { textWidthAtMost } from '../../../test/helpers/textWidth'
+import {
+  droppedLine,
+  gridHint,
+  HINT_COPY,
+  PANE_HINT,
+  paneHint,
+  SYMBOL_CHARS,
+  statusLine,
+  symbolLabel,
+  syncNowOffered,
+  TOOL_HINT,
+  toolHint,
+} from './copy'
 
 /** Tuesday 1 December 2026, 09:30 IST. */
 const NOW = Date.UTC(2026, 11, 1, 4, 0)
@@ -160,4 +175,56 @@ test("a study the TV left out, as the phone's sheet says it, with 'on this TV' f
       skipped: { file: 'a', reason: 'other' },
     }),
   ).toBe('x (not supported on this TV yet)')
+})
+
+test("the bottom row's hint offers Left/Right only when another button in the row can take the focus (from task 5's review)", () => {
+  // one button that opens a screen, alone in the row (the tools dimmed while the chart loads)
+  expect(toolHint({ open: true, others: false })).toBe('OK: open · Up: back to the chart')
+  // two of them (Watchlist and Option chain), or the tools beside them
+  expect(toolHint({ open: true, others: true })).toBe(TOOL_HINT.open)
+  expect(TOOL_HINT.open).toBe('OK: open · Left/Right: move · Up: back to the chart')
+  expect(toolHint({ open: false, others: true })).toBe(HINT_COPY.toolbar)
+  expect(toolHint({ open: false, others: false })).toBe('OK: apply · Up: back to the chart')
+})
+
+test("the grid's hint names what Down reaches from a bottom-row pane: the row, Watchlist first; and the pane's hint is in the app's own form", () => {
+  expect(gridHint({ top: true, bottom: true })).toBe(
+    'OK: open chart · Down: watchlist and tools · Up: top bar',
+  )
+  expect(gridHint({ top: false, bottom: true })).toBe(
+    'OK: open chart · Down: watchlist and tools · Up: move',
+  )
+  expect(gridHint({ top: true, bottom: false })).toBe('OK: open chart · Down: move · Up: top bar')
+  expect(gridHint({ top: false, bottom: false })).toBe('OK: open chart · Up/Down: move')
+  expect(PANE_HINT).toBe('OK: menu · Left/Right: scroll · Up/Down: zoom · Back: grid')
+  // every hint of the chart is words in the 'OK: ... · ...' form: none says Select
+  for (const words of [PANE_HINT, ...Object.values(HINT_COPY), ...Object.values(TOOL_HINT)]) {
+    expect(words).not.toMatch(/Select/)
+  }
+})
+
+test("a full-screen pane's hints say what Back does there: done inside it (the pane stays full screen), all panes in the grid; every other place keeps its words (task 9d, from the owner's TV)", () => {
+  // inside the full-screen pane Back leaves chart mode, and the pane stays full screen
+  expect(paneHint({ full: true })).toBe(
+    'OK: menu · Left/Right: scroll · Up/Down: zoom · Back: done',
+  )
+  // the full-screen pane in the grid: Back brings the other panes back (design 5.3)
+  expect(gridHint({ top: true, bottom: true, full: true })).toBe(
+    'OK: open chart · Down: watchlist and tools · Up: top bar · Back: all panes',
+  )
+  // not full screen: the owner's words (ruling M2-R17), unchanged
+  expect(paneHint({ full: false })).toBe(PANE_HINT)
+  expect(PANE_HINT).toBe('OK: menu · Left/Right: scroll · Up/Down: zoom · Back: grid')
+  expect(gridHint({ top: true, bottom: true, full: false })).toBe(HINT_COPY.grid)
+  expect(gridHint({ top: false, bottom: true, full: false })).toBe(
+    'OK: open chart · Down: watchlist and tools · Up: move',
+  )
+  // each fits the hint line, one line on the 864 dp content box at its caption size
+  for (const words of [
+    paneHint({ full: true }),
+    gridHint({ top: true, bottom: true, full: true }),
+  ]) {
+    expect(words).not.toMatch(/Select/)
+    expect(textWidthAtMost(words, textSize.caption)).toBeLessThanOrEqual(CONTENT.width)
+  }
 })

@@ -63,10 +63,13 @@ export function useSyncLine(): SyncLine | null {
 export function SyncNote({
   line,
   onFocus,
+  onBlur,
   onLeave,
 }: {
   line: SyncLine
   onFocus?: () => void
+  /** Sync now lost the focus (task 9b: the screen's focus asks keep each report with its blur). */
+  onBlur?: () => void
   onLeave?: () => void
 }) {
   const { c } = useTheme()
@@ -92,12 +95,20 @@ export function SyncNote({
           {CHART_COPY.capped(capped.shown, capped.onWeb)}
         </Text>
       )}
-      {note?.syncNow ? <SyncNow onFocus={onFocus} onLeave={onLeave} /> : null}
+      {note?.syncNow ? <SyncNow onFocus={onFocus} onBlur={onBlur} onLeave={onLeave} /> : null}
     </View>
   )
 }
 
-function SyncNow({ onFocus, onLeave }: { onFocus?: () => void; onLeave?: () => void }) {
+function SyncNow({
+  onFocus,
+  onBlur,
+  onLeave,
+}: {
+  onFocus?: () => void
+  onBlur?: () => void
+  onLeave?: () => void
+}) {
   const controls = useGridControls()
   const focused = useRef(false)
   const leave = useRef(onLeave)
@@ -119,6 +130,7 @@ function SyncNow({ onFocus, onLeave }: { onFocus?: () => void; onLeave?: () => v
       }}
       onBlur={() => {
         focused.current = false
+        onBlur?.()
       }}
       onPress={() => {
         void controls?.syncNow()

@@ -196,6 +196,32 @@ describe('polling engine', () => {
     expect(h.store.get('NSE:A')?.source).toBe('poll')
   })
 
+  // After the close, a broker's all-zero reply must not write 0 over the day's totals, volume or
+  // OI, from the depth poll or from the quotes poll of the same symbol (final review (b), (c)).
+  test('closed: zero totals, volume and OI from a poll keep the values the store holds', async () => {
+    const h = setup({
+      start: CLOSED,
+      depth: { ltp: 0, volume: 0, oi: 0, totalbuyqty: 0, totalsellqty: 900 },
+    })
+    h.store.put('NSE:A', { totalBuyQty: 1_500, totalSellQty: 1_200, volume: 23_456, oi: 7 }, 'ws')
+    h.api.call.mockImplementation(async (id: string, body: Record<string, unknown>) => {
+      h.calls.push({ id, body })
+      if (id === 'depth') return { ltp: 0, volume: 0, oi: 0, totalbuyqty: 0, totalsellqty: 900 }
+      const symbols = body.symbols as { symbol: string; exchange: string }[]
+      return symbols.map((s) => ({ ...s, data: { ltp: 100, volume: 0, oi: 0 } }))
+    })
+    h.engine.register({ kind: 'depth', key: () => 'NSE:A' }, true)
+    h.engine.register(quotes('NSE:A'), true)
+    await h.advance(60_000)
+    expect(h.calls.map((c) => c.id)).toEqual(expect.arrayContaining(['depth', 'multiquotes']))
+    expect(h.store.get('NSE:A')).toMatchObject({
+      totalBuyQty: 1_500,
+      totalSellQty: 900,
+      volume: 23_456,
+      oi: 7,
+    })
+  })
+
   test('depth asks isDepthLive: a live quote-only symbol still polls its depth', async () => {
     const book = {
       ltp: 100,

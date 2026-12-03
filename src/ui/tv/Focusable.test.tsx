@@ -50,6 +50,39 @@ test('focus shows a 3 dp accent ring and grows to 1.05 over 150 ms; blur drops b
   ])
 })
 
+test('held: the ring and the grow stay while the focus is in what it holds (a framed field typing), and go once it lets go (task 6b)', async () => {
+  const started = grows()
+  const at = (held: boolean) => (
+    <Focusable testID="f" held={held} onPress={() => {}}>
+      <Text>Go</Text>
+    </Focusable>
+  )
+  const { rerender } = await render(at(false))
+  const last = () => started().at(-1)?.toValue
+  // held without its own focus: the ring and the grow
+  await rerender(at(true))
+  expect(flat(screen.getByTestId('f'))).toMatchObject({
+    borderWidth: 3,
+    borderColor: tokens.dark.primary,
+  })
+  expect(last()).toBe(1.05)
+  await rerender(at(false))
+  expect(flat(screen.getByTestId('f')).borderColor).toBe('transparent')
+  expect(last()).toBe(1)
+  // focused, then held as the focus goes inside: the blur keeps the ring and the grow
+  await fireEvent(screen.getByTestId('f'), 'focus')
+  await rerender(at(true))
+  const n = started().length
+  await fireEvent(screen.getByTestId('f'), 'blur')
+  expect(flat(screen.getByTestId('f')).borderColor).toBe(tokens.dark.primary)
+  expect(started()).toHaveLength(n)
+  expect(last()).toBe(1.05)
+  // let go: both go
+  await rerender(at(false))
+  expect(flat(screen.getByTestId('f')).borderColor).toBe('transparent')
+  expect(last()).toBe(1)
+})
+
 test('preferred sets hasTVPreferredFocus; otherwise it is off', async () => {
   await render(
     <>
@@ -182,4 +215,23 @@ test('skip takes it out of the focus engine; without it the control is focusable
     </Focusable>,
   )
   expect(screen.getByTestId('g').props.focusable).not.toBe(false)
+})
+
+test('array children of the same shape keep the view and its ref steady across renders (a ticking tile; final review (l))', async () => {
+  const ref = jest.fn()
+  const at = (price: string) => (
+    <Focusable testID="f" ref={ref} onPress={() => {}}>
+      <Text>NIFTY</Text>
+      <Text>{price}</Text>
+    </Focusable>
+  )
+  const { rerender } = await render(at('100'))
+  const view = screen.getByTestId('f')
+  await rerender(at('101'))
+  await rerender(at('102'))
+  // one call with the view: an array child keyed the animated props by identity, so every render
+  // made a new node and set the ref again (null, then the view)
+  expect(ref.mock.calls.map(([v]) => v === null)).toEqual([false])
+  expect(screen.getByTestId('f')).toBe(view)
+  expect(screen.getByText('102')).toBeTruthy()
 })

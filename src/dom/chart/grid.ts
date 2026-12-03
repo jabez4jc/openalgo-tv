@@ -54,6 +54,11 @@
 // left out, and each links with no other pane). The `layout` event after a TV layout comes once the
 // panes it made are said, and names the ones native is to fill. Native's `snapshot` command sends
 // the snapshot at once.
+//
+// Each pane's read-outs at its cell's size (task 9c, from the owner's TV): a study's own pane keeps
+// at least 64 px of plot while the price pane keeps half (paneFit.ts), and the info line drops whole
+// items from its least useful end rather than cut a number (statusFit.ts). Both are the page's own
+// acts on what it shows: the snapshot carries the web's pane weights and folds.
 import { type DataFeed, type OpenAlgoLiveDataFeed, registeredIndicators } from 'openalgo-charts'
 import { type ChartGrid, type ChartGridCell, createChartGrid } from 'openalgo-charts/widget'
 import {
@@ -80,6 +85,7 @@ import { gridOptions } from './gridOptions'
 import { createNavigator } from './navigate'
 import { createFacts, registerScripts } from './openscript'
 import { createPaneFeeds, type PaneFeeds } from './paneFeeds'
+import { createPaneFitter, keepWebPanes } from './paneFit'
 import { barInSession, completedBarIn, nextLookMs, type SessionNow, sessionNow } from './sessions'
 import {
   applyPaneSettings,
@@ -88,6 +94,7 @@ import {
   NOTHING_REGISTERED,
   type Registration,
 } from './setup'
+import { createLineFitter } from './statusFit'
 import { chartTheme } from './theme'
 import { createViewKeeper } from './viewport'
 
@@ -302,6 +309,20 @@ export function openGridPage(
   let toFill: string[] | null = null
   // The panes' countdowns, off while their market is closed (task 11a).
   const countdowns = createCountdowns()
+  // Each cell's study panes and info line, fitted to its size (task 9c).
+  const paneFit = createPaneFitter()
+  const lineFit = createLineFitter()
+  /** The cells' panes and info lines fitted now, and followed from now on. */
+  function fitCells(cells: readonly ChartGridCell[]) {
+    for (const cell of cells) {
+      const w = cell.widget
+      if (w.isDestroyed) continue
+      paneFit.watch(w)
+      paneFit.fit(w)
+      const line = w.root.querySelector<HTMLElement>(':scope > .oac-statusline')
+      if (line !== null) lineFit.watch(line)
+    }
+  }
   // The remote inside a pane. An older page that failed is said once, as that pane's error: the
   // widget's own line for it is hidden with its other status rows.
   const nav = createNavigator({
@@ -534,6 +555,15 @@ export function openGridPage(
       .filter((cell) => !cell.widget.isDestroyed && countdowns.hidden(cell.widget.chart))
       .map((cell) => cell.id)
     keepCountdowns(workspace, new Set(off))
+    keepWebPanes(
+      workspace,
+      new Map(
+        g
+          .cells()
+          .filter((cell) => !cell.widget.isDestroyed)
+          .map((cell) => [cell.id, paneFit.webPanes(cell.widget.chart)]),
+      ),
+    )
     return workspace
   }
 
@@ -565,6 +595,7 @@ export function openGridPage(
       // the cells the layout made may have taken the ids of panes still kept off screen
       if (grid !== null && !grid.isDestroyed) keepApart(grid)
       if (gridLines !== null) applyGridLines(cells, gridLines)
+      fitCells(cells)
       for (const cell of cells) {
         statuses.set(cell.id, { status: 'loading' })
         void watch(cell)
@@ -683,6 +714,7 @@ export function openGridPage(
       // cells are now. The panes a layout dropped go with it.
       g.on('layout', () => {
         forgetDropped(g)
+        fitCells(g.cells())
         applyLive()
         sendLayout()
       }),
@@ -711,6 +743,7 @@ export function openGridPage(
     keepApart(g)
     // The TV's grid lines over the web's workspace and settings, before any frame paints them.
     if (gridLines !== null) applyGridLines(g.cells(), gridLines)
+    fitCells(g.cells())
     applyLive()
     await firstLoads(g)
     await twoFrames()
@@ -816,6 +849,7 @@ export function openGridPage(
       for (const off of gridOffs.splice(0)) off()
       for (const off of cellOffs.values()) off()
       cellOffs.clear()
+      lineFit.dispose()
       grid?.destroy()
       feeds?.close()
       live?.close()

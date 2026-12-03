@@ -9,8 +9,11 @@ import { usePrefs } from '~/core/config/prefs'
 import { type Services, ServicesProvider } from '~/core/services/services'
 import type { GridCommand, PaneInfo, PaneStudy } from '~/dom/bridge/protocol'
 import { buildTheme, ThemeProvider } from '~/ui/theme'
-import { focus as FOCUS, spacing } from '~/ui/tokens'
+import { focus as FOCUS, outline, spacing, type as textSize } from '~/ui/tokens'
+import { CONTENT } from '~/ui/tv/box'
 import { type FakeChartSync, fakeChartSync } from '../../../test/helpers/fakeChartSync'
+import { fakeKeyboard } from '../../../test/helpers/fakeKeyboard'
+import { flexRow, textWidth, textWidthAtMost } from '../../../test/helpers/textWidth'
 import { type GridControls, GridControlsContext } from './controls'
 import { HINT_COPY, intervalName, MENU_COPY, NAMED_COLOURS } from './copy'
 import { EMPTY_GRID, useGridStore } from './gridStore'
@@ -1037,7 +1040,7 @@ test("a change the page refuses says so on one line, 'Could not change the inter
 
 // ── task 10: carried from task 9b's review (design 5.0) ─────────────────────────────────────
 
-test('an option or a future never looks like another: the Symbol value and the title keep its strike, side and expiry, and may take two lines (task 10, C2)', async () => {
+test('an option or a future never looks like another: the title keeps its strike, side and expiry whole on up to two lines (task 10, C2)', async () => {
   seed({
     panes: {
       p0: pane({ id: 'p0' }),
@@ -1046,13 +1049,72 @@ test('an option or a future never looks like another: the Symbol value and the t
   })
   await open()
   expect(text('pane-menu-symbol')).toBe('SymbolBANKNIFTY 56000 CE 30 Dec')
-  const value = screen.getByTestId('pane-menu-symbol-value')
-  expect(value.props.numberOfLines).toBe(2)
-  expect(Object.assign({}, ...[value.props.style].flat(9)).maxWidth ?? Infinity).toBeGreaterThan(
-    160,
-  )
   expect(text('pane-menu-title')).toBe('BANKNIFTY 56000 CE 30 Dec · 15m · Line')
   expect(screen.getByTestId('pane-menu-title').props.numberOfLines).toBe(2)
+})
+
+// Task 9b, from the owner's TV (08ffe70): with NATURALGAS 325 CE 23 Dec the Symbol row's label read
+// "Sym..." and its value took two lines. A row's label is never cut; its value gives way, on one
+// line, its words ending in an ellipsis (the title above names the contract whole).
+test('measured in Roboto, a row with a value keeps its label whole beside the longest options the app can show; the value takes one line and ends in an ellipsis (task 9b, from the owner’s TV)', async () => {
+  const LONG = [
+    ['MIDCPNIFTY30DEC2613250PE', 'NFO', 'MIDCPNIFTY 13250 PE 30 Dec'],
+    ['NIFTYNXT5030DEC2672500CE', 'NFO', 'NIFTYNXT50 72500 CE 30 Dec'],
+    ['NATURALGAS23DEC26325CE', 'MCX', 'NATURALGAS 325 CE 23 Dec'],
+  ] as const
+  for (const [symbol, exchange, label] of LONG) {
+    await cleanup()
+    seed({ panes: { p0: pane({ id: 'p0' }), p1: { ...P1, symbol, exchange } } })
+    await open()
+    expect(text('pane-menu-symbol-value')).toBe(label)
+    const value = screen.getByTestId('pane-menu-symbol-value')
+    expect([symbol, value.props.numberOfLines]).toEqual([symbol, 1])
+    expect(value.props.ellipsizeMode ?? 'tail').toBe('tail')
+    const words = screen.getByText(MENU_COPY.symbol)
+    expect(words.props.numberOfLines).toBe(1)
+    // the row's room: the panel less its padding and edge, the list's inset, the ring, the row's
+    // padding and the gap between the label and the value
+    const panel = look('pane-menu')
+    const row = Object.assign(
+      {},
+      ...[screen.getByTestId('pane-menu-symbol').children[0]]
+        .map((c) => (c as { props: { style?: unknown } }).props.style)
+        .flat(9),
+    ) as Record<string, number>
+    const room =
+      PANE_MENU_WIDTH -
+      2 * Number(panel.padding) -
+      Number(panel.borderLeftWidth ?? 0) -
+      2 * ROW_INSET -
+      2 * FOCUS.ringWidth -
+      2 * Number(row.paddingHorizontal) -
+      Number(row.gap)
+    const styleOf = (n: { props: { style?: unknown } }) =>
+      Object.assign({}, ...[n.props.style].flat(9)) as Record<string, unknown>
+    const labelStyle = styleOf(words)
+    const valueStyle = styleOf(value)
+    const widths = flexRow(
+      [
+        {
+          basis: textWidth(MENU_COPY.symbol, textSize.body),
+          shrink: Number(labelStyle.flexShrink ?? (labelStyle.flex === undefined ? 0 : 1)),
+          min: Number(labelStyle.minWidth ?? 0),
+        },
+        {
+          basis: textWidth(label, textSize.body),
+          shrink: Number(valueStyle.flexShrink ?? (valueStyle.flex === undefined ? 0 : 1)),
+          min: Number(valueStyle.minWidth ?? 0),
+        },
+      ],
+      room,
+    )
+    // the label whole; it never shrinks, so words wider than Roboto's (the TV's) cut only the value
+    expect([symbol, (widths[0] ?? 0) >= textWidth(MENU_COPY.symbol, textSize.body) - 0.01]).toEqual(
+      [symbol, true],
+    )
+    expect([symbol, Number(labelStyle.flexShrink ?? 1)]).toEqual([symbol, 0])
+    expect([symbol, (widths[0] ?? 0) + (widths[1] ?? 0) <= room + 0.01]).toEqual([symbol, true])
+  }
 })
 
 test('an inactive setting dims what it says, never its focus ring (task 10, C4)', async () => {
@@ -1128,7 +1190,8 @@ test('Add indicator has a Type to find field at the top, first in focus; the gro
   expect(screen.getByTestId('pane-menu-category-Trend').props.hasTVPreferredFocus).toBe(false)
   await focus('pane-menu-find')
   expect(lastHint()).toBe(HINT_COPY.findGroups)
-  expect(HINT_COPY.findGroups).toBe('Type to find · Down: groups')
+  // the box has the focus and nothing types until OK: the hint says so (task 6b)
+  expect(HINT_COPY.findGroups).toBe('OK: type · Down: groups')
 })
 
 test('typing finds studies by name across every group, whatever the case; Down goes into the results, OK adds one', async () => {
@@ -1142,7 +1205,7 @@ test('typing finds studies by name across every group, whatever the case; Down g
   expect(items('pane-menu-study-')).toEqual(['pane-menu-study-rsi', 'pane-menu-study-stochrsi'])
   expect(items('pane-menu-category-')).toEqual([])
   expect(lastHint()).toBe(HINT_COPY.find)
-  expect(HINT_COPY.find).toBe('Type to find · Down: results')
+  expect(HINT_COPY.find).toBe('OK: type · Down: results')
   await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), 'SUPER')
   await flush()
   expect(items('pane-menu-study-')).toEqual(['pane-menu-study-supertrend'])
@@ -1162,13 +1225,85 @@ test('words that find nothing say so, and the groups come back once the field is
   expect(items('pane-menu-study-')).toEqual([])
   expect(text('pane-menu-find-none')).toBe('No indicators match zzz')
   expect(lastHint()).toBe(HINT_COPY.findEmpty)
-  expect(HINT_COPY.findEmpty).toBe('Type to find · Back: go back')
+  expect(HINT_COPY.findEmpty).toBe('OK: type · Back: go back')
+  // the TV keyboard up: Down moves among its keys, and Back hides it, then goes back, so the hint
+  // says so (final review (g); task 9a fix round 1); it closes: the box's hint again
+  await fireEvent(screen.getByTestId('pane-menu-find-input'), 'focus')
+  expect(lastHint()).toBe(HINT_COPY.findTyping)
+  expect(HINT_COPY.findTyping).toBe('Back: hide the keyboard then go back')
+  await fireEvent(screen.getByTestId('pane-menu-find-input'), 'blur')
+  expect(lastHint()).toBe(HINT_COPY.findEmpty)
   await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), '')
   await flush()
   expect(items('pane-menu-category-')).toHaveLength(4)
   // Back (once the TV keyboard has closed itself) goes back to Indicators
   expect(await pressBack()).toBe(true)
   expect(screen.getByTestId('pane-menu-add').props.hasTVPreferredFocus).toBe(true)
+})
+
+// Back hides the TV keyboard and leaves the focus in the field's TextInput (no blur on Android): the
+// hint is the box's again once the app hears the keyboard go (keyboardDidHide), or, where that never
+// comes, the next D-pad key or OK that reaches the app; OK there raises the keyboard again (task 9a).
+test("Back that closes the TV keyboard gives Type to find the box's hint again, though the field keeps the focus: from keyboardDidHide, or from the next key", async () => {
+  const keyboard = fakeKeyboard()
+  /** A press of a remote key: its key down, then its key up. */
+  const pressKey = async (eventType: string) => {
+    await act(async () => {
+      for (const action of [0, 1])
+        for (const key of [...keys]) key({ eventType, eventKeyAction: action })
+    })
+    await flush()
+  }
+  await open('indicators')
+  await press('pane-menu-add')
+  await focus('pane-menu-find')
+  await press('pane-menu-find')
+  await fireEvent(screen.getByTestId('pane-menu-find'), 'blur')
+  await focus('pane-menu-find-input')
+  expect(lastHint()).toBe(HINT_COPY.findTyping)
+  // Back: the keyboard goes, the focus stays in the field
+  await act(async () => keyboard.emit('keyboardDidHide'))
+  await flush()
+  expect(lastHint()).toBe(HINT_COPY.findGroups)
+  // OK on the field raises it again
+  await pressKey('select')
+  expect(lastHint()).toBe(HINT_COPY.findTyping)
+  // Back, and no keyboardDidHide: Down reaches the app, so the keyboard is down
+  await tv('down')
+  expect(lastHint()).toBe(HINT_COPY.findGroups)
+  // OK again, then Down into the groups: the blur says it too
+  await pressKey('select')
+  expect(lastHint()).toBe(HINT_COPY.findTyping)
+  await fireEvent(screen.getByTestId('pane-menu-find-input'), 'blur')
+  await flush()
+  expect(lastHint()).toBe(HINT_COPY.findGroups)
+})
+
+// The owner's TV (task 9a's device facts, build 08ffe70): its keyboard, Gboard for TV, floats over
+// the app and leaves the root's insets alone, so keyboardDidShow and keyboardDidHide never come,
+// and the keyboard takes the first Back. The app learns the keyboard went only at the next D-pad key
+// or OK, so until then the typing hint is still up: it names both of Back's steps, which is true
+// with the keyboard up and after Back has hidden it (task 9a fix round 1).
+test('with no keyboardDidHide (the owner\'s TV), the hint after the Back that hid the keyboard is still true: "Back: hide the keyboard then go back", and the next Back goes back', async () => {
+  fakeKeyboard()
+  await open('indicators')
+  await press('pane-menu-add')
+  await focus('pane-menu-find')
+  await press('pane-menu-find')
+  await fireEvent(screen.getByTestId('pane-menu-find'), 'blur')
+  await focus('pane-menu-find-input')
+  expect(lastHint()).toBe(HINT_COPY.findTyping)
+  expect(HINT_COPY.findTyping).toBe('Back: hide the keyboard then go back')
+  // Back: the keyboard takes it and hides; the app hears nothing, and the field keeps the focus
+  await flush()
+  expect(lastHint()).toBe('Back: hide the keyboard then go back')
+  // the next Back reaches the app and goes back, to Indicators, as the hint said
+  expect(onClose).not.toHaveBeenCalled()
+  expect(await pressBack()).toBe(true)
+  expect(screen.getByTestId('pane-menu-add').props.hasTVPreferredFocus).toBe(true)
+  expect(screen.queryByTestId('pane-menu-find')).toBeNull()
+  // the hint line is one line on the 864 dp content box, at its caption size
+  expect(textWidthAtMost(HINT_COPY.findTyping, textSize.caption)).toBeLessThanOrEqual(CONTENT.width)
 })
 
 test('Page Down and Page Up (the channel keys) jump a page of rows in a long list', async () => {
@@ -1293,8 +1428,9 @@ const type = async (words: string) => {
   await fireEvent.changeText(screen.getByTestId('pane-menu-find-input'), words)
   await flush()
 }
+// The mocked TextInput's focus is one jest.fn for the whole file: a case counts its own calls only.
 const keyboardFocus = () =>
-  jest.spyOn(TextInput.prototype as unknown as { focus: () => void }, 'focus')
+  jest.spyOn(TextInput.prototype as unknown as { focus: () => void }, 'focus').mockClear()
 
 test('Add indicator opens with the focus in Type to find: its box, a View, is the one view made as the preferred one, and no row is (task 11c)', async () => {
   const keyboard = keyboardFocus()
@@ -1337,10 +1473,11 @@ test('OK on Type to find opens the TV keyboard: the box gives the focus to its T
   await fireEvent(screen.getByTestId('pane-menu-find'), 'blur')
   await focus('pane-menu-find-input')
   expect(look('pane-menu-find').borderColor).toBe(ringColour)
-  expect(lastHint()).toBe(HINT_COPY.findGroups)
+  // the TV keyboard is up: Down moves among its keys, Back closes it (final review (g))
+  expect(lastHint()).toBe(HINT_COPY.findTyping)
   await type('super')
   expect(items('pane-menu-study-')).toEqual(['pane-menu-study-supertrend'])
-  expect(lastHint()).toBe(HINT_COPY.find)
+  expect(lastHint()).toBe(HINT_COPY.findTyping)
   // only the box, made as the preferred one as the panel opened; no row the words made
   expect(takesFocus()).toEqual(['pane-menu-find'])
   await type('trend')
@@ -1348,8 +1485,11 @@ test('OK on Type to find opens the TV keyboard: the box gives the focus to its T
   // Down into the results: the ring goes from the field
   await fireEvent(screen.getByTestId('pane-menu-find-input'), 'blur')
   await focus('pane-menu-study-supertrend')
-  // the edge at rest: dark's ring colour, 3:1 against the card and against the focus ring
-  expect(look('pane-menu-find').borderColor).toBe(c.ring)
+  // at rest (task 6b): the ring's place clear, and the thin edge in the outline token inside it,
+  // 3:1 against the card and against the focus ring
+  expect(look('pane-menu-find').borderColor).toBe('transparent')
+  expect(look('pane-menu-find-edge')).toMatchObject({ borderWidth: 1, borderColor: outline.dark })
+  expect(outline.dark).toBe(c.ring)
   expect(lastHint()).toBe(HINT_COPY.submenu)
 })
 
@@ -1434,7 +1574,7 @@ test("Done on the TV keyboard closes it and gives the focus back to Type to find
   await focus('pane-menu-find-input')
   await type('super')
   expect(items('pane-menu-study-')).toEqual(['pane-menu-study-supertrend'])
-  expect(lastHint()).toBe(HINT_COPY.find)
+  expect(lastHint()).toBe(HINT_COPY.findTyping)
   // Done: the field blurs as it submits (the TV keyboard closes) ...
   expect(screen.getByTestId('pane-menu-find-input').props.submitBehavior).toBe('blurAndSubmit')
   await fireEvent(screen.getByTestId('pane-menu-find-input'), 'submitEditing')

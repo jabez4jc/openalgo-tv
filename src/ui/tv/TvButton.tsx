@@ -2,7 +2,7 @@ import { type Ref, useState } from 'react'
 import { type HostInstance, StyleSheet } from 'react-native'
 import { Text } from '../Text'
 import { useTheme } from '../theme'
-import { spacing } from '../tokens'
+import { densePill, spacing } from '../tokens'
 import { Focusable } from './Focusable'
 
 /**
@@ -20,6 +20,9 @@ import { Focusable } from './Focusable'
  * focus again, make the button again (a new `key`), as the chart's top bar does.
  * `compact` is the same pill with caption-size words and little padding, for a button inside a
  * one-line notice over the chart (the sync line's Sync now, task 9b); `onBlur` hears the focus go.
+ * `dense` is the dense pill (`densePill`: 36 dp high, caption words, 8 dp at the sides) for a row
+ * of many, such as the watchlist's list tabs (Milestone 3, task 4); `selected` marks the one shown
+ * among them: bold words and the stronger `ring` edge at rest, under the focus ring when focused.
  */
 export function TvButton({
   label,
@@ -31,6 +34,8 @@ export function TvButton({
   disabled = false,
   shrink = false,
   compact = false,
+  dense = false,
+  selected = false,
   nextFocusUp,
   ref,
 }: {
@@ -43,6 +48,8 @@ export function TvButton({
   disabled?: boolean
   shrink?: boolean
   compact?: boolean
+  dense?: boolean
+  selected?: boolean
   /** The native tag of the view Up goes to (Focusable). */
   nextFocusUp?: number
   ref?: Ref<HostInstance>
@@ -60,10 +67,11 @@ export function TvButton({
       onBlur={onBlur}
       onPress={onPress}
       nextFocusUp={nextFocusUp}
-      restBorderColor={c.border}
+      restBorderColor={selected ? c.ring : c.border}
       style={[
         styles.pill,
         compact ? styles.compact : null,
+        dense ? styles.dense : null,
         { backgroundColor: c.secondary },
         shrink ? styles.shrink : null,
         disabled ? styles.disabled : null,
@@ -71,8 +79,8 @@ export function TvButton({
     >
       <Text
         numberOfLines={1}
-        variant={compact ? 'caption' : undefined}
-        style={{ color: c.secondaryForeground }}
+        variant={compact || dense ? 'caption' : undefined}
+        style={[{ color: c.secondaryForeground }, selected ? styles.selected : null]}
       >
         {label}
       </Text>
@@ -89,6 +97,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   compact: { paddingVertical: 0 },
+  dense: { height: densePill.height, paddingHorizontal: densePill.paddingX, paddingVertical: 0 },
+  selected: { fontWeight: '700' },
   shrink: { flexShrink: 1, minWidth: 0 },
   disabled: { opacity: 0.4 },
 })

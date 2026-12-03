@@ -292,11 +292,24 @@ const restLevels = (
   a: ({ price: number; quantity: number; orders?: number | undefined } | null)[] | undefined,
 ) => priced((a ?? []).filter((l) => l !== null) as DepthLevel[])
 
-/** Maps a `/depth` response's data (S2) to a patch. Padding rows (price 0) are dropped. */
-export const depthRestToPatch = (d: unknown): QuotePatch => {
+/** A day's figure from a reply, or none for a 0 after the close (some brokers answer zeros). */
+const dayFigure = (v: number | undefined, closed: boolean): number | undefined =>
+  closed && v === 0 ? undefined : v
+
+/**
+ * Maps a `/depth` response's data (S2) to a patch. Padding rows (price 0) are dropped. Totals of 0
+ * on both sides are not sent, as a 0 price is not: some brokers answer all zeros after the close,
+ * which must not replace the day's last totals. In session one side at 0 is an answer (a stock
+ * locked at a circuit has no sellers, or no buyers), so it stays. With `closed` (the symbol's market
+ * is closed), each total, the volume and the OI of 0 are dropped field by field: a 0 then is no
+ * answer, and must not replace that side's last total or the day's volume (final review (b), (c)).
+ */
+export const depthRestToPatch = (d: unknown, o: { closed?: boolean } = {}): QuotePatch => {
   const p = RestDepth.safeParse(d)
   if (!p.success) return {}
   const x = p.data
+  const closed = o.closed === true
+  const totals = (x.totalbuyqty ?? 0) !== 0 || (x.totalsellqty ?? 0) !== 0
   return compact({
     ltp: price(x.ltp),
     lastQty: price(x.ltq),
@@ -304,10 +317,10 @@ export const depthRestToPatch = (d: unknown): QuotePatch => {
     high: price(x.high),
     low: price(x.low),
     close: price(x.prev_close),
-    volume: x.volume,
-    oi: x.oi,
-    totalBuyQty: x.totalbuyqty,
-    totalSellQty: x.totalsellqty,
+    volume: dayFigure(x.volume, closed),
+    oi: dayFigure(x.oi, closed),
+    totalBuyQty: totals ? dayFigure(x.totalbuyqty, closed) : undefined,
+    totalSellQty: totals ? dayFigure(x.totalsellqty, closed) : undefined,
     depth: x.bids || x.asks ? book(restLevels(x.bids), restLevels(x.asks)) : undefined,
   })
 }
@@ -324,19 +337,23 @@ const MultiQuote = z.looseObject({
   ask: num,
 })
 
-/** Maps one `multiquotes` result's `data` to a patch. */
-export const multiquoteToPatch = (d: unknown): QuotePatch => {
+/**
+ * Maps one `multiquotes` result's `data` to a patch. With `closed`, a volume or OI of 0 is dropped,
+ * as `depthRestToPatch` drops it (final review (c)).
+ */
+export const multiquoteToPatch = (d: unknown, o: { closed?: boolean } = {}): QuotePatch => {
   const p = MultiQuote.safeParse(d)
   if (!p.success) return {}
   const x = p.data
+  const closed = o.closed === true
   return compact({
     ltp: price(x.ltp),
     close: price(x.prev_close),
     open: price(x.open),
     high: price(x.high),
     low: price(x.low),
-    volume: x.volume,
-    oi: x.oi,
+    volume: dayFigure(x.volume, closed),
+    oi: dayFigure(x.oi, closed),
     bid: price(x.bid),
     ask: price(x.ask),
   })

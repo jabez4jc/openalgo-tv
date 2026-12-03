@@ -79,8 +79,8 @@ client: it asks for `read:market read:charts` only, never `read:account` or `wri
 | `src/core/services/connection.test.ts` | `77b8a83` | `src/core/services/connection.test.ts` | Unchanged. |
 | `src/core/realtime/handshake.ts` | `77b8a83` | `src/core/realtime/handshake.ts` | Unchanged. |
 | `src/core/realtime/handshake.test.ts` | `77b8a83` | `src/core/realtime/handshake.test.ts` | Unchanged. |
-| `src/core/realtime/protocol.ts` | `77b8a83` | `src/core/realtime/protocol.ts` | Milestone 2, task 4: the order stream's subscribe builder (`subscribeOrdersMsg`), its ack's parse case and the `orders_ack` inbound kind are removed (the TV never asks for the order stream; `scripts/no-orders.test.mjs` scans this folder). An `order_update` frame still parses, and the feed drops it. |
-| `src/core/realtime/protocol.test.ts` | `77b8a83` | `src/core/realtime/protocol.test.ts` | Milestone 2, task 4: the order subscribe's builder and ack cases left with that code. |
+| `src/core/realtime/protocol.ts` | `77b8a83` | `src/core/realtime/protocol.ts` | Milestone 2, task 4: the order stream's subscribe builder (`subscribeOrdersMsg`), its ack's parse case and the `orders_ack` inbound kind are removed (the TV never asks for the order stream; `scripts/no-orders.test.mjs` scans this folder). An `order_update` frame still parses, and the feed drops it. Milestone 3, task 6b (`5e2f0ff`): `depthRestToPatch` drops totals of 0 on both sides (some brokers answer a REST depth read with all zeros after the close), as it drops a 0 price; one side at 0 stays (a stock locked at a circuit); the phone needs the same change. Milestone 3 final review: `depthRestToPatch` and `multiquoteToPatch` take `{ closed }`; closed, a 0 total, volume or OI is dropped field by field (the phone needs the same change). |
+| `src/core/realtime/protocol.test.ts` | `77b8a83` | `src/core/realtime/protocol.test.ts` | Milestone 2, task 4: the order subscribe's builder and ack cases left with that code. Milestone 3, task 6b: new case for the all-zero depth reply. Milestone 3 final review (`08ffe70`): new case for `{ closed }` (see that section). |
 | `src/core/realtime/types.ts` | `77b8a83` | `src/core/realtime/types.ts` | Unchanged. |
 | `src/core/chartsync/contract.ts` | `77b8a83` | `src/core/chartsync/contract.ts` | Milestone 1 kept constants and state types only. Milestone 2, task 3 made it the TV's whole contract (see that section). |
 | `src/core/chartsync/contract.test.tsx` | `77b8a83` | `src/core/chartsync/contract.test.tsx` | Milestone 1 left out the cases that need `src/dom` and the React seams. Milestone 2, task 3 brought them back for the TV's contract (see that section). |
@@ -189,8 +189,8 @@ stream and holds no `read:account`.
 | `src/core/realtime/subscriptions.test.ts` | `77b8a83` | `src/core/realtime/subscriptions.test.ts` | Unchanged. |
 | `src/core/realtime/tickStore.ts` | `77b8a83` | `src/core/realtime/tickStore.ts` | Unchanged. |
 | `src/core/realtime/tickStore.test.ts` | `77b8a83` | `src/core/realtime/tickStore.test.ts` | Unchanged. |
-| `src/core/realtime/polling.ts` | `77b8a83` | `src/core/realtime/polling.ts` | Unchanged. |
-| `src/core/realtime/polling.test.ts` | `77b8a83` | `src/core/realtime/polling.test.ts` | Unchanged. |
+| `src/core/realtime/polling.ts` | `77b8a83` | `src/core/realtime/polling.ts` | Milestone 3 final review: the quotes and depth polls tell `multiquoteToPatch` and `depthRestToPatch` whether the symbol's market is closed (`closed`), so a 0 total, volume or OI after the close never replaces the day's value. The phone needs the same change. |
+| `src/core/realtime/polling.test.ts` | `77b8a83` | `src/core/realtime/polling.test.ts` | Milestone 3 final review (`08ffe70`): new case for the polls after the close (see that section). |
 | `src/core/realtime/marketHours.ts` | `77b8a83` | `src/core/realtime/marketHours.ts` | Unchanged. |
 | `src/core/realtime/marketHours.test.ts` | `77b8a83` | `src/core/realtime/marketHours.test.ts` | Unchanged. |
 | `src/core/realtime/staleness.ts` | `77b8a83` | `src/core/realtime/staleness.ts` | Unchanged. |
@@ -401,6 +401,48 @@ runtime file (`.github/actions/android-build/action.yml`).
 
 Not copied, on purpose: `scripts/chart-runtime/worker-loop.js` and the indicator worker's runtime file (no custom
 JavaScript), and the phone's iOS build steps.
+
+## Release signing and the release check (release 0.1.0, task R1)
+
+The TV's release APK is signed with the phone's OpenAlgo release key (owner, 2026-12-01; design section 12), so the
+phone's signing plugin, release check and CI signing steps are copied. `fa1ae03` and `3462d14` are on openalgo-mobile's
+`main`. A row's commit is the phone's version of the file that the TV's copy was made from, with the changes in its row:
+
+- Whole files: `plugins/releaseSigning.js`, `plugins/releaseSigning.test.js`, `plugins/withReleaseSigning.js` and
+  the Gradle fixture are the phone's files at `fa1ae03`; `scripts/lib/release.mjs`, `scripts/release-check.mjs` and
+  `scripts/release.test.mjs` are its files at `3462d14`. None of these files changed on the phone's `main` after
+  those commits, through `f085058` (its v0.3.0 notes).
+- Parts, copied into files of the TV's own:
+  - `.github/actions/android-build/action.yml` is the TV's own file (written in `e2191e4`, the TV's APK build), with
+    three parts copied from the phone's at `3462d14`: the keystore inputs (which came in `fa1ae03`), the build step's
+    keystore handling (kept inside the build step since `25575ba`) and the verify step (its certificate check came in
+    `3462d14`). The phone's action did not change after `3462d14`, through `f085058`.
+  - `.github/workflows/ci.yml` is copied in part: the `android` job's Build APK inputs, `HAS_KEYSTORE` and the four
+    secrets as `fa1ae03` wrote them and `expect-cert-sha256` as `3462d14` added it. Those lines are unchanged through
+    `f085058`, but the phone's `ci.yml` did change after `3462d14`, in parts the TV did not copy: its `e2e-android`
+    job's timeout and its 0.3.0 flows (`c4746d4`, `1ccda89` and `21f29c1`).
+
+Whole files:
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `plugins/releaseSigning.js` | `fa1ae03` | `plugins/releaseSigning.js` | Unchanged. |
+| `plugins/releaseSigning.test.js` | `fa1ae03` | `plugins/releaseSigning.test.js` | Unchanged. |
+| `plugins/withReleaseSigning.js` | `fa1ae03` | `plugins/withReleaseSigning.js` | Unchanged; registered in `app.config.ts` after `withKeyDownEvents`. |
+| `test/fixtures/android/app-build.gradle` | `fa1ae03` | `test/fixtures/android/app-build.gradle` | Its first line names the TV's template, `expo-template-bare-minimum@58.0.36` (the phone's says 58.0.35); the rest is byte for byte the TV's `android/app/build.gradle` from that template, which is the phone's fixture. |
+| `scripts/lib/release.mjs` | `3462d14` | `scripts/lib/release.mjs` | `PACKAGE = 'in.openalgo.tv'`; `releaseApkName` gives `openalgo-tv-<version>.apk`; comments name the key as the OpenAlgo release key the phone has signed with since its v0.1.0. `RELEASE_CERT_SHA256` and the readers are unchanged. |
+| `scripts/release-check.mjs` | `3462d14` | `scripts/release-check.mjs` | The header names the TV's asset and says 0.1.0's `--min-version-code` is 0 (the TV's first release). The code is unchanged. |
+| `scripts/release.test.mjs` | `3462d14` | `scripts/release.test.mjs` | The phone's apksigner captures kept (the same certificate); the badging is the TV's (`in.openalgo.tv`, version code 1, from CI's APK of `57d6a9f`), with a debug-key capture from the same APK; versions are 0.1.0 and 0.1.1. New: `app.config.ts` names `PACKAGE`; the build step is run with a stand-in `gradlew` (the keystore reaches Gradle as `OA_` variables, the inputs are unset first, the keystore file is gone after the step when Gradle passes or fails, and nothing reaches `GITHUB_ENV` or another step); the verify step's names (`openalgo-tv-<version>-<sha7>.apk`, `-debugkey` without the keystore) and its summary; the `android-tv` job passes the four secrets and `expect-cert-sha256`. |
+
+Parts, copied into files of the TV's own:
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `.github/actions/android-build/action.yml` (the keystore inputs, the build step's keystore, the verify step) | `3462d14` | `.github/actions/android-build/action.yml` (the TV's own, since `e2191e4`) | The inputs and the build step's keystore handling as the phone's. The phone's "Verify signature and rename APK" replaces the TV's "Rename APK", after the TV's own APK check: it reads the signer through `scripts/lib/release.mjs` with the keystore and without (the phone's `sed` reads build-tools 36's lines only, so its debug summary is blank on 37); the names have no build number; the summary is headed "Android TV APK (release key)" or "(debug key)". |
+| `.github/workflows/ci.yml` (Build APK's signing inputs) | `fa1ae03`, `3462d14` | `.github/workflows/ci.yml` | `HAS_KEYSTORE` and the five inputs as the phone's, in the `android-tv` job. |
+
+The phone needs none of the TV's changes: its verify step's debug summary could read build-tools 37's lines the same
+way, which is cosmetic (its release path already reads them through `signerSha`).
 
 ## The grid of four and the TV's layouts (milestone 2, task 7)
 
@@ -649,3 +691,382 @@ TV-only; no shared file changed, and the phone needs none of it (it has no pane 
   `mutedForeground`; dark's muted foreground was 2.05:1 against the ring) and grows as it takes the focus; the
   keyboard's Done (which blurs the field, so Android gave the focus to the top bar) makes the box again as the
   preferred view, so it takes the focus back.
+
+## The web's watchlists reach the TV (milestone 3, task 2)
+
+OpenAlgo 2.0.3.9's read-only device lists route (TV design 8), read on every app open beside chart sync. Nothing was
+copied from the phone in this task: the shared sign-in, discovery, profile and conditional GET files gained what the
+route needs, and the controller is the TV's own. The phone needs none of these changes: it keeps and edits its own
+lists, and never reads the web's.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/core/auth/contract.ts` | `77b8a83` | `src/core/auth/contract.ts` | New `WATCHLIST_PATHS` (`/watchlist/api/device/lists`) and `WatchlistsEndpoints`; `DeviceEndpoints.watchlists` (absent on an older server, null for a block the app refuses). |
+| `src/core/auth/discovery.ts` | `77b8a83` | `src/core/auth/discovery.ts` | `watchlistsOf(v, base)`, by `chartSyncOf`'s rules: the URL the origin plus exactly its path, a positive integer version; else null, and device sign-in stays on. |
+| `src/core/auth/discovery.test.ts` | `77b8a83` | `src/core/auth/discovery.test.ts` | Test changed: new cases for the block (the 2.0.3.9 fixture's, another origin or path, versions 0 and 1.5, no block, the availability cache). |
+| `src/core/config/profile.ts` | `77b8a83` | `src/core/config/profile.ts` | `WatchlistsEndpointsSchema`; `DeviceEndpointsSchema.watchlists` kept as chart sync's is (`nullable().optional().catch(null)`), so an upgraded server's block survives a load and one the build cannot read is none. |
+| `src/core/config/profile.test.ts` | `77b8a83` | `src/core/config/profile.test.ts` | Test changed: the block round-trips, and `{ version: 'x' }` loads as null with the sign-in record kept. |
+| `src/core/http/conditional.ts` | `77b8a83` | `src/core/http/conditional.ts` | `ConditionalRequest.area` (default `chartsync`): the log line and the error's endpoint are `<area>.<route>`. A 429's Retry-After in seconds comes back as the reply's `retryAfterS` (only when present). The phone does not need either. |
+| `src/core/http/conditional.test.ts` | `77b8a83` | `src/core/http/conditional.test.ts` | Test changed: the area's log line, its failure and ban endpoints, and `retryAfterS`. |
+| `src/core/chartsync/controller.test.ts` | `77b8a83` | `src/core/chartsync/controller.test.ts` | Test changed: imports the `Xhr` fake and its `Reply` type from `test/helpers/fakeXhr.ts`; no case changed. |
+| `src/core/services/services.tsx` | `77b8a83` | `src/core/services/services.tsx` | `Services.watchlists` (`createWebWatchlists`), over chart sync's XMLHttpRequest, bearer source, `canSend` and ban guard, with `readAvailability` as its discovery; `open('cold')`, `poke()`, `appState()` and `dispose()` wherever chart sync's are called; `leave()` forgets it beside chart sync; `ServicesProvider` also provides `WatchlistsContext`. |
+| `src/core/services/services.test.ts` | `77b8a83` | `src/core/services/services.test.ts` | Test changed: the fake XMLHttpRequest also answers the lists route, a chart sync profile also holds the watchlists block; new watchlists cases (the cold read, a long return, a ban lifted, a 2.0.3.8 sign-in on a server since upgraded, a 2.0.3.8 server, no platform, a sign-in the server ended, no tokens, dispose, `useWatchlists`). |
+
+Written for the TV (not a copy): `src/core/watchlists/` (`contract.ts`, `schemas.ts`, `controller.ts` and their
+tests; the phone's nearest file is `src/market/watchlists/store.ts`, its own editable lists),
+`src/features/account/signOut.ts` and `signOut.test.ts` (sign-out forgets the web watchlists' copy),
+`test/helpers/fakeXhr.ts` (the `Xhr` fake moved out of chart sync's controller test, its server now an interface) and
+`test/helpers/fakeWatchlists.ts` (the screens' fake), and `scripts/no-orders.test.mjs` (`src/core/watchlists` scanned).
+
+Not copied, on purpose: the phone's `src/market/watchlists/store.ts` (the phone edits its lists; the TV only reads the
+web's).
+
+## Live quotes for a screen, at most four renders a second (milestone 3, task 3a)
+
+The watchlist and the option chain read their quotes through the phone's live hooks, from the services container's
+feed, polling and tick store. The copies keep the phone's code and cases; the TV adds a throttle (TV design 5.2: at most
+4 updates a second per tile and for the panel) and a quote with no polling consumer. The phone needs neither: its rows
+re-render at the tick store's frame rate, and its option chain polls through TanStack Query. For each path below, the
+tree at `77b8a83` is the same as at the v0.2.0 merge `c1963f7` and at mobile HEAD `f085058`.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/core/realtime/useQuote.ts` | `77b8a83` | `src/core/realtime/useQuote.ts` | `useQuoteFrom(store, key, active, everyMs = 0)` and `useQuote(key, active, everyMs = 0)`: with `everyMs` > 0 no two notifications are closer than `everyMs`, and a trailing one shows the last value. The subscribe and the snapshot read are memoised (`useCallback` over `[store, key, active, everyMs]` and `[store, key]`), so a parent re-render does not re-subscribe; the window's last notify time and its trailing timer are refs, and the timer is cleared on unsubscribe (unmount, a new key, inactive). `useDepth`, `useFeedStale` and `TickStoreContext` unchanged. |
+| `src/core/realtime/useQuote.test.tsx` | `77b8a83` | `src/core/realtime/useQuote.test.tsx` | Test changed: the phone's two cases unchanged; new cases for the throttle (20 ticks in 1,000 ms, a parent re-render between ticks, unmount and a new key clearing the trailing timer, `everyMs` 0). |
+| `src/core/realtime/useLive.ts` | `77b8a83` | `src/core/realtime/useLive.ts` | Partial copy (`LiveServices`, `LiveContext`, `useLiveQuote`; `useLiveDepth` and `LiveDepth` left out). New `LIVE_EVERY_MS = 250`; `useLiveQuote(exchange, symbol, mode = 2, everyMs = 0, poll = true)` passes `everyMs` to `useQuoteFrom`, and with `poll` false registers no `quotes` polling consumer. |
+| `src/core/realtime/useLive.test.tsx` | `77b8a83` | `src/core/realtime/useLive.test.tsx` | Partial copy (kept: "B7 useLiveQuote acquires mode 2 and registers while active, releases on blur"; left out with the hook: "B7 useLiveDepth(…, 20) acquires mode 3 depth 20 and reports confirmedDepth 5"); new cases for `LIVE_EVERY_MS`, mode 2 at 250 ms acquired once and released on unmount, and mode 1 with no polling consumer. |
+| `src/core/services/services.tsx` | `77b8a83` | `src/core/services/services.tsx` | `ServicesProvider` also provides `LiveContext` (one `useMemo` object over the container's `realtime`, `polling` and `store`) and `TickStoreContext` (`store`). On the phone the app shell provides them. |
+| `src/core/services/services.test.ts` | `77b8a83` | `src/core/services/services.test.ts` | Test changed: new case, the live hooks' context under `ServicesProvider` is the container's and the same object after a re-render. |
+
+Written for the TV (not a copy): nothing.
+
+Not copied, on purpose: the phone's `useLiveDepth` (the watchlist's depth panel reads depth its own way in Task 6:
+`useDepthPanel`, after the focus rests, with one REST read when the stream gives none).
+
+## Numbers, times, contracts and market hours both screens share (milestone 3, task 3b)
+
+The watchlist and the option chain show prices, quantities, open interest and strikes as the phone does, a time as
+the phone's option chain does, a contract as the TV's chart does, and "Market closed" from the server's calendars the
+chart already reads. For each path below, the tree at `77b8a83` is the same as at the v0.2.0 merge `c1963f7` and at
+mobile HEAD `f085058`. The phone needs none of these changes: `src/ui/format.ts` is copied unchanged, and the rest is
+the TV's own.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/ui/format.ts` | `77b8a83` | `src/ui/format.ts` | Unchanged. |
+| `src/ui/format.test.ts` | `77b8a83` | `src/ui/format.test.ts` | Unchanged. |
+| `src/features/optionchain/model.ts` | `77b8a83` | `src/ui/clock.ts` | Partial copy (`istTime` and its `two` helper), word for word; it reads `istClock` from the TV's `core/realtime/marketHours.ts` as the phone's does. |
+
+Written for the TV (not a copy):
+
+- `src/ui/clock.test.ts` (the phone tests `istTime` only through its option chain screen).
+- `src/market/instruments/derivative.ts` and `derivative.test.ts`: `derivativeOf(symbol, now)`, the chart's
+  `symbolLabel` parse (`DERIVATIVE` and the compact expiry, TV milestone 2 tasks 9b and 10) moved out of
+  `src/features/chart/copy.ts`, which now builds `symbolLabel` from it with the same outputs (`copy.test.ts`
+  unchanged). The phone's nearest code is `src/market/options/expiry.ts` and its option chain's `legLabel`.
+- `src/market/chart/sources.ts`: `chartSourcesFor(s)` moved here unchanged from `src/features/chart/useGridGateway.ts`
+  (which, with `useGridPage.ts`, imports it from here), so the chart and both new screens share one calendar read per
+  services container. The phone keeps the calendars in TanStack Query (`src/market/chart/queries.ts`).
+- `src/market/chart/marketOpen.ts` and `marketOpen.test.tsx`: `isMarketOpen` (the server's calendar for the exchange an
+  instrument follows, else `isExchangeOpen`), `MARKET_OPEN_RECHECK_MS` and `useMarketOpen`. The phone's screens read
+  `isExchangeOpen` alone.
+
+Not copied, on purpose: the rest of the phone's `src/features/optionchain/model.ts` (Task 7 takes what the TV's chain
+needs; the order ticket's `legTicket`, `ticketPrice` and `ticketCaption` are never copied).
+
+## The watchlist: the web's lists as live tiles (milestone 3, task 4)
+
+The watchlist screen, `/watchlist`: the web's lists as tabs and the shown list as live tiles, windowed a row at a time,
+each newly mounted row seeded by one `multiquotes` read, and OK opening a symbol in the chart's active pane. The seed
+is the phone's snapshot, cut to what the TV needs; the screen, its tiles and its tabs are written for the TV. The live
+hooks shared in task 3a gained a monotonic clock and a per-screen ticker (carried from tasks 3a to 3c's review); the
+phone needs neither, since its rows re-render at the tick store's frame rate with no throttle. For each path below,
+the tree at `77b8a83` is the same as at the v0.2.0 merge `c1963f7` and at mobile HEAD `f085058`.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/features/watchlist/api.ts` | `77b8a83` | `src/features/watchlist/seed.ts` | Partial copy (`useSeedQuotes`: the seed time taken before the request and `store.seed(k, multiquoteToPatch(r.data), at)` only), as `useSeedMounted(items, active)`: one read for the mounted keys not seeded since the screen came to the front; a read that fails leaves its keys unseeded, so their next mount reads again. Added for the TV's window (task 4 fix round 1): a move within 200 ms (`SEED_REST_MS`) of the one before waits for the window to rest, and a read is aborted once none of its rows is mounted or the screen leaves the front, its keys unseeded again. The phone needs neither: its seed reads the whole list once a focus. Left out: the unknown-symbol set, the broker block and the instrument cache. Milestone 3 final review (`08ffe70`) and task 9a: see that section. |
+| `src/core/realtime/useQuote.ts` | `77b8a83` | `src/core/realtime/useQuote.ts` | (Copied in task 3a.) The throttle's window runs on a monotonic clock (`performance.now`), and `QuoteTickerContext`: under a screen's ticker the hook asks the ticker to tell it, so the screen's tiles commit together, once per window. |
+| `src/core/realtime/useQuote.test.tsx` | `77b8a83` | `src/core/realtime/useQuote.test.tsx` | Test changed: new cases for a wall clock set back during a window, three tiles under one ticker (one commit per 250 ms window), and a tile that leaves while the window is open. |
+
+Written for the TV (not a copy):
+
+- `src/features/watchlist/Tile.tsx` (the phone's `src/features/watchlist/components/WatchRow.tsx`): a tile of four
+  lines and the day's range bar, its edge in the day's colour, `memo`'d and holding its own mode-2 quote.
+- `src/features/watchlist/ListTabs.tsx` (the phone's `src/features/watchlist/components/ListTabs.tsx`): the web's lists
+  as dense pills in a focus guide whose destination is the shown list's tab, with Try again at the row's end.
+- `src/features/watchlist/WatchlistScreen.tsx` (the phone's `src/features/watchlist/screens/WatchlistScreen.tsx`): the
+  windowed tiles, the focus kept by `EXCHANGE:SYMBOL` through refreshes, the shown list following the rested tab.
+- `src/features/watchlist/model.ts`, `copy.ts`, `layout.ts` and their tests `model.test.ts`, `layout.test.ts` and
+  `watchlist.test.tsx`; `src/features/chart/pick.ts`, `index.ts` and `pick.test.ts` (`pickForChart`, the chart's one
+  export to other features); `src/ui/tv/box.ts`; `src/core/realtime/ticker.ts` and `ticker.test.ts`; the route
+  `src/app/(app)/watchlist.tsx`.
+- TV files changed: `src/ui/tv/WindowedRows.tsx` (a first row a shrunk list no longer reaches is clamped),
+  `src/ui/tv/TvButton.tsx` and `src/ui/tokens.ts` (the dense pill, `densePill`, and `selected`),
+  `src/market/chart/sources.ts` and `marketOpen.ts` (a calendar read that fell back to the defaults is asked for
+  again at the sources' retry), `test/helpers/textWidth.ts` (Roboto's `,`, `(`, `)`, `%`, `+` and `:`, from the same
+  Roboto 2.001047 file), and `scripts/no-orders.test.mjs` (`src/features/watchlist` scanned).
+
+Not copied, on purpose: the phone's edit controls, sheets, search-to-add bar and index strip
+(`src/features/watchlist/components/EditControls.tsx`, `ListSheets.tsx`, `SearchAddBar.tsx`, `IndexStrip.tsx` and
+`indexStrip.ts`), its group headers and row model (`GroupHeader.tsx`, `rows.ts`): the TV only shows the web's lists.
+
+## The bottom row's Watchlist, and the watchlist in the search (milestone 3, task 5; nothing copied)
+
+Ruling M3-R1 ("Bottom row, left") and ruling M3-R2 (a watchlist pick keeps the grid, as M2-R22 has a search pick do).
+Nothing was copied from the phone. Only the TV's own parts changed: `ChartScreen.tsx` and `copy.ts` hold copied
+pieces (the page lifecycle and the sync line's sentences, in the milestone 2 rows above), and those pieces did not
+change. The phone needs none of this.
+
+Written for the TV (not a copy): `src/features/chart/ChartToolbar.tsx` (the row's leading `opens`, Watchlist first,
+entered from a bottom-row pane at Watchlist), `ChartScreen.tsx` (`openAway` for every screen over the chart, with the
+search's double press guard; Back from the watchlist with no pick gives Watchlist the focus), `TopBar.tsx` (its
+`onFocus` names the button, for the hint), `SearchScreen.tsx` (the shown web watchlist's first 50 symbols with nothing
+typed), `copy.ts` (`CHART_COPY.watchlist`, `TOOL_HINT`, `HINT_COPY.topBarOpen`, the row's hints with Left/Right,
+`SEARCH_COPY.fromWatchlist`, `SEARCH_HINT.fieldWatchlist`), and
+`src/features/watchlist/WatchlistScreen.tsx` (Back only while the screen is in front, and never latched: with nothing
+beneath, the chart's route replaces it; from task 4's review).
+
+## The market depth panel beside the tiles (milestone 3, task 6)
+
+The watchlist's depth panel follows the tile the focus rested on for 300 ms: the socket's mode 3 at 5 levels for that
+one symbol, one REST depth read when the stream gives no priced book within 2,000 ms, the polling engine's depth
+consumer while the feed is not live, and "Market closed" from the server's calendars. The ladder's rows are the
+phone's, changed for one scale across the panel; the panel and its data hook are written for the TV. For each path
+below, the tree at `77b8a83` is the same as at the v0.2.0 merge `c1963f7` and at mobile HEAD `f085058`. The phone does
+not need the change: its ladder is a screen of its own with a bar scale per side, and its levels open a ticket.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/features/depth/model.ts` | `77b8a83` | `src/features/watchlist/depth.ts` | Partial copy (`LadderRow`, `ladderRows`), changed: a level priced 0 (a broker's padding) is dropped, and `share` is a level's quantity over the largest shown on either side (the phone: on its own side), so both sides read on one scale. New for the TV: `DEPTH_STREAM_WAIT_MS`, `DEPTH_LEVELS`, `hasPricedLevel`, `buyShare`, `isIndex`, `DepthLine` and `depthLine`. Left out: `levelTicket`, `LadderSide`, `CONFIRM_SETTLE_MS`, `LEVEL_TICKS` and `NO_BOOK_MS`. |
+| `src/features/depth/model.test.ts` | `77b8a83` | `src/features/watchlist/depth.test.ts` | Partial copy. Kept unchanged: "keeps price, quantity and orders; a level without orders has none" and "an empty side, or a side of zero quantities, has no bars". Kept with one value changed: "at most n levels a side, the share taken over those shown" (its ask's share is 0.05, 10 over the bid's 200, on the panel-wide scale; the phone's is 1). Changed: the first case, "each level's share is its quantity over its own side's largest", is now "bids of quantity 400 and asks of 1000 give shares 0.4 and 1". Left out: the `levelTicket` case. New cases: five price-0 levels a side, `buyShare`, `isIndex`, `depthLine`'s precedence and the constants. |
+
+Written for the TV (not a copy):
+
+- `src/features/watchlist/DepthPanel.tsx` (the phone's `src/features/depth/components/DepthPanel.tsx` and
+  `Ladder.tsx`): the header, the status line, the ladder (or the one sentence in its place), Buy and Sell as the day's
+  totals over their ratio bar, the stats and the circuit line. Nothing in it is focusable or pressable: no level opens
+  anything.
+- `src/features/watchlist/useDepthPanel.ts` (the phone's `src/features/depth/hooks/useDepthBook.ts`): mode 3 held for
+  the rested symbol whatever the feed's state, the live wait and its one read (the book and the day's totals only, so a
+  reply never takes the price back behind a newer tick), the polling consumer when not live, and the line's
+  precedence.
+- `src/features/watchlist/copy.ts` (`DEPTH_COPY`), `layout.ts` (the panel's rows, columns and gaps), `model.ts`
+  (`nameOf`, shared by the tile and the panel's header), `WatchlistScreen.tsx` (the rested tile feeds the panel, under
+  the tiles' ticker) and the tests `layout.test.ts` ("the fullest panel fits") and `watchlist.test.tsx`.
+- From task 4's review: `WatchlistScreen.tsx` (the screen's ticker made anew by a setup after a cleanup; the tabs' hint
+  reads the focused tab's list as it is now), `Tile.tsx` (the range bar's track, a tile's edge before it has a direction
+  and the loading frames' edge are the new `outline` token), `ListTabs.tsx` (a focused tab is scrolled fully in with its
+  grow's margin), `seed.ts` and `seed.test.tsx` (a move with nothing to read is not a move; a read a cleanup drops is
+  unseeded at once), and `src/ui/tokens.ts` (`outline`: the palette's own grays, at least 3:1 against the card and the
+  background in light and dark).
+
+Not copied, on purpose: the phone's level ticket (`levelTicket` and its case: the TV opens no ticket), its level switch
+(5, 20 or 30 levels) and level check (`CONFIRM_SETTLE_MS`, `LEVEL_TICKS`, the downgraded broker pairs on `Trading`),
+`NO_BOOK_MS` and its read-error card with a retry button (the TV says "Market depth could not be read" and reads again
+when the focus rests on a tile again), `src/features/depth/screens/DepthScreen.tsx` and `depth.test.tsx`.
+
+## The depth panel's finishing fixes, and the Type to find box (milestone 3, task 6b)
+
+From task 6's review and task 11c's. One shared file changed: the REST depth read's totals. The phone needs the same
+change: its depth screen shows "Total buy qty" and "Total sell qty" from the same `depthRestToPatch`, and a broker
+that answers all zeros after the close replaces the day's last totals there too. For each path below, the tree at
+`77b8a83` is the same as at the v0.2.0 merge `c1963f7` and at mobile HEAD `f085058`.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/core/realtime/protocol.ts` | `77b8a83` | `src/core/realtime/protocol.ts` | `depthRestToPatch`: totals of 0 on both sides are not sent (absent from the patch), as a 0 price is not; one side at 0 is kept (a stock locked at a circuit has no sellers, or no buyers). The tick's totals (`tickToPatch`) are unchanged. |
+| `src/core/realtime/protocol.test.ts` | `77b8a83` | `src/core/realtime/protocol.test.ts` | Test changed: new case for the all-zero reply, one side at 0 and one total alone. |
+
+Written for the TV (not a copy):
+
+- `src/features/watchlist/DepthPanel.tsx`: the live price (`type.body` bold) and the day's change under the header;
+  the ladder's head is Buy and Sell with the day's totals over the ratio bar (the Qty, Bid and Ask head is gone to
+  make the price's room); every word and number in the foreground or the muted foreground; a level row's halves
+  16 dp apart, each quantity `levelQty`; the empty list's sentence.
+- `src/features/watchlist/depth.ts` (`levelQty`, `LEVEL_QTY_MAX`), `layout.ts` (`DEPTH_PRICE_TEXT`, `QUOTE_GAP`,
+  `DEPTH_ROWS.quote`, `LEVELS_HEIGHT`, `LADDER_HEIGHT` as the ladder's head, ratio bar and levels, `DEPTH_MIDDLE` and
+  `depthHalf` in place of `DEPTH_COLUMNS` and `depthColumns`), `copy.ts` (`DEPTH_COPY.emptyList`; `qty`, `bid` and
+  `ask` gone), `model.ts` (`dayChange`, shared by the tile and the panel), `useDepthPanel.ts` (the feed's state
+  followed in an effect, not read in a render, so a feed that flips does not re-render the panel) and
+  `WatchlistScreen.tsx` (the panel's `empty` idle state); the tests `depth.test.ts`, `layout.test.ts` and
+  `watchlist.test.tsx`.
+- `src/ui/tokens.ts`: `dayText`, the day's colours as text at 4.5:1 or more in both themes.
+- `src/ui/tv/Focusable.tsx` (`held`: the ring and the grow stay while the focus is in what the control holds) and
+  `src/ui/tv/TvTextField.tsx` (a framed box rests with a thin edge in the `outline` token inside the ring's place;
+  while the box or its TextInput has the focus, the standard ring and the grow; the comments on a plain field's
+  `preferred` say what it does on Android TV), with their tests.
+- `src/features/chart/copy.ts`: Type to find's hints say OK types (`OK: type · Down: results`, `OK: type · Down:
+  groups`, `OK: type · Back: go back`); `paneMenu.test.tsx` follows.
+
+Not copied, on purpose: the phone's ladder shows a level's whole quantity (`fmtQty`) in a screen of its own; the TV's
+third-of-the-screen panel needs `levelQty`, and the phone does not.
+
+## The option chain's data: expiries, the chain poll and the live leg merge (milestone 3, task 7)
+
+The option chain reads the underlying's expiries and the shown expiry's chain as the phone does, with the server's
+Greeks (`with_greeks`), and merges a leg's tick into its row with the phone's `mergeLeg` and `mergeRow`. The TV
+reprices nothing (TV design 5.4: the web's Black-76 engine is not in the phone's git), so the phone's repricing is left
+out, and the chain's reads are the TV's own (no TanStack Query). For each path below, the tree at `77b8a83` is the same
+as at the v0.2.0 merge `c1963f7` and at mobile HEAD `f085058`. The phone needs none of these changes: the copies are
+unchanged or partial, and the test helper's `greeks` reply is the TV's, since the phone computes its own Greeks.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/market/options/schemas.ts` | `77b8a83` | `src/market/options/schemas.ts` | Unchanged (`ExpirySchema`, `OptionChainSchema`, `OptionChain`, `ChainRow`, `ChainLeg`). |
+| `src/market/options/expiry.ts` | `77b8a83` | `src/market/options/expiry.ts` | Unchanged (`EXPIRY_CUTOFF_IST`, `toDdmmmyy`, `toDashed`, `expiryInstantMs`, `serverYears`, `parseOptionSymbol`, `optionsExchangeOf`). |
+| `src/market/options/expiry.test.ts` | `77b8a83` | `src/market/options/expiry.test.ts` | Partial copy, with a header (kept, unchanged: "cut-offs: NFO 15:30, CDS 12:30, MCX 23:30 IST", "an expiry that is not a calendar date has no instant", "expiries convert between DD-MMM-YY and DDMMMYY", "symbols parse: NIFTY28NOV2424000CE, USDINR28NOV2483.50CE, M&M28NOV241500PE, BAJAJ-AUTO…", "what parse_option_symbol refuses does not parse", "the options exchange of an underlying, as the services derive it", "serverYears floors at 1e-4 before the cut-off and is 0 after it"; left out with its `black76` and `test/helpers/golden` imports: "expiry day after the cut-off: every spot leg is null and withGreeksChain is all null (RF 1)"). |
+| `src/market/options/live.ts` | `77b8a83` | `src/market/options/live.ts` | Partial copy (`STRIKE_COUNTS`, `StrikeCount`, `DEFAULT_STRIKE_COUNT`, `CHAIN_REFRESH_LIVE_MS`, `QuoteOf`, `mergeLeg`, `mergeRow`, `underlyingOf`, `needsFutures`, with the private `roundToTick`, `legKey` and exchange sets), word for word; the header says what is left out, and the `./expiry` import names `toDdmmmyy` alone. Left out: `livePricing`, `priceRow`, `liveChain`, `chainExpiryTs`, `FORWARD_THROTTLE_MS`, `ChainPricing`, `LiveOptions`, the rate and the `@/lib/optionGreeks` import. |
+| `src/market/options/live.test.ts` | `77b8a83` | `src/market/options/live.test.ts` | Partial copy, with a header (kept: the three `underlyingOf` cases unchanged; "the strike counts, the refresh and the throttle are the web page’s" without the throttle line, under the phone's name (task 8 restored it; task 7 had renamed it); "a tick replaces the LTP and the top of the book, rounded to the tick" under `describe('mergeRow')`, merging the ATM row through `mergeRow` (the call's tick, the put's leg kept as it is), its `mergeLeg` lines for a quote without depth and no quote unchanged. Left out with the repricing: the `chainExpiryTs` cases, "Greeks per leg from the mid, the forward from the ATM pair, t from the expiry", "a clock 3 minutes behind the server shortens t by those minutes", "each row priced alone equals the chain priced at once" and "an expired chain keeps the server's Greeks and forward; nothing is clamped"). |
+| `test/helpers/chains.ts` | `77b8a83` | `test/helpers/chains.ts` | Changed: `chainReply(s: ChainSpec & { greeks?: boolean })`. `greeks: true` gives every leg an `implied_volatility`, `delta`, `gamma`, `theta` and `vega`, smooth in the strike and rounded as the server rounds them (IV 2 dp, delta 4, gamma 6, theta 4, vega 4), and sets `greeks_included: true`. The phone does not need it: it computes its Greeks itself. |
+| `src/features/optionchain/model.ts` | `77b8a83` | `src/features/optionchain/model.ts` | Partial copy (`LadderRow`, `LadderItem`, `ladderItems`, `strikeId`, `maxOi`, `changePct`, `GREEKS`, `Greek`, `GREEK_LABEL`, `GREEK_DP`, `greekOf`, `expiryLabel`, `daysTo`, `expiryChip`, `refreshFailed`, `noStrikes`, `noExpiries`, `chainTotals`, `footerLine`), word for word, with `istTime` imported from `src/ui/clock.ts` (task 3b). New, the TV's: `chainEveryMs(live, network, open)` (30,000 ms live, `POLL_RATES.optionchain` otherwise, null while the options exchange is closed), `nearestStrike(strikes, strike)` (the first of two as near), and `EXPIRY_EMPTY_RECHECK_MS` (30,000 ms) and `expiriesStaleAt(list, at)` (task 7 fix round 1, see the `data.ts` row). |
+| `src/market/options/data.ts` | `77b8a83` | `src/features/optionchain/model.ts` | Partial copy (task 7 fix round 1): `EXPIRY_FRESH_MS` and its comment, word for word. `expiriesStaleAt(list, at)` is the file's `expiriesQuery` `staleTime` rule as the time a list is read again: an empty list after the TV's `EXPIRY_EMPTY_RECHECK_MS` (30,000 ms; the phone's is "at once", on its next trigger), any other after `EXPIRY_FRESH_MS` or at the next IST midnight, whichever is first. The phone's day is the server's (`ServerClock`); the TV has no server clock and takes the device's, the 15 minutes bounding any skew. The rest of the file (`createOptionsData`, `futuresPrice`, `chain`) is not copied. |
+| `src/market/optionChain.ts` | `77b8a83` | `src/market/options/target.ts` | Partial copy (`INDEX_OPTION_UNDERLYINGS`, and the private `listed`), word for word. |
+| `src/features/optionchain/model.ts` | `77b8a83` | `src/market/options/target.ts` | Partial copy (`UNDERLYING`, now exported, `ChainTarget`, `DEFAULT_TARGET`), word for word. |
+| `src/features/optionchain/optionchain.test.tsx` | `77b8a83` | `src/features/optionchain/model.test.ts` | Partial copy (one case, unchanged: "one live spot marks ATM, the money and its own place (ux OC-3)"); new cases for `chainEveryMs` and `nearestStrike`. |
+
+Written for the TV (not a copy):
+
+- `src/market/options/target.ts`'s `chainTargetOf(exchange, symbol)` and `pickerTargets(items)`, and
+  `target.test.ts`: which chain the active pane's symbol and the watchlist's rows open. `chainTargetOf` stands for the
+  phone's `optionChainTarget` (`src/market/optionChain.ts`) and its model's `targetOf`. The TV has no symbol master, so a
+  contract's underlying comes from its symbol (`derivativeOf`, task 3b), and an NSE stock opens its chain without a
+  check (the expiry read says when it has none).
+- `src/features/optionchain/useOptionChain.ts` and `useOptionChain.test.tsx`: the expiries, the chain at the shown
+  expiry (`strike_count` 10, `with_greeks` true), and its poll, a `custom` polling consumer at `chainEveryMs` while the
+  screen is active. It stands for the phone's `src/features/optionchain/hooks/useOptionChain.ts`, `useChainFeed.ts` and
+  `src/market/options/data.ts`, on TanStack Query there. It keeps `data.ts`'s freshness rule (task 7 fix round 1): the
+  option chain stays open for days (keep-awake), so while the screen is active the list is read again at
+  `expiriesStaleAt`, when the screen shows again with a stale list (the phone's `enabled: active`), when the options
+  exchange opens, and behind the chain on Try again; the list and the chain stay on screen meanwhile. The phone needs no
+  change: its `data.ts` holds the rule, and its chain re-reads a stale list each time the screen becomes active.
+
+Not copied, on purpose: the Black-76 engine (`black76.ts`, `engine.ts`, `greeksChain.ts`, `pyRound.ts` and their tests,
+and the web's `optionGreeks.ts`) and repricing (`livePricing`, `priceRow`, `liveChain`); the phone's chain screen and
+its components (Task 8 writes the TV's); the rest of the phone's `model.ts` (the order ticket's `legTicket`,
+`ticketPrice` and `ticketCaption` are never copied).
+
+## The option chain screen at TV size, from the bottom row (milestone 3, task 8; nothing copied)
+
+The option chain screen, `/optionchain`, reached from the chart's bottom row (ruling M3-R1): the header, the expiry
+row, the ladder of 21 strikes with the spot's row windowed 7 rows at a time, the footer, the hint line, and the
+underlying picker. OK on a leg opens it in the chart's active pane, the grid kept (ruling M3-R2). Nothing was copied
+from the phone in this task: the screen and its parts are written for the TV over task 7's copies (the model, the
+schemas, the leg merge). The phone needs none of it.
+
+Written for the TV (not a copy):
+
+- `src/features/optionchain/OptionChainScreen.tsx` (the phone's `src/features/optionchain/screens/OptionChainScreen.tsx`
+  and `components/ChainHeader.tsx`): the header with the live spot (mode 2 on `underlyingOf`), the column head, the
+  windowed ladder whose focus is kept as a strike and a side through refreshes, the one-button problems, the footer,
+  Back (the picker first) and keep-awake (`openalgo-tv-option-chain`).
+- `src/features/optionchain/StrikeRow.tsx` (the phone's `components/StrikeRow.tsx`): a call half, the strike and a
+  put half, each half holding its leg's mode-1 quote with no polling consumer and merging its tick (`mergeLeg`) only
+  while the feed is live; `memo`'d on plain props. Also the spot's row and the loading frames.
+- `src/features/optionchain/ExpiryRow.tsx` (the phone's `components/ExpiryPicker.tsx`): the expiries as dense pills
+  with the phone's `expiryChip`, in a focus guide whose destination is the shown expiry.
+- `src/features/optionchain/UnderlyingPicker.tsx` (the phone's `components/UnderlyingPicker.tsx`): a side panel that
+  keeps the focus while open, a framed search field over a windowed list of at most 50 rows (the index underlyings,
+  then the shown web watchlist's), searching as the symbol search does.
+- `src/market/instruments/useSymbolSearch.ts` and its test: moved out of the TV's own `SearchScreen.tsx` (400 ms after
+  the last change, the search before aborted, at most 50 distinct rows), which now uses it with no change to what it
+  shows; the phone's searches are its screens' own.
+- `src/features/optionchain/copy.ts`, `layout.ts`, `cells.ts` and the tests `layout.test.ts` and
+  `optionchain.test.tsx`; the route `src/app/(app)/optionchain.tsx`; `src/features/chart/away.ts` (the routes the
+  chart opens over itself); `src/ui/tv/rowWindow.ts`'s `firstShownAround` (a heading or the spot's row beside the
+  focused row is shown with it, so Up or Down at the window's edge reaches the next row).
+- TV files changed: `src/features/chart/ChartScreen.tsx` (Option chain on the bottom row; Settings through `openAway`
+  and its guard; the row's hint offers Left/Right only while another button can take the focus), `copy.ts`
+  (`CHART_COPY.optionChain`, `toolHint`, the grid's "Down: watchlist and tools", the pane's hint in the app's own form),
+  `SearchScreen.tsx` (on `useSymbolSearch`), `scripts/no-orders.test.mjs` (`src/features/optionchain` scanned; the
+  option and GTT order routes added), and `src/features/optionchain/useOptionChain.ts` (from task 7's review: a read
+  that is out survives a change of the poll's rate, superseded reads are aborted, a failing refresh logs its first
+  failure and its recovery, the poll registered again reads at once when its last read is stale, and a re-read during
+  the server's morning rebuild keeps the shown list). The phone's hooks run on TanStack Query, which aborts and keeps
+  as it should; its list re-read could meet the morning rebuild too, which this task leaves to the phone's own
+  review.
+
+Not copied, on purpose: the phone's `components/LegSheet.tsx` and the ticket parts of its `model.ts` (the TV places no
+order), and `components/ChainSkeleton.tsx` (the TV shows its real layout while it loads instead).
+
+
+## The option chain's finishing fixes (milestone 3, task 8b; nothing copied)
+
+From task 8's review. Nothing was copied from the phone. One shared file changed: `src/ui/tokens.ts` gains the TV's
+own `ladder` group (the in-the-money fill, the ATM strike's fill and words, and the ladder's rise and fall shades,
+each checked for contrast in light and dark); the phone's `light`, `dark` and `trade` groups are unchanged, and the
+phone needs none of it (its option chain draws its own rows).
+
+TV files changed (written for the TV): `src/features/optionchain/StrikeRow.tsx` (a half's cells are one memoised
+element and its handlers are kept, so a tick renders the half alone: Animated keys its props by an array child, and an
+array new each tick set the half's ref again and rendered the screen; the `ladder` colours), `OptionChainScreen.tsx`
+(a D-pad move spends a new chain's ATM ask; the ATM leg is the put when the strike lists no call; the header's and an
+expiry's hints name Down only for what it reaches; Underlying gives up width), `ExpiryRow.tsx` (one destinations array
+while the shown pill stays), `copy.ts` (`DownTo`, the hints as functions of it), `layout.ts` (`HEADER`),
+`useOptionChain.ts` (an empty re-read never replaces a list with expiries; a list without the shown expiry replaces it
+only after its cut-off, or on Try again), `src/market/instruments/useSymbolSearch.ts` (`submitSearch`: the keyboard's
+Done searches again after a failed search), used by `src/features/chart/SearchScreen.tsx` and `UnderlyingPicker.tsx`.
+The phone's list re-read could meet the empty or partial lists of the server's morning rebuild too (task 8 noted it);
+left to the phone's own review.
+
+## The final review's fixes (milestone 3, `08ffe70`) and its leftovers (task 9a)
+
+Nothing was copied from the phone. The shared files changed, and whether the phone needs each change. For each path
+below, the tree at `77b8a83` is the same as at the v0.2.0 merge `c1963f7` and at mobile HEAD `f085058`.
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/core/realtime/protocol.ts` | `77b8a83` | `src/core/realtime/protocol.ts` | `08ffe70`: `depthRestToPatch` and `multiquoteToPatch` take `{ closed }`; closed (the symbol's market is shut), a 0 total, volume or OI is dropped field by field, so a broker's zeros after the close never replace the day's values; in session one side at 0 stays (a stock locked at a circuit). The phone needs the same change. |
+| `src/core/realtime/protocol.test.ts` | `77b8a83` | `src/core/realtime/protocol.test.ts` | `08ffe70`: test changed: new case "closed: each total, the volume and the OI of 0 are not sent, field by field; in session they are". |
+| `src/core/realtime/polling.ts` | `77b8a83` | `src/core/realtime/polling.ts` | `08ffe70`: the quotes and depth polls pass `closed` (`isExchangeOpen` for the result's exchange, at the answer's time). The phone needs the same change. |
+| `src/core/realtime/polling.test.ts` | `77b8a83` | `src/core/realtime/polling.test.ts` | `08ffe70`: test changed: new case "closed: zero totals, volume and OI from a poll keep the values the store holds". |
+| `src/features/watchlist/api.ts` | `77b8a83` | `src/features/watchlist/seed.ts` | `08ffe70`: a key counts as seeded only while the tick store holds its quote or a read for it is out, so a row that comes back after the store let its quote go (60 s off screen) is read again. Task 9a: the seed passes `closed` to `multiquoteToPatch` by the result's exchange, as the quotes poll does (a screen that comes back to the front after the close re-seeds its tiles, and a broker's volume of 0 then wrote over the day's Volume). The phone needs the `closed` change too: its `useSeedQuotes` calls `multiquoteToPatch(r.data)` the same way, once its `protocol.ts` takes `closed`. Task 9a also: a key that multiquotes answers with no data (`data` null or left out) counts as read while its tile is mounted and until it has been off screen for `SEED_NO_DATA_MS` (the store's 60 s), instead of being read again at every move of the window. The phone needs none of that: it reads the whole list once a focus, and its unknown-symbol set keeps symbols it cannot read. |
+
+Written for the TV (not a copy), in task 9a: `src/ui/tv/TvTextField.tsx` (`onTyping` says whether the TV keyboard is
+up, from OK to Done, Back's `keyboardDidHide` or the next D-pad key or OK that reaches the app, for a framed field and
+a plain one), `src/features/chart/SearchScreen.tsx` and `copy.ts` (`SEARCH_HINT.fieldTyping`),
+`src/features/optionchain/OptionChainScreen.tsx` (the ATM focus rule holds whichever of a key and its focus the app
+hears first), `src/features/watchlist/layout.test.ts` (the stats cell measures the Volume as `fmtQty` writes it), and
+`test/helpers/fakeKeyboard.ts`. Task 9a fix round 1: the owner's TV never sends `keyboardDidHide` (its Gboard for TV
+floats over the app), so the next D-pad key or OK is how the app learns the keyboard went, and the three typing hints
+name both of Back's steps, true until then: `HINT_COPY.findTyping` and `SEARCH_HINT.fieldTyping` in
+`src/features/chart/copy.ts` (a file that also holds sentences from the phone's `useChartSetupNote.ts`; these hints
+are the TV's own, and the phone needs none of it) and `CHAIN_HINT.pickerTyping` in `src/features/optionchain/copy.ts`;
+`test/helpers/textWidth.ts` gained `textWidthAtMost` to measure them against the hint line.
+
+## The owner's-TV check of `08ffe70` (milestone 3, task 9b)
+
+Nothing was copied from the phone, and no shared file changed in code. The ledger's `protocol.ts` row in the first table
+now names task 6b's `depthRestToPatch` change, which its test row already named (from task 9a's review).
+
+Written for the TV (not a copy): `src/ui/tv/focusAsk.ts` (a focus ask made again every 100 ms until the view it asks
+reports the focus, up to 1.5 s) and `src/ui/tv/requestTVFocus.ts` (react-native-tvos's `requestTVFocus` on a mounted
+view); `src/features/chart/ChartScreen.tsx` (back to the chart the place is asked as it is, never made again, with the
+safety net and a hint line that names no place until a focus report; the file's page lifecycle from the phone's
+ChartScreen is unchanged), `TopBar.tsx` (the symbol gives up width first; blur and view reports), `ChartToolbar.tsx`,
+`PaneOverlay.tsx`, `PaneNotice.tsx` and `SyncNote.tsx` (blur and view reports), `PaneMenu.tsx` (a row's label is never
+cut, its value one line), `copy.ts` (`HINT_COPY.none`; the search field's hints name OK: TV-only sentences in a file
+that also holds the phone's chart sync sentences); `src/features/optionchain/OptionChainScreen.tsx` and `ExpiryRow.tsx`
+(Menu gives the shown expiry's pill the focus; the focus-then-key window starts once the focus is drawn) and
+`src/features/watchlist/WatchlistScreen.tsx` (Menu gives the shown list's tab the focus). The phone needs none of it:
+it has no remote focus, no top bar of pills and no Menu key.
+
+## The owner's-TV check of `92d171e` (milestone 3, task 9c)
+
+Nothing was copied from the phone, and no shared file changed. Written for the TV (not a copy):
+`src/dom/chart/paneFit.ts` (each cell's study panes at least their least plot, 64 CSS px or what their levels on a
+declared range ask (RSI 110), beside a price pane of half the chart, folding the farthest to one line, or the price
+pane alone, and the web's weights and folds kept in the snapshot) and
+`src/dom/chart/statusFit.ts` (the widget's info line leaves out whole items from its least useful end rather than cut a
+number), with their tests; `src/dom/chart/grid.ts` fits each cell's panes and info line and keeps the web's pane
+weights in the snapshot; `src/dom/chart/GridDom.tsx` carries the info line's rule. The phone needs none of it: its
+chart page shows one chart the screen's height, with the widget's status line off (`statusline: false` in its
+`widgetOptions.ts`).
+
+## The owner's-TV check of `432568b` (milestone 3, task 9d)
+
+Nothing was copied from the phone, and no shared file changed in code. Written for the TV (not a copy):
+`src/features/chart/copy.ts` (`paneHint` and `gridHint`'s `full`: a full-screen pane's hints name what Back does there,
+"Back: done" inside it and "Back: all panes" on it; TV-only sentences in a file that also holds the phone's chart sync
+sentences) and `src/features/chart/ChartScreen.tsx` (the hint line asks for them while the focused pane is maximized in
+a grid of more than one). The phone needs none of it: it has no remote, no grid of panes and no hint line.

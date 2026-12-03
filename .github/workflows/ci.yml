@@ -61,6 +61,12 @@ jobs:
         run: npm run boundaries
 
       - name: Expo dependency versions
+        # Compared with the list the installed expo ships (node_modules/expo/bundledNativeModules.json),
+        # not Expo's versions API: that moves when Expo publishes a patch, which turned every commit
+        # red on 2 Dec 2026 with no change here. Offline, a package outside the list still fails
+        # (scripts/expo-check.test.mjs); moving to Expo's newer patches is a dependency change of its own.
+        env:
+          EXPO_OFFLINE: "1"
         run: npx expo install --check
 
       - name: Chart runtime file matches a fresh build
@@ -151,5 +157,16 @@ jobs:
 
       - name: Build APK
         uses: ./.github/actions/android-build
+        env:
+          # A composite action cannot read secrets; pull requests from forks get none, and their
+          # APK keeps the debug key. The OpenAlgo release key, the phone's (design section 12).
+          HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         with:
           artifact: android-tv-apk
+          has-keystore: ${{ env.HAS_KEYSTORE }}
+          keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
+          key-password: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          # RELEASE_CERT_SHA256 in scripts/lib/release.mjs (scripts/release.test.mjs keeps them equal)
+          expect-cert-sha256: "FB:E5:0D:99:DA:AF:51:9C:A4:D6:68:60:98:A6:70:89:1D:3E:CE:51:2E:13:44:12:27:30:F3:B8:0E:10:63:55"

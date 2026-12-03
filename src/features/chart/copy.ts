@@ -8,6 +8,7 @@
 import type { ChartSyncStatus, SkippedModule } from '~/core/chartsync/contract'
 import { istClock, istDate } from '~/core/realtime/marketHours'
 import type { Catalog, DroppedReason, PaneDropped, PaneInfo } from '~/dom/bridge/protocol'
+import { derivativeOf } from '~/market/instruments/derivative'
 import type { TvLayout } from './layouts'
 
 /** A page not ready in time, or one whose first load failed without a message. */
@@ -19,6 +20,10 @@ export const CHART_COPY = {
   reload: 'Reload',
   settings: 'Settings',
   layout: 'Layout',
+  /** The bottom row's first button (Milestone 3, ruling M3-R1): the web's watchlists. */
+  watchlist: 'Watchlist',
+  /** The bottom row's second (Milestone 3, task 8): the option chain of the active pane. */
+  optionChain: 'Option chain',
   /** The Layout menu's mark on the layout on screen. */
   current: 'Current',
   /** A web layout larger than the grid's cap (TV design 7). */
@@ -37,21 +42,37 @@ export const CHART_COPY = {
   updateApp: 'Update the app to use your chart setup from OpenAlgo web',
 } as const
 
-/** Inside a pane (task 8): the plan's words. */
-export const PANE_HINT =
-  'Left and Right scroll, Up and Down zoom, Select for the menu, Back to leave'
+/**
+ * Inside a pane (task 8), in the app's own form since Milestone 3, task 8 (from the owner's TV,
+ * 2026-12-02: the only hint not in it, and the only one saying "Select"). Back leaves the pane to
+ * the grid, in 1 x 1 too (its one pane).
+ */
+export const PANE_HINT = 'OK: menu · Left/Right: scroll · Up/Down: zoom · Back: grid'
+
+/**
+ * Inside a pane: PANE_HINT, but in a full-screen pane (`full`: maximized in a grid of more than
+ * one) Back leaves the pane and it stays full screen, so Back there is done, not the grid (task 9d,
+ * from the owner's TV on 2026-12-02; design 5.3: Back in the grid restores a maximized pane).
+ */
+export function paneHint(o: { full: boolean }): string {
+  return o.full ? 'OK: menu · Left/Right: scroll · Up/Down: zoom · Back: done' : PANE_HINT
+}
 
 /**
  * The hint line in the grid for the focused pane's place (task 9a, design 5.0: the hint is true):
- * Down reaches the chart tools from the bottom row only, and Up the top bar from the top row only;
- * otherwise they move to the pane below or above.
+ * Down reaches the bottom row from the bottom row of panes only, where it lands on Watchlist, the
+ * row's first button (Milestone 3, task 8, from task 5's review: it said "chart tools"), and Up
+ * the top bar from the top row only; otherwise they move to the pane below or above. A full-screen
+ * pane (`full`, alone on screen, so in the top and bottom rows) names Back too, the way back to the
+ * other panes (task 9d, from the owner's TV: its hint did not say how they come back).
  */
-export function gridHint(row: { top: boolean; bottom: boolean }): string {
+export function gridHint(row: { top: boolean; bottom: boolean; full?: boolean }): string {
   if (!row.top && !row.bottom) return 'OK: open chart · Up/Down: move'
   return [
     'OK: open chart',
-    row.bottom ? 'Down: chart tools' : 'Down: move',
+    row.bottom ? 'Down: watchlist and tools' : 'Down: move',
     row.top ? 'Up: top bar' : 'Up: move',
+    ...(row.full === true ? ['Back: all panes'] : []),
   ].join(' · ')
 }
 
@@ -61,13 +82,22 @@ export function gridHint(row: { top: boolean; bottom: boolean }): string {
  * M2-R18's. Each is true for where the focus is (task 9a): the grid's for a pane in a single row
  * (gridHint for the others), the loading cover's, the pane notice's Reload, the line under the top
  * bar's Sync now, a page that cannot be shown (Reload, and the top bar over it), and inside the
- * pane menu (each panel and each kind of setting).
+ * pane menu (each panel and each kind of setting). Milestone 3, task 5: Left and Right move along
+ * the bottom row, so its hints say so; the top bar's Layout and Settings open something, so theirs
+ * says "OK: open" (design 5.3), where its value buttons say "OK: change".
  */
 export const HINT_COPY = {
+  /**
+   * Back from a screen over the chart, until a place of the chart reports the focus: the line names
+   * no place (task 9b, from the owner's TV: it named one with no view focused).
+   */
+  none: '',
   grid: gridHint({ top: true, bottom: true }),
   pane: PANE_HINT,
-  toolbar: 'OK: apply · Up: back to the chart',
+  toolbar: 'OK: apply · Left/Right: move · Up: back to the chart',
   topBar: 'OK: change · Left/Right: move · Down: chart',
+  /** The top bar's Layout and Settings: a menu and a screen. */
+  topBarOpen: 'OK: open · Left/Right: move · Down: chart',
   cover: 'The chart is loading · Up: top bar',
   reload: 'OK: reload · Up: top bar · Down: chart',
   syncNow: 'OK: sync now · Up: top bar · Down: chart',
@@ -93,12 +123,23 @@ export const HINT_COPY = {
   /** A setting its study turns off while another one has some value (task 9b). */
   inactive: 'Off with these settings · Back: go back',
   inactiveChanged: 'Off with these settings · Back: cancel changes',
-  /** Add indicator's Type to find field, with studies found under it (task 11b, M2-R23). */
-  find: 'Type to find · Down: results',
+  /**
+   * Add indicator's Type to find field, with studies found under it (task 11b, M2-R23). Its box
+   * takes the focus and nothing types until OK opens the TV keyboard (task 11c), so the hint says
+   * OK types (task 6b); on the keyboard OK types too.
+   */
+  find: 'OK: type · Down: results',
   /** ...with nothing typed: the groups are under it. */
-  findGroups: 'Type to find · Down: groups',
+  findGroups: 'OK: type · Down: groups',
   /** ...and with words that find nothing: Down goes nowhere. */
-  findEmpty: 'Type to find · Back: go back',
+  findEmpty: 'OK: type · Back: go back',
+  /**
+   * ...while the TV keyboard is up: Down moves among its keys, and Back hides it, then goes back
+   * (final review (g)). It names both of Back's steps, so it is true after Back too: the owner's TV
+   * tells the app nothing when its keyboard goes, and this hint stays until the next D-pad key or
+   * OK reaches the app (task 9a fix round 1; design 5.0 item 2).
+   */
+  findTyping: 'Back: hide the keyboard then go back',
 } as const
 
 /** The top bar's buttons (ruling M2-R18): what each is, until the chart says what it shows. */
@@ -120,47 +161,17 @@ export function shortSymbol(symbol: string): string {
 }
 
 /**
- * An option or a future as OpenAlgo writes it: the underlying, the expiry (day, month, year), then
- * a strike with CE or PE, or FUT (`NIFTY02DEC2626000CE`, `NIFTY29DEC26FUT`).
- */
-const DERIVATIVE =
-  /^([A-Z0-9&_-]+?)(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(\d{2})(?:(\d+(?:\.\d+)?)(CE|PE)|FUT)$/
-const EXPIRY_MONTHS = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ')
-
-/**
- * An expiry as the trader reads it (task 10, C2): `2 Dec`, with the year when the date is not
- * within the twelve months from today (IST), so two expiries never read the same; null for a day
- * that is no date.
- */
-function expiryLabel(day: string, month: string, year: string, now: number): string | null {
-  const m = EXPIRY_MONTHS.indexOf(month)
-  const d = Number(day)
-  const y = 2000 + Number(year)
-  const date = new Date(Date.UTC(y, m, d))
-  if (m < 0 || date.getUTCMonth() !== m || date.getUTCDate() !== d) return null
-  const iso = date.toISOString().slice(0, 10)
-  const today = istDate(now)
-  const [ty, tm, td] = today.split('-').map(Number) as [number, number, number]
-  const yearOn = new Date(Date.UTC(ty + 1, tm - 1, td)).toISOString().slice(0, 10)
-  const short = `${d} ${MONTHS[m]}`
-  return iso >= today && iso < yearOn ? short : `${short} ${y}`
-}
-
-/**
  * A symbol as the top bar and the pane menu show it (task 9b, from task 9a's review): an option is
  * its underlying, strike and side, then its expiry (`NIFTY 26000 CE 2 Dec`); a future its
  * underlying, FUT and expiry (`NIFTY FUT 29 Dec`). Task 10 (C2): the expiry is compact, with the
  * year only when it is not within the next twelve months (`NIFTY 26000 CE 2 Dec 2027`), so two
  * contracts never look the same. What a trader needs comes first, so it is never the part cut off.
- * Any other symbol is shown as shortSymbol shows it.
+ * Any other symbol is shown as shortSymbol shows it. The parse is `derivativeOf` (Milestone 3,
+ * task 3b), which the watchlist and the option chain share.
  */
 export function symbolLabel(symbol: string, now: number = Date.now()): string {
-  const m = DERIVATIVE.exec(symbol)
-  if (m === null) return shortSymbol(symbol)
-  const [, under, day, month, year, strike, side] = m
-  const expiry = expiryLabel(day as string, month as string, year as string, now)
-  if (expiry === null) return shortSymbol(symbol)
-  return strike === undefined ? `${under} FUT ${expiry}` : `${under} ${strike} ${side} ${expiry}`
+  const d = derivativeOf(symbol, now)
+  return d === null ? shortSymbol(symbol) : `${d.underlying} ${d.contract}`
 }
 
 /** The pane menu's words (task 9a, rulings M2-R14 and M2-R18). */
@@ -244,13 +255,27 @@ export const SEARCH_COPY = {
   empty: (query: string) => `No symbols match ${query}`,
   /** A search that failed with no sentence of the server's. */
   failed: 'The search did not work. Try again.',
+  /** Over the shown web watchlist's rows, with nothing typed (Milestone 3, task 5). */
+  fromWatchlist: (name: string) => `From your watchlist: ${name}`,
 } as const
 
-/** The symbol search's hint line, true for where the focus is (ruling M2-R16 item 2). */
+/**
+ * The symbol search's hint line, true for where the focus is (ruling M2-R16 item 2). The field at
+ * rest (its first focus, and after Back hid the keyboard) names OK, the key that raises the TV
+ * keyboard, as the framed fields do (task 9b, from task 9a's review).
+ */
 export const SEARCH_HINT = {
   /** The field with nothing found below it: Down goes nowhere (task 10, C11). */
-  field: 'Type a symbol · Back: return to chart',
-  fieldResults: 'Type a symbol · Down: results',
+  field: 'OK: type · Back: return to chart',
+  fieldResults: 'OK: type · Down: results',
+  /** The field with nothing typed, over the shown watchlist's rows (Milestone 3, task 5). */
+  fieldWatchlist: 'OK: type · Down: your watchlist',
+  /**
+   * The TV keyboard up over the field: Down moves among its keys, Done searches, and Back hides it,
+   * then returns to the chart (task 9a, as the underlying picker's field says). Both of Back's steps,
+   * so it is true after Back too, until the next D-pad key or OK (task 9a fix round 1).
+   */
+  fieldTyping: 'Done: search · Back: hide the keyboard then return to chart',
   list: 'OK: open chart · Back: return to chart',
   retry: 'OK: try again · Back: return to chart',
 } as const
@@ -280,6 +305,27 @@ export const TOOL_COPY = {
   reset: 'Reset view',
   gridLines: (on: boolean) => `Grid lines: ${on ? 'On' : 'Off'}`,
 } as const
+
+/**
+ * The bottom row's hint on a button that opens a screen (Milestone 3, task 5; ruling M3-R1): the
+ * Watchlist and the Option chain at its left. The tools beside them say `HINT_COPY.toolbar`.
+ */
+export const TOOL_HINT = {
+  open: 'OK: open · Left/Right: move · Up: back to the chart',
+} as const
+
+/**
+ * The bottom row's hint (Milestone 3, task 8, from task 5's review): what OK does on the button
+ * (`open` a screen, or apply a tool), and Left/Right only while another button in the row can take
+ * the focus (`others`): while the chart loads the tools are dimmed and passed by.
+ */
+export function toolHint(o: { open: boolean; others: boolean }): string {
+  return [
+    o.open ? 'OK: open' : 'OK: apply',
+    ...(o.others ? ['Left/Right: move'] : []),
+    'Up: back to the chart',
+  ].join(' · ')
+}
 
 /** The Layout menu's names (owner, 2026-11-30). */
 export const LAYOUT_COPY: Readonly<Record<TvLayout, string>> = {

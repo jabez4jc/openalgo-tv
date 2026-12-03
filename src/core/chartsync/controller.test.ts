@@ -8,11 +8,11 @@ import path from 'node:path'
 import type { DeviceScope } from '~/core/auth/contract'
 import type { ServerProfile } from '~/core/config/profile'
 import { profileStorage } from '~/core/config/storage'
-import type { XhrLike } from '~/core/http/conditional'
 import { ApiError } from '~/core/http/errors'
 import { clearLogs, getLogLines } from '~/core/log/logger'
 import fixture from '../../../test/fixtures/chartSync/state-reply.json'
 import grid8 from '../../../test/fixtures/chartSync/state-reply-grid8.json'
+import { type Reply, Xhr } from '../../../test/helpers/fakeXhr'
 import { memoryKV } from '../../../test/helpers/memoryKV'
 import {
   FETCH_IDLE_MS,
@@ -84,66 +84,12 @@ const REVISION_0 = {
   custom_ids: {},
 }
 
-type Reply = { status: number; body?: string; headers?: Record<string, string> } | 'hang' | 'error'
-
 /** A page as nginx or a proxy writes one (dev/mock-server/rest.mjs RATE_LIMITED.nginx). */
 const htmlPage = (status: number, title: string): Reply => ({
   status,
   body: `<html>\r\n<head><title>${title}</title></head>\r\n<body>\r\n<center><h1>${title}</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n`,
   headers: { 'content-type': 'text/html' },
 })
-
-class Xhr implements XhrLike {
-  readyState = 0
-  status = 0
-  responseText = ''
-  responseType: '' | 'text' = ''
-  withCredentials = true
-  timeout = 0
-  url = ''
-  headers: Record<string, string> = {}
-  aborted = false
-  private res: Record<string, string> = {}
-  onreadystatechange: (() => void) | null = null
-  onprogress: ((e: { loaded?: number }) => void) | null = null
-  onload: (() => void) | null = null
-  onerror: (() => void) | null = null
-  ontimeout: (() => void) | null = null
-  onabort: (() => void) | null = null
-  constructor(private server: FakeServer) {}
-  open(_m: string, url: string) {
-    this.url = url
-  }
-  setRequestHeader(k: string, v: string) {
-    this.headers[k] = v
-  }
-  getResponseHeader(k: string) {
-    return this.res[k.toLowerCase()] ?? null
-  }
-  send() {
-    this.server.take(this)
-  }
-  abort() {
-    this.aborted = true
-    this.onabort?.()
-  }
-  answer(r: Exclude<Reply, 'hang' | 'error'>) {
-    if (this.aborted) return
-    this.status = r.status
-    this.res = Object.fromEntries(
-      Object.entries({ 'content-type': 'application/json', ...r.headers }).map(([k, v]) => [
-        k.toLowerCase(),
-        v,
-      ]),
-    )
-    this.readyState = 2
-    this.onreadystatechange?.()
-    this.responseText = r.body ?? ''
-    this.onprogress?.({ loaded: this.responseText.length })
-    this.readyState = 4
-    this.onload?.()
-  }
-}
 
 /** OpenAlgo's chart sync routes as the server PRD writes them, in memory. */
 class FakeServer {

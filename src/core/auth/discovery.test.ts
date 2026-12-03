@@ -1,6 +1,7 @@
 import { profileStorage } from '~/core/config/storage'
 import type { RawResponse } from '~/core/http/client'
 import { ApiError } from '~/core/http/errors'
+import server2039 from '../../../test/fixtures/openalgo-2.0.3.9/server.json'
 import { memoryKV } from '../../../test/helpers/memoryKV'
 import {
   createAvailabilityCache,
@@ -46,6 +47,8 @@ const json = (body: unknown, status = 200): RawResponse => ({
 
 const parse = (raw: RawResponse, origin = ORIGIN) =>
   parseDiscovery(raw, origin, { allowDevHosts: false })
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 
 describe('table 4.2', () => {
   test('on: the endpoints, the scopes in DEVICE_SCOPES order and the live-feed hint', () => {
@@ -300,6 +303,88 @@ describe("chart sync's block (chart sync design 4.1)", () => {
     await cache.save(ORIGIN, refused, 1000)
     const back = await cache.load(ORIGIN)
     expect(back?.availability.kind === 'on' && back.availability.endpoints.chartSync).toBeNull()
+  })
+})
+
+// Milestone 3 (design 8): OpenAlgo 2.0.3.9 names its device watchlists route in discovery. The
+// block follows chart sync's rules: the URL is the origin plus exactly its path, the version a
+// positive integer; anything else turns the web's lists off for this server (null) and leaves
+// device sign-in as it is.
+describe('the watchlists block (OpenAlgo 2.0.3.9, design 8)', () => {
+  const LISTS = '/watchlist/api/device/lists'
+  const SERVER = server2039.origin
+  const real = () => clone(server2039.discovery) as Record<string, unknown>
+  const withBlock = (watchlists: unknown, origin = ORIGIN) =>
+    parse(json(doc(origin, { watchlists })), origin)
+  const watchlistsOf = (a: ReturnType<typeof parse>) =>
+    a.kind === 'on' ? a.endpoints.watchlists : 'not on'
+
+  test("the 2.0.3.9 server's own document: version 1 and its lists URL", () => {
+    const a = parse(json(real()), SERVER)
+    expect(a.kind).toBe('on')
+    expect(watchlistsOf(a)).toEqual({ version: 1, lists: `${SERVER}${LISTS}` })
+    expect(watchlistsOf(a)).toEqual({
+      version: 1,
+      lists: 'http://192.168.1.6:5000/watchlist/api/device/lists',
+    })
+    // chart sync's block beside it is read as before
+    expect(a.kind === 'on' && a.endpoints.chartSync?.state).toBe(`${SERVER}/chart-sync/api/state`)
+  })
+
+  test('a lists_endpoint on another origin or path: watchlists null, device sign-in still on', () => {
+    for (const url of [
+      `https://evil.example.com${LISTS}`,
+      `https://demo.openalgo.in:8443${LISTS}`,
+      `http://demo.openalgo.in${LISTS}`,
+      `https://user@demo.openalgo.in${LISTS}`,
+      `${ORIGIN}${LISTS}?x=1`,
+      `${ORIGIN}${LISTS}#x`,
+      `${ORIGIN}${LISTS}/`,
+      `${ORIGIN}/api${LISTS}`,
+      `${ORIGIN}/watchlist/api/lists`,
+      `${ORIGIN}/oauth/device/token`,
+      undefined,
+      42,
+    ]) {
+      const a = withBlock({ version: 1, lists_endpoint: url })
+      expect([url, a.kind]).toEqual([url, 'on'])
+      expect([url, watchlistsOf(a)]).toEqual([url, null])
+    }
+    // the server's own document, its block moved to another host
+    const moved = real()
+    moved.watchlists = { version: 1, lists_endpoint: `http://192.168.1.7:5000${LISTS}` }
+    expect(watchlistsOf(parse(json(moved), SERVER))).toBeNull()
+  })
+
+  test('a version of 0 or 1.5, or one that is no number: null, device sign-in still on', () => {
+    for (const version of [0, 1.5, -1, '1', null, undefined]) {
+      const a = withBlock({ version, lists_endpoint: `${ORIGIN}${LISTS}` })
+      expect(a.kind).toBe('on')
+      expect([version, watchlistsOf(a)]).toEqual([version, null])
+    }
+    for (const bad of [null, 'yes', [1], true]) expect(watchlistsOf(withBlock(bad))).toBeNull()
+    // a later block version is still a positive integer
+    expect(watchlistsOf(withBlock({ version: 2, lists_endpoint: `${ORIGIN}${LISTS}` }))).toEqual({
+      version: 2,
+      lists: `${ORIGIN}${LISTS}`,
+    })
+  })
+
+  test('a document with no block has no watchlists key (an older server reads as before)', () => {
+    const a = parse(json(doc(ORIGIN)))
+    expect(a.kind).toBe('on')
+    expect(a.kind === 'on' && 'watchlists' in a.endpoints).toBe(false)
+    const old = real()
+    delete old.watchlists
+    const b = parse(json(old), SERVER)
+    expect(b.kind === 'on' && 'watchlists' in b.endpoints).toBe(false)
+  })
+
+  test('the block survives the availability cache', async () => {
+    const cache = createAvailabilityCache(profileStorage(memoryKV(), 'p1'))
+    const on = parse(json(real()), SERVER)
+    await cache.save(SERVER, on, 1000)
+    expect(await cache.load(SERVER)).toEqual({ at: 1000, availability: on })
   })
 })
 

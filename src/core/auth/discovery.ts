@@ -21,6 +21,8 @@ import {
   type DeviceScope,
   DISCOVERY_PATH,
   REQUIRED_SCOPES,
+  WATCHLIST_PATHS,
+  type WatchlistsEndpoints,
 } from './contract'
 
 type Opts = { allowDevHosts: boolean }
@@ -85,6 +87,21 @@ function chartSyncOf(v: unknown, base: string): ChartSyncEndpoints | null | unde
   return { version, state, modules, instrument }
 }
 
+/**
+ * Discovery's `watchlists` block (OpenAlgo 2.0.3.9, TV design 8), by chart sync's rules: the
+ * `lists_endpoint` the origin plus exactly WATCHLIST_PATHS.lists, and a positive integer `version`.
+ * Anything else turns the web's lists off for this server (null); undefined when the server sent no
+ * block, so an older server reads exactly as before.
+ */
+function watchlistsOf(v: unknown, base: string): WatchlistsEndpoints | null | undefined {
+  if (v === undefined) return undefined
+  if (!isRecord(v)) return null
+  const { version, lists_endpoint: lists } = v
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) return null
+  if (!isOriginPath(lists, base, WATCHLIST_PATHS.lists)) return null
+  return { version, lists }
+}
+
 /** The product a reading's discovery document named (owner 2026-11-30), or null. */
 export function discoveryProduct(a: DeviceAvailability): ServerProduct | null {
   return 'product' in a && a.product !== undefined ? a.product : null
@@ -142,6 +159,7 @@ export function parseDiscovery(raw: RawResponse, origin: string, o: Opts): Devic
   const ws = isRecord(j.websocket) ? j.websocket : {}
   const wsCheck = typeof ws.url === 'string' ? checkWsUrl(ws.url, o) : null
   const chartSync = chartSyncOf(j.chart_sync, base)
+  const watchlists = watchlistsOf(j.watchlists, base)
   const endpoints: DeviceEndpoints = {
     origin: base,
     // The server's own URLs, never rebuilt by the app (PRD item 2), now known to be safe.
@@ -155,6 +173,7 @@ export function parseDiscovery(raw: RawResponse, origin: string, o: Opts): Devic
       reachableFromNetwork: ws.reachable_from_network !== false,
     },
     ...(chartSync === undefined ? {} : { chartSync }),
+    ...(watchlists === undefined ? {} : { watchlists }),
   }
   return { kind: 'on', endpoints, ...named }
 }

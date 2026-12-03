@@ -8,6 +8,7 @@ import {
   DataLoadingController,
   getIndicator,
   OpenAlgoLiveDataFeed,
+  PriceLine,
   registerIndicator,
 } from 'openalgo-charts'
 import * as widgetModule from 'openalgo-charts/widget'
@@ -26,11 +27,13 @@ import {
   type PaneInfo,
 } from '~/dom/bridge/protocol'
 import { tokens } from '~/ui/tokens'
+import { textWidthAtMost } from '../../../test/helpers/textWidth'
 import { isGridCommand } from './commands'
 import GridDom from './GridDom'
 import * as gridOptionsModule from './gridOptions'
 import { gridOptions, LOADING } from './gridOptions'
 import { DOM_BUNDLE } from './marker'
+import { LEGEND_TOP, legendRow, STUDY_PANE_MIN } from './paneFit'
 import * as sessionsModule from './sessions'
 import { stubCanvas } from './testCanvas'
 import {
@@ -2964,3 +2967,322 @@ test('a desk kept before the fix, whose pane off screen has the id of one on scr
   expect(new Set(all).size).toBe(all.length)
   expect(page.errors()).toEqual([])
 })
+
+// ── each pane's read-outs at 2 x 2 (task 9c, from the owner's TV, 2 December 2026) ──────────────
+// The owner's 2 x 2 MCX desk from OpenAlgo web at 960 x 540: each cell about 430 x 230 CSS px, its
+// chart 206 px tall under the 24 px info line. GOLD's RSI 14 pane, a fifth of the price pane's
+// height in the web's layout, was about 12 px of plot there, its legend over its band labels; and
+// each info line ended "C 8", its close cut at the cell's edge.
+
+/** Every element at the size of a 2 x 2 cell's chart at 960 x 540 (jsdom lays nothing out). */
+function quadCells() {
+  jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(430)
+  jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(206)
+}
+/** A scale label's row: the axis's 11 px text with its padding. */
+const LABEL_ROW = 18
+/** Every element at the size of a 1 x 1 cell's chart at 960 x 540. */
+function singleCell() {
+  jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(960)
+  jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(516)
+}
+/** A study pane's price scale as the web saves it. */
+const STUDY_SCALE = {
+  marginTop: 0.1,
+  marginBottom: 0.1,
+  minMove: 0,
+  mode: 'linear',
+  inverted: false,
+  autoScale: true,
+}
+const paneState = (weight: number) => ({ weight, priceScale: STUDY_SCALE })
+type Study = { instanceId: string; indicatorId: string; paneIndex: number }
+const studyOf = (instanceId: string, indicatorId: string, paneIndex: number): Study => ({
+  instanceId,
+  indicatorId,
+  paneIndex,
+})
+/** GOLD's: Supertrend 10 3 on the price pane and RSI 14 in a pane a fifth of its height. */
+const GOLD_STUDIES = [studyOf('c1', 'supertrend', 0), studyOf('c2', 'rsi', 1)]
+
+/** The owner's 2 x 2 MCX desk on the web, with GOLD's studies and pane weights as given. */
+function ownerDesk(gold: Study[] = GOLD_STUDIES, weights = [1, 0.2]): GridInit {
+  const init = fixtureGridInit()
+  const ws = clone(init.workspace) as Obj & { panes: Array<Obj & { chart: Obj }> }
+  const base = ws.panes[1] as Obj & { chart: Obj }
+  const pane = (id: string, symbol: string, studies: Study[], panes?: number[]) => ({
+    ...clone(base),
+    id,
+    symbol,
+    exchange: 'MCX',
+    interval: '15m',
+    chartType: 'candlestick',
+    settings: {},
+    chart: {
+      version: base.chart.version,
+      indicators: studies.map((s) => ({ ...s, visible: true, settings: {} })),
+      ...(panes ? { panes: panes.map(paneState) } : {}),
+    },
+  })
+  ws.panes = [
+    pane('p0', 'CRUDEOIL18DEC26FUT', [studyOf('a1', 'halftrend', 0)]),
+    pane('p1', 'SILVER05MAR27FUT', [studyOf('b1', 'bollinger', 0)]),
+    pane('p2', 'GOLD05FEB27FUT', gold, weights),
+    pane('p3', 'NATURALGAS28DEC26FUT', [studyOf('d1', 'ema', 0), studyOf('d2', 'ema', 0)]),
+  ]
+  ws.layout = {
+    rows: 2,
+    columns: 2,
+    slots: ['p0', 'p1', 'p2', 'p3'].map((paneId, i) => ({
+      paneId,
+      row: Math.floor(i / 2),
+      column: i % 2,
+      rowSpan: 1,
+      columnSpan: 1,
+    })),
+    preset: '2x2',
+    rowWeights: [1, 1],
+    columnWeights: [1, 1],
+  }
+  ws.activePaneId = 'p0'
+  return {
+    ...init,
+    settings: {},
+    drawings: {},
+    calendars: { NSE, MCX: NSE },
+    workspace: ws as unknown as GridInit['workspace'],
+  }
+}
+/**
+ * A study pane's levels as the chart draws them (openalgo-charts 2.7.5 price-line.ts): each a line
+ * with an 18 px tag on the price axis and, when titled, an 18 px label at the plot's left, both
+ * centred on the line; y from the pane's own scale, top to bottom.
+ */
+function levelsDrawn(chart: Chart, paneIndex: number) {
+  const pane = chart.panes()[paneIndex]
+  if (pane === undefined) return []
+  return pane
+    .primitives()
+    .flatMap((p) => (p instanceof PriceLine ? [p.options()] : []))
+    .map((o) => ({
+      price: o.price,
+      titled: (o.leftLabel ?? '') !== '',
+      y: pane.priceScale.priceToY(o.price),
+    }))
+    .sort((a, b) => a.y - b.y)
+}
+/**
+ * Where a study pane's read-outs meet, measured from the chart: its legend's row (the library's
+ * 6 px inset and its row at the chart's icon size, drawn over everything at the plot's top left)
+ * over a titled level's label (at the plot's left too), and two levels' axis tags over each other.
+ */
+function readoutClashes(chart: Chart, paneIndex: number): string[] {
+  const legendFoot = LEGEND_TOP + legendRow(chart.legendIconSize())
+  const levels = levelsDrawn(chart, paneIndex)
+  const half = LABEL_ROW / 2
+  return [
+    ...levels
+      .filter((l) => l.titled && l.y - half < legendFoot)
+      .map(
+        (l) => `the legend (to ${legendFoot} px) over the ${l.price} label (from ${l.y - half} px)`,
+      ),
+    ...levels.slice(1).flatMap((l, k) => {
+      const above = levels[k]
+      return above !== undefined && l.y - above.y < LABEL_ROW
+        ? [`the ${above.price} and ${l.price} tags ${l.y - above.y} px apart`]
+        : []
+    }),
+  ]
+}
+/** The last snapshot's chart panes (weight and fold) for one pane id. */
+function snapshotPanes(page: Page, id: string) {
+  page.push(GRID_TOPICS.command, { op: 'snapshot' } as JSONValue)
+  const at = snapshots(page).at(-1) as { panes: Array<Obj & { chart: Obj }> } | undefined
+  const pane = at?.panes.find((p) => p.id === id)
+  return (pane?.chart.panes ?? []) as Array<{ weight: number; collapsed?: boolean }>
+}
+
+test("the owner's GOLD RSI 14 in a 2 x 2 cell: no open RSI pane there clears its legend and its level labels beside a half-height price pane, so it folds to its one-line strip and the price pane keeps the rest; the snapshot keeps the web's weights (task 9c)", async () => {
+  quadCells()
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, ownerDesk() as unknown as JSONValue)
+  await waitFor(page.ready)
+  await settle()
+  const gold = page.cell('p2').widget
+  const chart = gold.chart
+  expect(chart.indicators().map((i) => [i.indicatorId, i.paneIndex])).toEqual([
+    ['supertrend', 0],
+    ['rsi', 1],
+  ])
+  // RSI's levels, as the chart draws them: OB at 70, an untitled 50, OS at 30
+  expect(levelsDrawn(chart, 1).map((l) => [l.price, l.titled])).toEqual([
+    [70, true],
+    [50, false],
+    [30, true],
+  ])
+  // its OB label (18 px on the 70 line, 0.3 of the plot down its declared 0..100) clears the
+  // legend's 24 px row only at 110 px of plot; beside a price pane of half the 206 px chart, the
+  // RSI pane can have at most 206 - 103 - 22 = 81: so it is its one-line strip (its legend's row,
+  // the study's name and value), and the price pane has the rest of the chart
+  expect(chart.paneCollapsed(1)).toBe(true)
+  const strip = legendRow(chart.legendIconSize()) + 12 + 22
+  expect(chart.plotRect(0)?.height ?? 0).toBeGreaterThanOrEqual(206 - strip - 1)
+  expect(chart.plotRect(0)?.height ?? 0).toBeGreaterThanOrEqual(206 / 2)
+  // the page's own act: no undo step, and the TV's desk keeps the web's proportions
+  expect(gold.history.canUndo()).toBe(false)
+  expect(snapshotPanes(page, 'p2')).toEqual([
+    expect.objectContaining({ weight: 1 }),
+    expect.not.objectContaining({ collapsed: true }),
+  ])
+  expect(snapshotPanes(page, 'p2').map((p) => p.weight)).toEqual([1, 0.2])
+  expect(page.errors()).toEqual([])
+}, 20_000)
+
+test("the owner's GOLD in a 1 x 1 cell (the web's weights 1 and 0.2): its RSI pane opens with the legend clear of the OB label and the 70, 50 and 30 tags apart, measured from the chart (task 9c)", async () => {
+  singleCell()
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, ownerDesk() as unknown as JSONValue)
+  await waitFor(page.ready)
+  await settle()
+  const chart = page.cell('p2').widget.chart
+  expect(chart.paneCollapsed(1)).toBe(false)
+  expect(levelsDrawn(chart, 1)).toHaveLength(3)
+  expect(readoutClashes(chart, 1)).toEqual([])
+  expect(chart.plotRect(1)?.height ?? 0).toBeGreaterThanOrEqual(110)
+  expect(chart.plotRect(0)?.height ?? 0).toBeGreaterThanOrEqual(516 / 2)
+  expect(snapshotPanes(page, 'p2').map((p) => p.weight)).toEqual([1, 0.2])
+  expect(page.errors()).toEqual([])
+}, 20_000)
+
+test("a 1 x 1 cell keeps the web's pane proportions when they already give the study its minimum (task 9c)", async () => {
+  singleCell()
+  const weights = jest.spyOn(Chart.prototype, 'setPaneWeight')
+  const page = await mountGrid()
+  // RSI at 0.4 of the price pane: 147 px of the 516 px chart, a 125 px plot, over its 110
+  page.push(GRID_TOPICS.init, ownerDesk(GOLD_STUDIES, [1, 0.4]) as unknown as JSONValue)
+  await waitFor(page.ready)
+  await settle()
+  const chart = page.cell('p2').widget.chart
+  expect([chart.paneWeight(0), chart.paneWeight(1)]).toEqual([1, 0.4])
+  expect(readoutClashes(chart, 1)).toEqual([])
+  expect(weights).not.toHaveBeenCalled()
+}, 20_000)
+
+test('two study panes in a 2 x 2 cell fold to their one-line strips and the price pane keeps half; the cell grown to 1 x 1 opens them, each at least the minimum; the snapshot keeps the web folds (task 9c)', async () => {
+  quadCells()
+  const page = await mountGrid()
+  const gold = [...GOLD_STUDIES, studyOf('c3', 'macd', 2)]
+  page.push(GRID_TOPICS.init, ownerDesk(gold, [1, 0.2, 0.2]) as unknown as JSONValue)
+  await waitFor(page.ready)
+  await settle()
+  const chart = page.cell('p2').widget.chart
+  expect([chart.paneCollapsed(1), chart.paneCollapsed(2)]).toEqual([true, true])
+  expect(chart.plotRect(0)?.height ?? 0).toBeGreaterThanOrEqual(206 / 2)
+  expect(snapshotPanes(page, 'p2')).toEqual([
+    expect.objectContaining({ weight: 1 }),
+    expect.not.objectContaining({ collapsed: true }),
+    expect.not.objectContaining({ collapsed: true }),
+  ])
+  // the cell grows to a 1 x 1 (the chart's resize observer tells it its new size)
+  jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(516)
+  act(() => chart.applySize(960, 516))
+  expect([chart.paneCollapsed(1), chart.paneCollapsed(2)]).toEqual([false, false])
+  expect(readoutClashes(chart, 1)).toEqual([])
+  expect(chart.plotRect(2)?.height ?? 0).toBeGreaterThanOrEqual(STUDY_PANE_MIN)
+  expect(chart.plotRect(0)?.height ?? 0).toBeGreaterThanOrEqual(516 / 2)
+  expect(page.errors()).toEqual([])
+}, 20_000)
+
+test('three study panes in a 2 x 2 cell: the cell shows the price pane alone, and the studies come back when it grows (task 9c)', async () => {
+  quadCells()
+  const page = await mountGrid()
+  const gold = [...GOLD_STUDIES, studyOf('c3', 'macd', 2), studyOf('c4', 'atr', 3)]
+  page.push(GRID_TOPICS.init, ownerDesk(gold, [1, 0.2, 0.2, 0.2]) as unknown as JSONValue)
+  await waitFor(page.ready)
+  await settle()
+  const chart = page.cell('p2').widget.chart
+  expect(chart.maximizedPane()).toBe(0)
+  expect(chart.plotRect(1)).toBeNull()
+  jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(516)
+  act(() => chart.applySize(960, 516))
+  expect(chart.maximizedPane()).toBeNull()
+  // in 516 px RSI's 110, MACD's 64 and ATR's 64 with its time axis do not all fit beside a price
+  // pane of half: the farthest, ATR, is its strip; RSI and MACD open, RSI clear of its legend
+  expect([1, 2, 3].map((i) => chart.paneCollapsed(i))).toEqual([false, false, true])
+  expect(readoutClashes(chart, 1)).toEqual([])
+  expect(chart.plotRect(2)?.height ?? 0).toBeGreaterThanOrEqual(STUDY_PANE_MIN)
+  expect(chart.plotRect(0)?.height ?? 0).toBeGreaterThanOrEqual(516 / 2)
+  expect(snapshotPanes(page, 'p2').map((p) => p.weight)).toEqual([1, 0.2, 0.2, 0.2])
+  expect(page.errors()).toEqual([])
+}, 20_000)
+
+test('a study added from the pane menu in a 2 x 2 cell: a MACD pane opens at the minimum, an RSI pane is its one-line strip (task 9c)', async () => {
+  quadCells()
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, ownerDesk() as unknown as JSONValue)
+  await waitFor(page.ready)
+  page.push(GRID_TOPICS.command, { op: 'addStudy', pane: 'p0', indicatorId: 'macd' })
+  page.push(GRID_TOPICS.command, { op: 'addStudy', pane: 'p1', indicatorId: 'rsi' })
+  await settle()
+  const macd = page.cell('p0').widget.chart
+  expect(macd.panes()).toHaveLength(2)
+  expect(macd.paneCollapsed(1)).toBe(false)
+  expect(macd.plotRect(1)?.height ?? 0).toBeGreaterThanOrEqual(STUDY_PANE_MIN)
+  expect(macd.plotRect(0)?.height ?? 0).toBeGreaterThanOrEqual(206 / 2)
+  const rsi = page.cell('p1').widget.chart
+  expect(rsi.panes()).toHaveLength(2)
+  expect(rsi.paneCollapsed(1)).toBe(true)
+  expect(rsi.plotRect(0)?.height ?? 0).toBeGreaterThanOrEqual(206 / 2)
+}, 20_000)
+
+/** Prices as wide as SILVER's: three closed 5-minute candles near 1,55,899. */
+function silverBars(): JSONValue {
+  const last = Math.floor(Date.now() / 300_000) * 300 - 300
+  return [2, 1, 0].map((k) => ({
+    timestamp: last - 300 * k,
+    open: 155_801 + k,
+    high: 155_899 + k,
+    low: 155_101 + k,
+    close: 155_855 + k,
+    volume: 12_345,
+  }))
+}
+/** What a status line's item measures in Roboto at its 11.5 px, a tenth wider for its weights. */
+function measureLineItems() {
+  const real = HTMLElement.prototype.getBoundingClientRect
+  jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const parent = this.parentElement?.classList
+    const item = parent?.contains('oac-statusline') || parent?.contains('oac-statusline__title')
+    if (!item) return real.call(this)
+    const text = this.textContent ?? ''
+    const width = text === '' ? 0 : textWidthAtMost(text, 11.5) * 1.1 + 4
+    return { x: 0, y: 0, left: 0, top: 0, right: width, bottom: 24, width, height: 24 } as DOMRect
+  })
+}
+
+test("each pane's info line at 2 x 2 gives way from its least useful end: O, H and L go before the close, which is never cut (task 9c)", async () => {
+  quadCells()
+  measureLineItems()
+  const page = await mountGrid({
+    answer: (m) => (isHistory(m) ? ok(silverBars()) : undefined),
+  })
+  page.push(GRID_TOPICS.init, ownerDesk() as unknown as JSONValue)
+  await waitFor(page.ready)
+  await settle(100)
+  for (const cell of page.grid().cells()) {
+    const line = cell.widget.root.querySelector<HTMLElement>(':scope > .oac-statusline')
+    const drops = (line?.dataset.oaDrop ?? '').split(' ')
+    expect([cell.id, drops]).toEqual([cell.id, expect.arrayContaining(['o', 'hl'])])
+    expect(drops).not.toContain('chg')
+    // the close is on the line, and the title can draw its symbol without the exchange
+    expect(line?.querySelector('.oac-statusline__c b')?.textContent).toBe('1,55,855.00')
+    const title = line?.querySelector<HTMLElement>('.oac-statusline__title')
+    expect(title?.dataset.oaSym).toBe(cell.widget.symbol())
+  }
+  // the page's rule hides a dropped item whole
+  const css = [...document.querySelectorAll('style')].map((s) => s.textContent).join('\n')
+  expect(css).toContain('.oac-statusline[data-oa-drop~="o"] > .oac-statusline__o')
+  expect(page.errors()).toEqual([])
+}, 20_000)

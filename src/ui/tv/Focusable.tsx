@@ -1,4 +1,4 @@
-import { type ReactNode, type Ref, useState } from 'react'
+import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
 import {
   Animated,
   type HostInstance,
@@ -24,6 +24,10 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
  * it that way: a chart pane the remote is inside, task 11b).
  * `ringWidth` and `ringColor` change the ring (a chart pane the remote is inside, task 9a), and
  * `skip` takes it out of the focus engine's moves (a control that cannot act yet, task 9a).
+ * `held` keeps the ring and the grow while the focus is in something the control holds (a framed
+ * field's TextInput, typing; Milestone 3, task 6b): the control still has the focus to the eye.
+ * Its children reach the animated Pressable as one Fragment, so array children (a ticking tile)
+ * keep the same animated node and ref across renders (final review (l)).
  */
 export function Focusable({
   onPress,
@@ -33,6 +37,7 @@ export function Focusable({
   disabled = false,
   skip = false,
   grow = true,
+  held = false,
   restBorderColor = 'transparent',
   ringWidth = focus.ringWidth,
   ringColor,
@@ -52,6 +57,7 @@ export function Focusable({
   disabled?: boolean
   skip?: boolean
   grow?: boolean
+  held?: boolean
   restBorderColor?: string
   ringWidth?: number
   ringColor?: string
@@ -71,6 +77,15 @@ export function Focusable({
     if (!grow) return
     Animated.timing(scale, { toValue: to, duration: focus.growMs, useNativeDriver: true }).start()
   }
+  // Held or let go without the control's own focus: grow or shrink as a focus or a blur would.
+  // With its own focus it is grown already, and its blur, while held, keeps the grow.
+  const heldBefore = useRef(held)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a change of `held` grows
+  useEffect(() => {
+    if (heldBefore.current === held) return
+    heldBefore.current = held
+    if (!focused) growTo(held ? focus.scale : 1)
+  }, [held])
   return (
     <AnimatedPressable
       ref={ref}
@@ -79,12 +94,12 @@ export function Focusable({
       disabled={disabled}
       onFocus={() => {
         setFocused(true)
-        growTo(focus.scale)
+        if (!held) growTo(focus.scale)
         onFocus?.()
       }}
       onBlur={() => {
         setFocused(false)
-        growTo(1)
+        if (!held) growTo(1)
         onBlur?.()
       }}
       hasTVPreferredFocus={preferred}
@@ -98,12 +113,13 @@ export function Focusable({
         style,
         {
           borderWidth: ringWidth,
-          borderColor: focused ? (ringColor ?? t.focus) : restBorderColor,
+          borderColor: focused || held ? (ringColor ?? t.focus) : restBorderColor,
           transform: [{ scale: grow ? scale : 1 }],
         },
       ]}
     >
-      {children}
+      {/* biome-ignore lint/complexity/noUselessFragments: one Fragment, never an array: the animated props key an array child by identity, so array children (a ticking tile) made a new node and set the ref again on every render (final review (l)) */}
+      <>{children}</>
     </AnimatedPressable>
   )
 }

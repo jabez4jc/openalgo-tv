@@ -329,6 +329,62 @@ describe('the timeouts', () => {
   })
 })
 
+// Milestone 3, task 2: the web's watchlists use this GET too, and log under their own name.
+describe('the area (Milestone 3: the web watchlists)', () => {
+  const lists = {
+    area: 'watchlists',
+    route: 'lists',
+    url: 'https://algo.example.com/watchlist/api/device/lists',
+    maxChars: 1_000_000,
+  }
+
+  test("area 'watchlists', route 'lists' logs watchlists.lists <status> <ms>; no area logs as before", async () => {
+    const { get, sent } = setup()
+    const p = get(lists)
+    ;(await sent()).reply(200, '{"version":1,"lists":[]}', { etag: '"wl1-1"' })
+    await p
+    const q = get(ask)
+    ;(await sent(1)).reply(304, '')
+    await q
+    const lines = getLogLines().join('\n')
+    expect(lines).toMatch(/watchlists\.lists 200 \d+ms/)
+    expect(lines).toMatch(/chartsync\.state 304 \d+ms/)
+    expect(lines).not.toMatch(/chartsync\.lists/)
+    expect(lines).not.toContain('tok-1')
+    expect(lines).not.toContain('algo.example.com')
+  })
+
+  test('its failures and its ban name the area as the endpoint', async () => {
+    const { get, sent } = setup()
+    const caught = get(lists).catch((e: unknown) => e)
+    ;(await sent()).onerror?.()
+    expect(await caught).toMatchObject({ kind: 'Network', endpoint: 'watchlists.lists' })
+    expect(getLogLines().join('\n')).toMatch(/watchlists\.lists failed \d+ms/)
+    const banned = get(lists).catch((e: unknown) => e)
+    ;(await sent(1)).reply(403, 'Access Denied: Your IP has been banned', {
+      'content-type': 'text/plain',
+    })
+    expect(await banned).toMatchObject({ kind: 'IpBanned', endpoint: 'watchlists.lists' })
+  })
+
+  test("a 429 says the server's Retry-After in seconds; one without, or with a date, says none", async () => {
+    const { get, sent } = setup()
+    const p = get(lists)
+    ;(await sent()).reply(429, '{"status":"error"}', { 'Retry-After': '60' })
+    await expect(p).resolves.toMatchObject({ kind: 'reply', status: 429, retryAfterS: 60 })
+    const q = get(lists)
+    ;(await sent(1)).reply(429, '{"status":"error"}')
+    expect(await q).not.toHaveProperty('retryAfterS')
+    const r = get(lists)
+    ;(await sent(2)).reply(429, '{}', { 'Retry-After': 'Wed, 02 Dec 2026 07:28:00 GMT' })
+    expect(await r).not.toHaveProperty('retryAfterS')
+    // only a 429 carries it
+    const s = get(lists)
+    ;(await sent(3)).reply(503, '{}', { 'Retry-After': '30' })
+    expect(await s).not.toHaveProperty('retryAfterS')
+  })
+})
+
 test('the log says the route, the status and the time, and never the URL or the token', async () => {
   const { get, sent } = setup()
   const p = get(ask)

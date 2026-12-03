@@ -41,6 +41,10 @@
 // have no focus to lose), and the entered one names itself as its native next focus in all four
 // directions (`nextFocus*`), so the focus engine keeps the focus on it. Back leaves it the same
 // way: the overlay keeps the focus, and the others come back.
+//
+// Task 9b (the owner's TV): `onPaneBlur` and `onCoverBlur` hear the focus leave a pane's overlay or
+// the cover, and `onCoverView` hands the screen the cover's view (`onPaneView` the panes'), so the
+// screen can ask the place it wants for the focus as it is when the chart comes back.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { type HostInstance, type StyleProp, StyleSheet, type ViewStyle } from 'react-native'
 import { useTheme } from '~/ui/theme'
@@ -66,8 +70,11 @@ export function PaneOverlay({
   onEnter = nothing,
   onEnteredPress = nothing,
   onPaneFocus = nothing,
+  onPaneBlur = nothing,
   onPaneView = nothing,
   onCoverFocus = nothing,
+  onCoverBlur = nothing,
+  onCoverView = nothing,
 }: {
   host: { width: number; height: number } | null
   focusKey?: number
@@ -81,10 +88,16 @@ export function PaneOverlay({
   onEnteredPress?: () => void
   /** A pane's overlay (or the entered pane's view) took the focus. */
   onPaneFocus?: (pane: string) => void
+  /** A pane's overlay (or the entered pane's view) lost the focus. */
+  onPaneBlur?: (pane: string) => void
   /** A pane overlay's view came or went (a stable function: a new one remakes the refs). */
   onPaneView?: PaneViewListener
   /** The cover took the focus while the chart loads. */
   onCoverFocus?: () => void
+  /** The cover lost the focus. */
+  onCoverBlur?: () => void
+  /** The cover's view came (or went: null). */
+  onCoverView?: (view: HostInstance | null) => void
 }) {
   const theme = useTheme()
   const cells = useGridStore((s) => s.cells)
@@ -98,8 +111,11 @@ export function PaneOverlay({
   const [coverLeft, setCoverLeft] = useState(false)
   /** The cover's view is on screen: a blur that comes after it went is not the remote's. */
   const coverOn = useRef(false)
+  const coverView = useRef(onCoverView)
+  coverView.current = onCoverView
   const coverMade = useCallback((view: HostInstance | null) => {
     coverOn.current = view !== null
+    coverView.current(view)
     // a new cover is preferred: it takes the focus as it is made
     if (view !== null) setCoverLeft(false)
   }, [])
@@ -130,6 +146,7 @@ export function PaneOverlay({
         onEnter={onEnter}
         onEnteredPress={onEnteredPress}
         onFocus={onPaneFocus}
+        onBlur={onPaneBlur}
         onView={onPaneView}
         style={[styles.cover, { top: insetTop }]}
       />
@@ -150,6 +167,7 @@ export function PaneOverlay({
           onCoverFocus()
         }}
         onBlur={() => {
+          onCoverBlur()
           if (coverOn.current) setCoverLeft(true)
         }}
         style={[styles.cover, { top: insetTop }]}
@@ -181,6 +199,7 @@ export function PaneOverlay({
             onEnter={onEnter}
             onEnteredPress={onEnteredPress}
             onFocus={onFocus}
+            onBlur={onPaneBlur}
             onView={onPaneView}
             style={[styles.cell, placed(r)]}
           />
@@ -202,6 +221,7 @@ function PaneCell({
   onEnter,
   onEnteredPress,
   onFocus,
+  onBlur,
   onView,
   style,
 }: {
@@ -216,6 +236,7 @@ function PaneCell({
   onEnter: (pane: string) => void
   onEnteredPress: () => void
   onFocus: (pane: string) => void
+  onBlur: (pane: string) => void
   onView: PaneViewListener
   style: StyleProp<ViewStyle>
 }) {
@@ -246,6 +267,7 @@ function PaneCell({
       nextFocusRight={trap}
       onPress={inside ? onEnteredPress : () => onEnter(pane)}
       onFocus={() => onFocus(pane)}
+      onBlur={() => onBlur(pane)}
       style={style}
     >
       {null}

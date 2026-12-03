@@ -13,6 +13,12 @@ export const ChartSyncEndpointsSchema = z.object({
   instrument: z.string(),
 })
 
+/** Discovery's `watchlists` block once validated (contract `WatchlistsEndpoints`, TV design 8). */
+export const WatchlistsEndpointsSchema = z.object({
+  version: z.number().int().positive(),
+  lists: z.string(),
+})
+
 /** Discovery's URLs once validated against the profile's origin (contract `DeviceEndpoints`). */
 export const DeviceEndpointsSchema = z.object({
   origin: z.string(),
@@ -27,6 +33,11 @@ export const DeviceEndpointsSchema = z.object({
    * cannot read is none (null), never a reason to drop the sign-in record around it.
    */
   chartSync: ChartSyncEndpointsSchema.nullable().optional().catch(null),
+  /**
+   * The web's watchlists (OpenAlgo 2.0.3.9, TV design 8), kept beside chart sync on the same terms:
+   * a block this build cannot read is none (null), and the sign-in record stays.
+   */
+  watchlists: WatchlistsEndpointsSchema.nullable().optional().catch(null),
 })
 
 /**

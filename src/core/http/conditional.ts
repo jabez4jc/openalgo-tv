@@ -4,7 +4,11 @@
 // token (only as the Authorization header, never in a query) and an optional If-None-Match, and
 // runs over XMLHttpRequest, whose progress events reset an idle timer (React Native's fetch has no
 // readable body stream). It shares the client's rules: no cookie, the ngrok header, the two ban
-// replies (banFormOf), and a log line of `chartsync.<route> <status> <ms>` only.
+// replies (banFormOf), and a log line of `<area>.<route> <status> <ms>` only.
+//
+// OpenAlgo TV, Milestone 3: the web's watchlists read their device route through it too, so a
+// request names its `area` (`chartsync` unless it says `watchlists`), and a 429's Retry-After is
+// handed back for the caller's Try again.
 import { FETCH_IDLE_MS, FETCH_TOTAL_MS } from '~/core/chartsync/contract'
 import { NGROK_HEADER } from '~/core/config/constants'
 import { log } from '~/core/log/logger'
@@ -55,7 +59,9 @@ export type ConditionalGetDeps = {
 }
 
 export type ConditionalRequest = {
-  /** The log's name for the route: `state`, `module`, `instrument`. */
+  /** Whose route it is, for the log line and the error's endpoint; `chartsync` unless given. */
+  area?: string
+  /** The log's name for the route: `state`, `module`, `instrument`, `lists`. */
   route: string
   /** Absolute, from discovery (or a module endpoint plus a hash). */
   url: string
@@ -70,10 +76,32 @@ export type ConditionalRequest = {
 export type ConditionalReply =
   | { kind: 'ok'; status: 200; text: string; etag: string | null; contentType: string }
   | { kind: 'not_modified'; status: 304; etag: string | null }
-  /** Any other answer, a 401 after its one retry included; `json` when the body is JSON. */
-  | { kind: 'reply'; status: number; text: string; json?: unknown; contentType: string }
+  /**
+   * Any other answer, a 401 after its one retry included; `json` when the body is JSON. A 429 with
+   * a Retry-After in seconds says it as `retryAfterS` (an HTTP date, or none, says nothing).
+   */
+  | {
+      kind: 'reply'
+      status: number
+      text: string
+      json?: unknown
+      contentType: string
+      retryAfterS?: number
+    }
 
-type Raw = { status: number; text: string; etag: string | null; contentType: string }
+type Raw = {
+  status: number
+  text: string
+  etag: string | null
+  contentType: string
+  retryAfter: string | null
+}
+
+/** Retry-After's delta-seconds, or undefined (an HTTP date, a stray value, none). */
+function retryAfterSeconds(v: string | null): number | undefined {
+  const t = v?.trim() ?? ''
+  return /^\d{1,9}$/.test(t) ? Number(t) : undefined
+}
 
 const defaultTimer = (fn: () => void, ms: number) => {
   const h = setTimeout(fn, ms)
@@ -88,6 +116,9 @@ function parseJson(text: string): unknown {
   }
 }
 
+/** The log's and the error's name for a request: `<area>.<route>`. */
+const endpointOf = (req: ConditionalRequest) => `${req.area ?? 'chartsync'}.${req.route}`
+
 const isInvalidToken = (status: number, json: unknown) =>
   status === 401 && isRecord(json) && json.error === 'invalid_token'
 
@@ -97,7 +128,7 @@ export function createConditionalGet(d: ConditionalGetDeps) {
 
   /** One exchange: resolves with any HTTP answer; rejects Network (none, a timeout, an abort). */
   function exchange(req: ConditionalRequest, token: string): Promise<Raw> {
-    const endpoint = `chartsync.${req.route}`
+    const endpoint = endpointOf(req)
     return new Promise<Raw>((resolve, reject) => {
       const started = now()
       const x = d.xhr()
@@ -165,6 +196,7 @@ export function createConditionalGet(d: ConditionalGetDeps) {
             text: x.responseText ?? '',
             etag: x.getResponseHeader('etag'),
             contentType: x.getResponseHeader('content-type') ?? '',
+            retryAfter: status === 429 ? x.getResponseHeader('retry-after') : null,
           })
         })
       }
@@ -189,13 +221,21 @@ export function createConditionalGet(d: ConditionalGetDeps) {
       } else d.auth.accepted(token)
       const banForm = banFormOf({ ...raw, json })
       if (banForm) {
-        const endpoint = `chartsync.${req.route}`
+        const endpoint = endpointOf(req)
         throw new ApiError({ kind: 'IpBanned', status: raw.status, endpoint, banForm })
       }
       const { status, text, etag, contentType } = raw
       if (status === 200) return { kind: 'ok', status, text, etag, contentType }
       if (status === 304) return { kind: 'not_modified', status, etag }
-      return { kind: 'reply', status, text, json, contentType }
+      const retryAfterS = retryAfterSeconds(raw.retryAfter)
+      return {
+        kind: 'reply',
+        status,
+        text,
+        json,
+        contentType,
+        ...(retryAfterS === undefined ? {} : { retryAfterS }),
+      }
     })
   }
 

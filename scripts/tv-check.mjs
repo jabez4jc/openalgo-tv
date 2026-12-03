@@ -11,7 +11,9 @@
 // JWT-shaped token, a run of 64 hex characters) and prints the line numbers and kinds, never the
 // text; it exits 1 when it finds any. `mem` reads the app's `dumpsys meminfo` and then that of
 // every WebView renderer process (`sandboxed_process` in `ps -A`; TV design 6.3), and prints their
-// total PSS. The TV needs USB debugging on (README, Install on your TV).
+// total PSS in kB and, beside it, the kB divided by 1,024 (labelled MB). Design 6.3 writes memory
+// as kB divided by 1,000, so compare the kB with its limits. The TV needs USB debugging on (README,
+// Install on your TV).
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
