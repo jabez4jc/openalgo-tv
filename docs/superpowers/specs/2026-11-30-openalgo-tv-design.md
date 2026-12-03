@@ -289,7 +289,7 @@ chart does not show it.
   widened to three rows of three.
 
 **Checked on the owner's TV (2 Dec 2026)** (Milestone 3 task 9; the owner's Xiaomi TV of section 6.3, on Android TV
-10, 32-bit ARM, 1,842 MB; builds 08ffe70, 817299f and 92d171e):
+10, 32-bit ARM, 1,842 MB (1,841,820 kB) of memory; builds 08ffe70, 817299f and 92d171e):
 
 - **The list.** The owner's web watchlist of 6 NSE symbols: RELIANCE, WIPRO, ITC, INFY, HDFCBANK and ICICIBANK. The
   250-symbol list the plan asked for was not made. Before the owner added them (08ffe70, 07:48) the list was empty: the
@@ -878,15 +878,20 @@ one bar cache and one bridge.
 
 **The owner's TV**, on which Milestones 1 to 3 were checked with the remote: a Xiaomi MiTV-MOOQ0 on Android TV 10
 (API 29), 32-bit ARM only (`armeabi-v7a` and `armeabi`), a TV-only device (`leanback` and `leanback_only`) with Google
-Assistant, as `adb shell getprop` read them on 2 Dec 2026, and 1,842 MB of memory (the readings' 1,841,820 kB).
+Assistant, as `adb shell getprop` read them on 2 Dec 2026, and 1,842 MB (1,841,820 kB) of memory.
 
 **The measurement rule.** Memory is measured on the owner's TV (above) with `scripts/tv-check.mjs mem`, which
 reads the app's `dumpsys meminfo` plus the WebView renderer's own process if it has one. It is read at 1 pane, at 4
 panes, with one pane maximized, and after a 30-minute soak.
 
-- The cap stays at **4** if app plus renderer memory (PSS) is at most **420 MB** at 4 panes, and the soak shows no
-  renderer loss and no low-memory kill (ruling M3-R4, owner, 2 Dec 2026: "Accept, limit 420 MB"; the limit was 400 MB
-  until then).
+**One unit.** Every memory figure in this section and in section 5.2 is a kB figure that `dumpsys meminfo` (its
+TOTAL, the app's PSS) or `/proc/meminfo` (MemTotal, MemAvailable) printed, divided by 1,000: 1 MB here is 1,000 kB,
+so the soak's 408,994 kB is 409.0 MB, and the limits below are in the same MB. `tv-check.mjs mem` prints the total PSS
+in kB and, beside it, the kB divided by 1,024, which it also calls MB: compare its kB with a limit's kB.
+
+- The cap stays at **4** if app plus renderer memory (PSS) is at most **420 MB** (420,000 kB) at 4 panes, and the
+  soak shows no renderer loss and no low-memory kill (ruling M3-R4, owner, 2 Dec 2026: "Accept, limit 420 MB"; the
+  limit was 400 MB until then).
 - It drops to **2** if memory is over **550 MB** or anything is killed.
 - It may rise to **6** only after 4 panes measure at or under **300 MB** and the owner agrees.
 
@@ -900,12 +905,12 @@ so the app's total PSS is app plus renderer.
   92d171e).
 - **The 4-pane chart after use:** 382 to 409 MB with no upward trend (381.8 MB after the first cycle, 386 to 409 MB
   after the others, 389.2 MB at the end). Over the 400 MB rule then in force in 6 of its 14 readings, at most 409.0 MB
-  (2.2% over), so it went to the owner: ruling M3-R4.
+  (408,994 kB, 2.2% over), so it went to the owner: ruling M3-R4.
 - **The watchlist open:** 289 to 337 MB. **The option chain open:** 307 to 336 MB, and 315 to 328 MB through its 10
   minutes.
 - **Graphics** (GL): 54 MB fresh, 96 to 111 MB after redraws. Java about 10 MB, flat. 2 WebViews throughout, 2 at a
   fresh launch too (one chart page attached: not a navigation leak).
-- **The TV:** MemAvailable never under 702 MB of 1,842 MB; no renderer loss and no low-memory kill.
+- **The TV:** MemAvailable never under 702 MB (702,188 kB) of 1,842 MB; no renderer loss and no low-memory kill.
 - **One pane maximized** (GOLD full screen, 432568b): 298.7 MB.
 - **Not measured:** 1 pane (a single-pane web layout), and the watchlist after scrolling a 250-symbol list down and
   back (the list had 6 symbols).
@@ -1014,7 +1019,10 @@ requests:
   budgets, gitleaks over the history and over the exported bundles. The Expo check compares the installed packages
   with the list the installed `expo` ships (`EXPO_OFFLINE`), not with Expo's versions API, which moves when Expo
   publishes a patch: on 2 Dec 2026 that turned every commit's CI red with no change to the lockfile. A commit's
-  result is now its own (`scripts/expo-check.test.mjs`); taking Expo's newer patches is a dependency change of its own.
+  result is now its own (`scripts/expo-check.test.mjs`). Offline it compares the app's Expo modules with that list
+  and no longer compares `expo`'s own version, `jest`, `typescript`, `@types/jest` or `@types/react` with Expo's
+  latest, which only the versions API gives; taking Expo's newer patches is a dependency change with its own check on
+  the owner's TV.
 - **Android TV APK:** a release build, signed with the OpenAlgo release key and its certificate checked (section 12;
   the debug key where the secrets are absent, as on a fork's pull request), uploaded as an artifact.
 - **Android TV e2e** (not in CI yet): Maestro flows on an Android TV emulator, driven by D-pad keys, against the
@@ -1053,7 +1061,7 @@ on `marketcalls/openalgo-tv`: `ANDROID_KEYSTORE_BASE64` (the PKCS12 keystore in 
 **TVs with a debug build.** Release signing came in with commit `1a28834` (2 Dec 2026). A CI APK is release-signed
 only when its commit has `1a28834` in its history and the run has the secrets; every other CI APK, and a fork's pull
 request build, is signed with the debug key and named `...-debugkey.apk`. The owner's TV's install is one: it was
-built after `1a28834`, on a branch without it. So a TV with a debug build is told by its APK's name, ending in
+built from a branch without release signing. So a TV with a debug build is told by its APK's name, ending in
 `-debugkey.apk`, or by a release install that fails (adb: `INSTALL_FAILED_UPDATE_INCOMPATIBLE`; on the TV: "App not
 installed"), not by a date or a commit. Android refuses an update signed with another key, so such a TV uninstalls the
 debug build before its first release-signed install, and then signs in again with a new code. The app's data goes
@@ -1083,18 +1091,22 @@ without e2e"; section 14).
    by git and stays). The notes in `docs/releases/v<version>.md` hold no APK SHA-256 (the certificate's SHA-256 is in
    them), since the APK is built from the commit that holds them: they say it is on the release page, and
    `gh release create` puts it there, as the release body's last line, `APK SHA-256: <hex>`, read from
-   release-check's `.sha256` (`scripts/release-docs.test.mjs` runs the block's `git switch`, `SHA=` and release body
-   lines on a release-check `.sha256`, in a git clone whose checkout is a later commit with other notes). Set
-   `VERSION` and the merge commit first (the clone must have it: `git fetch origin` after the merge); `<(...)` needs
-   bash or zsh.
+   release-check's `.sha256`. Set `VERSION` and the merge commit first (the clone must have it: `git fetch origin`
+   after the merge); `<(...)` needs bash or zsh. The block stops at the first command that fails: from `git switch`
+   on it is one `&&` chain, in the shell it is pasted into (no subshell, so step 6 still has `VERSION` and `SHA`), so a
+   `git switch` that fails (the clone lacks the merge commit) tags, pushes and publishes nothing, and neither a
+   missing `.sha256`, a gitleaks finding nor a refused push goes on to publish. (`scripts/release-docs.test.mjs` runs
+   the block's `git switch`, `SHA=` and release body lines on a release-check `.sha256`, in a git clone whose checkout
+   is a later commit with other notes; and it runs the whole block as pasted, in bash without `-e`, with a merge
+   commit the clone lacks, with a gitleaks finding, and with stand-ins for gitleaks and gh that pass.)
 
    ```sh
    VERSION=0.1.0
    MERGE=<the merge commit>
-   git switch --detach "$MERGE"
-   SHA=$(cut -d ' ' -f 1 "dist-release/openalgo-tv-$VERSION.apk.sha256")
-   git tag -a "v$VERSION" "$MERGE" -m "OpenAlgo TV $VERSION"
-   gitleaks git --redact . && git push origin "v$VERSION"
+   git switch --detach "$MERGE" &&
+   SHA=$(cut -d ' ' -f 1 "dist-release/openalgo-tv-$VERSION.apk.sha256") &&
+   git tag -a "v$VERSION" "$MERGE" -m "OpenAlgo TV $VERSION" &&
+   gitleaks git --redact . && git push origin "v$VERSION" &&
    gh release create "v$VERSION" "dist-release/openalgo-tv-$VERSION.apk" \
      "dist-release/openalgo-tv-$VERSION.apk.sha256" --verify-tag --title "OpenAlgo TV $VERSION" \
      --notes-file <(cat "docs/releases/v$VERSION.md"; printf '\nAPK SHA-256: %s\n' "$SHA")

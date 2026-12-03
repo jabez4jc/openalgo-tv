@@ -1,7 +1,13 @@
 // Install the OpenAlgo TV APK on a TV over the network:
 //   node scripts/install-tv.mjs <tv-ip[:port]> <apk>
-// The TV needs USB debugging on (Settings, System, About: press the Android TV OS build seven times;
-// then Developer options, USB debugging). Accept "Allow debugging?" on the TV the first time.
+// It runs `adb connect` and then `adb -s <tv> install -r`, so a phone plugged in too is left alone.
+// The TV's IP address is under Settings, Network & Internet (Network on older TVs). The TV needs
+// USB debugging on, once, by the menu its Settings shows: Settings, Device Preferences, About:
+// press Build seven times, then Device Preferences, Developer options, USB debugging; or Settings,
+// System, About: press Android TV OS build seven times, then System, Developer options, USB
+// debugging. Some TVs also need Network debugging on in Developer options. Accept "Allow
+// debugging?" on the TV; until it is accepted the connect may print "failed to authenticate":
+// accept it, then run this again.
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
