@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url'
 import {
   badging,
   checkRelease,
+  configBadgingLine,
   newestBuildTools,
   normalizeSha,
   PACKAGE,
@@ -549,4 +550,113 @@ test("CI's android-tv job passes the release secrets and expects RELEASE_CERT_SH
   assert.match(tv, /\n {10}artifact: android-tv-apk\n/)
   // the secrets are passed to the action only
   assert.equal(ci.match(/secrets\./g).length, 5)
+})
+
+// --- CI: the android-build action's APK check (0.1.1's first CI run) ---
+// The check wanted a fixed "versionCode='1' versionName='0.1.0'", so the APK 0.1.1 built (version
+// code 2) failed it. It now wants what the app's config builds, as `expo config` resolves it.
+
+const DECLARES = 'Check what the APK declares'
+/** `npx expo config --json --type public`, as much of it as the check reads. */
+const expoConfig = (version, versionCode) =>
+  JSON.stringify({
+    name: 'OpenAlgo TV',
+    version,
+    android: { package: PACKAGE, versionCode, allowBackup: false },
+  })
+
+test("configBadgingLine is the start of badging's package line for the APK the app's config builds", () => {
+  const line = configBadgingLine(JSON.parse(expoConfig('0.1.1', 2)))
+  assert.equal(line, "package: name='in.openalgo.tv' versionCode='2' versionName='0.1.1'")
+  assert.ok(BADGING_011.includes(line))
+  assert.ok(!BADGING_010.includes(line))
+  for (const bad of [
+    {},
+    { version: '0.1.1', android: { package: PACKAGE } },
+    { version: '0.1.1', android: { package: PACKAGE, versionCode: '2' } },
+    { android: { package: PACKAGE, versionCode: 2 } },
+    { version: '0.1.1', android: { versionCode: 2 } },
+  ]) {
+    assert.throws(() => configBadgingLine(bad), /config/, JSON.stringify(bad))
+  }
+})
+
+/** Runs the APK check step on an APK whose badging is `badge`, with `config` the app's config. */
+function runDeclares({ badge, config }) {
+  const ws = fresh('declares')
+  cpSync(join(root, 'scripts', 'lib', 'release.mjs'), join(ws, 'scripts', 'lib', 'release.mjs'))
+  const out = join(ws, 'android', 'app', 'build', 'outputs', 'apk', 'release')
+  mkdirSync(out, { recursive: true })
+  writeFileSync(join(out, 'app-release.apk'), 'apk bytes')
+  // aapt2 badging and xmltree, unzip's listing and expo's config, as a TV APK has them
+  const sdk = fresh('declares-sdk')
+  const tools = join(sdk, 'build-tools', '37.0.0')
+  mkdirSync(tools, { recursive: true })
+  writeFileSync(
+    join(tools, 'badging.out'),
+    `${badge}leanback-launchable-activity: name='in.openalgo.tv.MainActivity'\\napplication: label='OpenAlgo TV' banner='res/banner.png'\\n`.replaceAll(
+      '\\n',
+      '\n',
+    ),
+  )
+  writeFileSync(
+    join(tools, 'manifest.out'),
+    [
+      'E: uses-feature (line=10)',
+      '  A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.software.leanback" (Raw: "android.software.leanback")',
+      '  A: http://schemas.android.com/apk/res/android:required(0x0101028e)=true',
+      'E: uses-feature (line=11)',
+      '  A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.hardware.touchscreen" (Raw: "android.hardware.touchscreen")',
+      '  A: http://schemas.android.com/apk/res/android:required(0x0101028e)=false',
+      '',
+    ].join('\n'),
+  )
+  writeFileSync(
+    join(tools, 'aapt2'),
+    '#!/bin/sh\nif [ "$2" = badging ]; then cat "$(dirname "$0")/badging.out"; else cat "$(dirname "$0")/manifest.out"; fi\n',
+  )
+  chmodSync(join(tools, 'aapt2'), 0o755)
+  const bin = fresh('declares-bin')
+  writeFileSync(
+    join(bin, 'unzip'),
+    `#!/bin/sh\nprintf '%s\\n' ${[
+      'lib/armeabi-v7a/libhermesvm.so',
+      'lib/arm64-v8a/libhermesvm.so',
+      'assets/www.bundle/675eba3f.html',
+      'assets/www.bundle/chart-runtime/openscript-0.9.0.js',
+    ]
+      .map((f) => `'  100  2026-12-03 00:00   ${f}'`)
+      .join(' ')}\n`,
+  )
+  writeFileSync(
+    join(bin, 'npx'),
+    `#!/bin/sh\n[ "$*" = "expo config --json --type public" ] || exit 3\ncat <<'JSON'\n${config}\nJSON\n`,
+  )
+  for (const name of ['unzip', 'npx']) chmodSync(join(bin, name), 0o755)
+  const { run } = actionStep(readFileSync(ACTION, 'utf8'), DECLARES)
+  return bash(run, ws, {
+    PATH: `${bin}:${process.env.PATH}`,
+    ANDROID_HOME: sdk,
+    RUNNER_TEMP: fresh('declares-temp'),
+  })
+}
+
+test("CI's APK check wants the package, version and version code the app's config gives, never a fixed one", () => {
+  const ok = runDeclares({ badge: BADGING_011, config: expoConfig('0.1.1', 2) })
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr)
+  assert.doesNotMatch(ok.stdout, /::error::/)
+  // 0.1.0's APK under 0.1.1's config, and 0.1.1's under 0.1.0's: each fails, naming the check
+  for (const [badge, config] of [
+    [BADGING_010, expoConfig('0.1.1', 2)],
+    [BADGING_011, expoConfig('0.1.0', 1)],
+  ]) {
+    const r = runDeclares({ badge, config })
+    assert.notEqual(r.status, 0)
+    assert.match(r.stdout, /::error::APK check failed: package, version name and version code/)
+  }
+  // a config expo cannot give stops the check
+  const broken = runDeclares({ badge: BADGING_011, config: '{}' })
+  assert.notEqual(broken.status, 0)
+  // the action names no version of its own
+  assert.doesNotMatch(readFileSync(ACTION, 'utf8'), /versionCode='\d|versionName='\d/)
 })

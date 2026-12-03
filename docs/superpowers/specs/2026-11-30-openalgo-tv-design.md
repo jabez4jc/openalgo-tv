@@ -1075,7 +1075,9 @@ Each release ships as an APK on this repository's GitHub Releases, like the phon
 `in.openalgo.tv`. The version is `package.json`'s (`app.config.ts` reads it) and the version code is
 `android.versionCode` in `app.config.ts`, one more for each release: 0.1.0 was version code 1, and the current version,
 0.1.1 (two fixes from the owner's TV, 3 Dec 2026: new panes follow the Grid lines shown, and Down from the top bar
-returns to the active pane), is version code 2, so it installs over 0.1.0 with the TV still signed in. The notes are
+returns to the active pane), is version code 2, so it installs over 0.1.0 with the TV still signed in. CI's APK check
+wants the package, version and version code the app's config gives (`expo config`), so a release changes them in
+those two files alone (0.1.1's first CI run failed on a check that still named 0.1.0 and version code 1). The notes are
 `docs/releases/v<version>.md`, in the phone's form; 0.1.1's are short (its fixes, the install over 0.1.0, its testing
 and Verify), and the 0.1.0 notes, as tagged, keep the Setup a first install follows.
 

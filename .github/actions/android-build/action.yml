@@ -95,7 +95,14 @@ runs:
         need() { # need <description> <file> <fixed text that must appear in it>
           if ! grep -qF -- "$3" "$2"; then echo "::error::APK check failed: $1 ($3)"; fail=1; fi
         }
-        need "package, version name and version code" "$WORK/badging.txt" "package: name='in.openalgo.tv' versionCode='1' versionName='0.1.0'"
+        # The package, version and version code the app's config gives (app.config.ts; its version is
+        # package.json's), as expo resolves it: never a fixed text, which still named 0.1.0 when
+        # 0.1.1's version moved (scripts/lib/release.mjs configBadgingLine).
+        PACKAGE_LINE=$(npx expo config --json --type public | node --input-type=module -e '
+          import { readFileSync } from "node:fs"
+          import { configBadgingLine } from "./scripts/lib/release.mjs"
+          console.log(configBadgingLine(JSON.parse(readFileSync(0, "utf8"))))')
+        need "package, version name and version code" "$WORK/badging.txt" "$PACKAGE_LINE"
         # The TV-only declaration (design: phones and tablets are not offered the app): leanback is
         # required, touchscreen is not. Each uses-feature prints name then required as adjacent lines.
         feature_required() { # feature_required <feature name> -> prints the android:required value
