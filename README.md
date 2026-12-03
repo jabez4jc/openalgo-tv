@@ -17,7 +17,8 @@ TV remote.
 Milestones 1 to 3 are built: sign-in with a code; the chart with your OpenAlgo web layout up to 4 panes, its
 indicators and one-way sync from the web; your web watchlists as live tiles with a market depth panel; and the option
 chain. 0.1.0 was the first release; 0.1.1 is the latest, with two fixes found on the owner's TV (new charts follow
-Grid lines, and Down from the top bar returns to the active chart), and installs over 0.1.0 with no new sign-in
+Grid lines, and Down from the top bar returns to the active chart) and candles built and repaired as OpenAlgo web's
+`/trading` chart does, so a dropped feed or a TV asleep leaves no gap, and installs over 0.1.0 with no new sign-in
 ([GitHub Releases](https://github.com/marketcalls/openalgo-tv/releases);
 [the 0.1.1 notes](docs/releases/v0.1.1.md)). The design is in
 [docs/superpowers/specs/2026-11-30-openalgo-tv-design.md](docs/superpowers/specs/2026-11-30-openalgo-tv-design.md).

@@ -4,10 +4,11 @@
 // Native's side of the bridge is the test's: it answers history with three closed candles, the
 // OpenScript source by its hash, and every socket message as accepted.
 import {
+  type Bar,
   Chart,
   DataLoadingController,
   getIndicator,
-  OpenAlgoLiveDataFeed,
+  OpenAlgoWsFeed,
   PriceLine,
   registerIndicator,
 } from 'openalgo-charts'
@@ -18,6 +19,7 @@ import {
   CHART_NATIVE_PATHS,
   type DomReply,
   type DomToNative,
+  FEED_OPEN,
   GRID_TOPICS,
   type GridInit,
   type GridReady,
@@ -55,7 +57,7 @@ const FRIDAY_1030 = utc('2026-11-27T05:00:00Z')
 
 /**
  * The page's clock, at any hour the suite runs: the real one, moved to an instant the test names
- * (the panes poll only while their market is in session). Every test starts on Tuesday 1 December
+ * (a tick outside its market's session makes no candle). Every test starts on Tuesday 1 December
  * 2026 at 10:30 IST, with NSE open; time still passes as it does.
  */
 const realNow = Date.now
@@ -725,27 +727,36 @@ test('history the chart asks for goes over the bridge with the placeholder key',
   expect(text).not.toMatch(/https?:\/\/(?!native\.invalid)/)
 })
 
-/** The live feed's subscriptions as the panes hold them: by symbol, sorted. */
+/**
+ * The page socket's subscriptions (liveSocket.ts holds one per mode, symbol and exchange, however
+ * many panes share it): by symbol, sorted.
+ */
 function liveSymbols(): () => string[] {
-  const live: string[] = []
-  const real = OpenAlgoLiveDataFeed.prototype.subscribeBars
-  jest.spyOn(OpenAlgoLiveDataFeed.prototype, 'subscribeBars').mockImplementation(function (
-    this: OpenAlgoLiveDataFeed,
-    ...args: Parameters<OpenAlgoLiveDataFeed['subscribeBars']>
+  const held = new Map<string, string>()
+  const subscribe = OpenAlgoWsFeed.prototype.subscribe
+  const unsubscribe = OpenAlgoWsFeed.prototype.unsubscribe
+  jest.spyOn(OpenAlgoWsFeed.prototype, 'subscribe').mockImplementation(function (
+    this: OpenAlgoWsFeed,
+    mode,
+    symbol,
+    exchange,
+    depth,
   ) {
-    const off = real.apply(this, args)
-    const symbol = args[0].symbol
-    live.push(symbol)
-    let done = false
-    return () => {
-      if (!done) live.splice(live.indexOf(symbol), 1)
-      done = true
-      off()
-    }
+    held.set(`${mode}:${symbol}:${exchange}`, symbol)
+    subscribe.call(this, mode, symbol, exchange, depth)
   })
-  return () => [...live].sort()
+  jest.spyOn(OpenAlgoWsFeed.prototype, 'unsubscribe').mockImplementation(function (
+    this: OpenAlgoWsFeed,
+    mode,
+    symbol,
+    exchange,
+  ) {
+    held.delete(`${mode}:${symbol}:${exchange}`)
+    unsubscribe.call(this, mode, symbol, exchange)
+  })
+  return () => [...held.values()].sort()
 }
-/** Counts the live feed's subscriptions as the panes hold them. */
+/** Counts the page socket's subscriptions. */
 function countLive(): () => number {
   const live = liveSymbols()
   return () => live().length
@@ -765,7 +776,7 @@ afterEach(() => {
   Reflect.deleteProperty(document, 'visibilityState')
 })
 
-test('grid.visible false releases every live subscription and stops polls; true subscribes again and refreshes each pane once', async () => {
+test('grid.visible false releases every live subscription and stops polls; true subscribes again and refreshes each pane once: one request per pane', async () => {
   const live = countLive()
   const visible = jest.spyOn(DataLoadingController.prototype, 'setVisible')
   const refresh = jest.spyOn(DataLoadingController.prototype, 'refresh')
@@ -792,6 +803,8 @@ test('grid.visible false releases every live subscription and stops polls; true 
   page.push(GRID_TOPICS.visible, true)
   expect(live()).toBe(2)
   expect(refresh).toHaveBeenCalledTimes(2)
+  await settle(100)
+  expect(page.sent.filter(isHistory)).toHaveLength(loads + 2)
 })
 
 // Each widget follows the document's visibility on its own (openalgo-charts widget.ts: a
@@ -823,6 +836,32 @@ test('with the chart screen hidden, the WebView going to the background and back
   expect(refresh).toHaveBeenCalledTimes(2)
 })
 
+// Only the data owners wait for native (liveCandles.ts): the event itself reaches every listener,
+// so each widget's saves on hiding and its bottom bar's clock still hear it while native has the
+// chart screen off.
+test("with the chart screen hidden, the document's visibilitychange still reaches the page's listeners", async () => {
+  const live = countLive()
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  await waitFor(() => live() === 2)
+  page.push(GRID_TOPICS.visible, false)
+  const loads = page.sent.filter(isHistory).length
+  const heard: string[] = []
+  const listener = () => heard.push(document.visibilityState)
+  document.addEventListener('visibilitychange', listener)
+  try {
+    setDocumentHidden(true)
+    setDocumentHidden(false)
+    await settle()
+    expect(heard).toEqual(['hidden', 'visible'])
+    expect(live()).toBe(0)
+    expect(page.sent.filter(isHistory)).toHaveLength(loads)
+  } finally {
+    document.removeEventListener('visibilitychange', listener)
+  }
+})
+
 test("with the chart screen showing, the WebView's own background and return refresh each pane once", async () => {
   const live = countLive()
   const refresh = jest.spyOn(DataLoadingController.prototype, 'refresh')
@@ -842,8 +881,7 @@ test("with the chart screen showing, the WebView's own background and return ref
  * A browser runs what a listener queued before the next listener runs (a microtask checkpoint
  * after each callback of a dispatch it starts); jsdom runs it after the whole dispatch. Here each
  * document listener for visibilitychange (the widgets') runs from a microtask queued when the
- * event reaches it, so a microtask the page queues from its window listener runs first, as in
- * the WebView.
+ * event reaches it, so anything the page queued before then runs first, as in the WebView.
  */
 function browserCheckpoints() {
   const wrapped = new WeakMap<object, EventListener>()
@@ -884,22 +922,9 @@ test('with p1 maximized, the WebView going to the background and back leaves p0,
   await settle()
   setDocumentHidden(false)
   await settle()
-  // every widget showed its controller again; the page then put the hidden panes' back off
+  // every widget showed its data owner again; the hidden panes' candles kept theirs off
   expect(lastVisible(page, visible)).toEqual({ p0: false, p1: true, p2: false, p3: false })
   expect(live()).toEqual(['INFY'])
-})
-
-test('grid.visible true refreshes a pane even when its controller was shown meanwhile', async () => {
-  const refresh = jest.spyOn(DataLoadingController.prototype, 'refresh')
-  const page = await mountGrid()
-  page.push(GRID_TOPICS.init, fixtureGridInit() as unknown as JSONValue)
-  await waitFor(page.ready)
-  page.push(GRID_TOPICS.visible, false)
-  // something showed every controller while the chart screen was off
-  for (const cell of page.grid().cells()) cell.widget.dataController?.setVisible(true)
-  refresh.mockClear()
-  page.push(GRID_TOPICS.visible, true)
-  expect(refresh).toHaveBeenCalledTimes(2)
 })
 
 test('a calendars push reaches every cell; redraw reloads a cell in error', async () => {
@@ -1052,7 +1077,9 @@ test("maximize p1 releases p0, p2, p3's live subscriptions and stops their polls
   expect(page.grid().maximized()).toBe('p1')
   expect(page.grid().active().id).toBe('p1')
   expect(live()).toEqual(['INFY'])
-  expect(lastVisible(page, visible)).toEqual({ p0: false, p2: false, p3: false })
+  // the pane on screen stays shown: its controller is told so, and as it already is, it does not
+  // refresh (data-controller.ts:586-591)
+  expect(lastVisible(page, visible)).toEqual({ p0: false, p1: true, p2: false, p3: false })
   expect(refresh).not.toHaveBeenCalled()
   visible.mockClear()
 
@@ -1074,7 +1101,7 @@ test("maximize p1 releases p0, p2, p3's live subscriptions and stops their polls
   expect(page.grid().maximized()).toBeNull()
   expect(live()).toEqual(['BANKNIFTY', 'INFY', 'NIFTY', 'RELIANCE'])
   // each pane that was off ends shown, and refreshes once; the one on screen throughout does not
-  expect(lastVisible(page, visible)).toEqual({ p0: true, p2: true, p3: true })
+  expect(lastVisible(page, visible)).toEqual({ p0: true, p1: true, p2: true, p3: true })
   const refreshed = refresh.mock.contexts.map((c) =>
     controllers(page).get(c as DataLoadingController),
   )
@@ -1416,8 +1443,10 @@ test('the page saves nothing: no storage or intent message, and no persist', asy
 // ── a quiet chart (task 7b, rulings M2-R8 and M2-R11) ──────────────────────────────────────────
 // On the owner's TV before the 09:15 open, a pre-open tick made a candle at 08:25 IST, every 30 s
 // tail poll then asked history for a day with no candles yet, and the widget stacked a toast per
-// poll with a Retry the remote cannot reach. A closed market polls nothing and is no problem; a
-// real failure reaches native once per pane, and the widget's own toasts and rows are never shown.
+// poll with a Retry the remote cannot reach. The live builder now has no bucket for a tick outside
+// the session (OpenAlgo web's /trading, liveCandles.ts), so no such candle forms, every tail read
+// reaches the last session, and a pane polls as the web does, in session or not. A real failure
+// reaches native once per pane, and the widget's own toasts and rows are never shown.
 
 /** NIFTY's 5-minute candles on Monday 30 November 2026, 09:15 to 15:25 IST. */
 const NOV30 = Array.from({ length: 75 }, (_, i) => ({
@@ -1486,7 +1515,7 @@ const tick = (ltp: number) => ({
 })
 const histories = (page: Page) => page.sent.filter(isHistory)
 
-test('before the open a pane polls nothing and nothing is wrong; a pre-open tick makes no candle; at the open it polls again', async () => {
+test('before the open a pre-open tick on NSE_INDEX 5m makes no candle and nothing is wrong; the pane polls all the same, as the web does, each tail read reaching the last session; a tick in the session is a candle', async () => {
   setClock(PRE_OPEN)
   fastPolls()
   const page = await mountGrid({ answer: sessionHistory })
@@ -1498,25 +1527,22 @@ test('before the open a pane polls nothing and nothing is wrong; a pre-open tick
   expect(last()).toBe(NOV30_1525)
   const sid = await openSocket(page)
 
-  // 08:25 IST: the broker's snapshot of the last price, then half a second of polls that never come
+  // 08:25 IST: the broker's snapshot of the last price, with no trade time
   page.socket(sid, tick(26150.55))
   const asked = histories(page).length
   await settle(500)
   expect(last()).toBe(NOV30_1525)
   expect(controller?.bars().at(-1)?.close).toBe(25965)
-  expect(histories(page)).toHaveLength(asked)
+  // polled before the open (every 100 ms here, 30 s on the TV), each read reaching 30 November
+  expect(histories(page).length).toBeGreaterThan(asked + 2)
+  for (const m of histories(page).slice(asked)) {
+    expect(bodyOf(m)).toMatchObject({ start_date: '2026-11-30', end_date: '2026-12-01' })
+  }
   expect(page.paneEvents()).toEqual([])
   expect(page.errors()).toEqual([])
 
-  // 09:15:01 IST with no tick yet (an instrument that has not traded): the page looks, the session
-  // is open, and the pane refreshes once, from its last session candle, and polls again
+  // 09:15:01 IST: a tick in the session is a candle
   setClock('2026-12-01T03:45:01Z')
-  await waitFor(() => histories(page).length >= asked + 3)
-  expect(bodyOf(histories(page)[asked] as DomToNative)).toMatchObject({
-    start_date: '2026-11-30',
-    end_date: '2026-12-01',
-  })
-  // a tick in the session is a candle
   page.socket(sid, tick(26160))
   await waitFor(() => last() === utc('2026-12-01T03:45:00Z'))
   expect(page.paneEvents()).toEqual([])
@@ -1563,6 +1589,64 @@ test('in the session, history failing is one stale event for the pane with its r
   expect(page.paneEvents()[1]).toMatchObject({ id, status: 'ready' })
   expect(page.paneEvents()[1]).not.toHaveProperty('message')
   await settle(300)
+  expect(page.paneEvents()).toHaveLength(2)
+  expect(page.errors()).toEqual([])
+})
+
+// Review of the backfill (finding 3): a pane polls outside the session now, as the web's tab does,
+// so history can fail at 03:00 IST, when the owner's server ends its broker session. Once a refresh
+// after the close has brought the session's last candles, that is nothing for the trader to act
+// on: the pane polls on and repairs itself when history answers. Before such an answer the
+// session's last candles may be missing, and the pane says so.
+test('after the close, history failing is nothing new once a refresh after the close answered: native hears nothing, and the pane polls on', async () => {
+  // 16:00 IST: the TV turned on after the 15:30 close
+  setClock('2026-12-01T10:30:00Z')
+  fastPolls()
+  let down = false
+  const page = await mountGrid({
+    answer: (m) => (isHistory(m) && down ? BAD_GATEWAY : dayHistory(m)),
+  })
+  page.push(GRID_TOPICS.init, NIFTY_ONLY)
+  await waitFor(page.ready)
+  const controller = page.grid().cells()[0]?.widget.dataController
+  expect(controller?.bars().at(-1)?.time).toBe(utc('2026-12-01T09:55:00Z'))
+  // 03:00 IST: the server's broker session ends
+  setClock('2026-12-01T21:30:00Z')
+  down = true
+  const asked = histories(page).length
+  await waitFor(() => histories(page).length >= asked + 4)
+  expect(controller?.getState().status).toBe('stale')
+  expect(page.paneEvents()).toEqual([])
+  expect(page.errors()).toEqual([])
+  // its candles are kept
+  expect(controller?.bars().at(-1)?.time).toBe(utc('2026-12-01T09:55:00Z'))
+})
+
+test("after the close, history failing before any answer since the session is stale: the session's last candles may be missing", async () => {
+  fastPolls()
+  let down = false
+  const page = await mountGrid({
+    answer: (m) => (isHistory(m) && down ? BAD_GATEWAY : dayHistory(m)),
+  })
+  page.push(GRID_TOPICS.init, NIFTY_ONLY)
+  await waitFor(page.ready)
+  const id = page.info().panes[0]?.id
+  // 10:30 IST answered; 16:00 IST, after the close, history fails from its first poll on
+  setClock('2026-12-01T10:30:00Z')
+  down = true
+  const asked = histories(page).length
+  await waitFor(() => histories(page).length >= asked + 3)
+  expect(page.paneEvents().map((p) => [p.id, p.status, p.message])).toEqual([
+    [id, 'stale', FAILED_502],
+  ])
+  // history back: the pane is ready, and from then on a failure tonight is nothing new
+  down = false
+  await waitFor(() => page.paneEvents().length === 2)
+  expect(page.paneEvents()[1]).toMatchObject({ id, status: 'ready' })
+  setClock('2026-12-01T21:30:00Z')
+  down = true
+  const again = histories(page).length
+  await waitFor(() => histories(page).length >= again + 3)
   expect(page.paneEvents()).toHaveLength(2)
   expect(page.errors()).toEqual([])
 })
@@ -1662,17 +1746,14 @@ test('a pane hidden in the session and shown again after the close refreshes onc
   page.push(GRID_TOPICS.visible, true)
   await waitFor(() => last() === utc('2026-12-01T09:55:00Z'), 3000)
   expect(histories(page)).toHaveLength(asked + 1)
-  // the market is closed: that one refresh, and no polls
+  // that one refresh at once; its next poll is 30 s away
   await settle(300)
   expect(histories(page)).toHaveLength(asked + 1)
   expect(page.paneEvents()).toEqual([])
 })
 
-test('the first tick of the session, before the page looks, turns the pane on first: the gap repair reaches back to the last session, and no candle for today yet is no problem', async () => {
+test("the session's first tick opens its 09:15 candle, and the gap repair reaches back to the last session at once (refreshOnGap); no candle for today in history yet is no problem", async () => {
   setClock(PRE_OPEN)
-  fastPolls()
-  // the page does not look again in this test: only the tick can turn the pane on
-  jest.spyOn(sessionsModule, 'nextLookMs').mockReturnValue(60_000)
   // history has 30 November, and nothing for today while its first candle forms
   const page = await mountGrid({ answer: sessionHistory })
   page.push(GRID_TOPICS.init, NIFTY_ONLY)
@@ -1681,24 +1762,263 @@ test('the first tick of the session, before the page looks, turns the pane on fi
   const last = () => controller?.bars().at(-1)?.time
   expect(last()).toBe(NOV30_1525)
   const sid = await openSocket(page)
+  // the socket's open refreshed the pane once
+  await waitFor(() => controller?.getState().status === 'ready')
+  await settle(100)
 
   // 09:15:00.2 IST: the session's first tick
   setClock('2026-12-01T03:45:00.200Z')
   const asked = histories(page).length
   page.socket(sid, tick(26160))
   await waitFor(() => last() === utc('2026-12-01T03:45:00Z'), 3000)
-  await waitFor(() => histories(page).length >= asked + 4, 3000)
-  const starts = histories(page)
-    .slice(asked)
-    .map((m) => bodyOf(m).start_date)
-  // the pane's refresh and the library's gap repair, both from 30 November; then the tail polls
-  expect(starts.slice(0, 2)).toEqual(['2026-11-30', '2026-11-30'])
-  expect(starts.slice(2)).toContain('2026-12-01')
+  await waitFor(() => histories(page).length > asked, 3000)
+  expect(bodyOf(histories(page)[asked] as DomToNative)).toMatchObject({
+    start_date: '2026-11-30',
+    end_date: '2026-12-01',
+  })
   await settle(300)
   // today's empty answers before its first candle closes are not a problem
   expect(page.paneEvents()).toEqual([])
   expect(page.errors()).toEqual([])
   expect(last()).toBe(utc('2026-12-01T03:45:00Z'))
+})
+
+// ── live candles and their repair, as OpenAlgo web's /trading (liveCandles.ts) ─────────────────
+
+/** The page's 5-minute bucket now (UTC s). */
+const bucketNow = () => Math.floor(Date.now() / 300_000) * 300
+/** An index tick on the page's socket with its own time (UTC s). */
+const tickAt = (ltp: number, time: number, symbol = 'NIFTY', exchange = 'NSE_INDEX') => ({
+  type: 'market_data',
+  symbol,
+  exchange,
+  mode: 1,
+  data: { ltp, timestamp: time },
+})
+/** The page socket's frames that name a symbol: each one's action. */
+const actionsFor = (page: Page, symbol: string) =>
+  sends(page)
+    .filter((d) => d.includes(`"symbol":"${symbol}"`))
+    .map((d) => (JSON.parse(d) as { action: string }).action)
+
+test("FEED_OPEN (the app's feed live again) refreshes each shown pane once, at once; a pane behind a maximized one is not shown and waits", async () => {
+  const refresh = jest.spyOn(DataLoadingController.prototype, 'refresh')
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fourPaneInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  const sid = await openSocket(page)
+  await settle(100)
+  const panesRefreshed = () =>
+    refresh.mock.contexts.map((c) => controllers(page).get(c as DataLoadingController)).sort()
+  refresh.mockClear()
+  const loads = page.sent.filter(isHistory).length
+  page.socket(sid, FEED_OPEN)
+  expect(panesRefreshed()).toEqual(['p0', 'p1', 'p2', 'p3'])
+  await waitFor(() => page.sent.filter(isHistory).length === loads + 4)
+
+  page.push(GRID_TOPICS.command, { op: 'maximize', pane: 'p1' })
+  await settle(100)
+  refresh.mockClear()
+  page.socket(sid, FEED_OPEN)
+  expect(panesRefreshed()).toEqual(['p1'])
+  expect(page.errors()).toEqual([])
+})
+
+test("maximizing p1 lets p0's subscription go and stops its polls; restoring p0 subscribes again, refreshes it once at once, and its builder goes on from its own bar, so its next bucket is provisional", async () => {
+  fastPolls()
+  const refresh = jest.spyOn(DataLoadingController.prototype, 'refresh')
+  const pushes = jest.spyOn(DataLoadingController.prototype, 'pushBar')
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, fourPaneInit() as unknown as JSONValue)
+  await waitFor(page.ready)
+  const sid = await openSocket(page)
+  const p0 = page.cell('p0').widget.dataController
+  const niftyAsked = () =>
+    page.sent.filter((m) => isHistory(m) && historyOf(m)?.symbol === 'NIFTY').length
+  /** p0's last pushed bar and its meta. */
+  const lastPush = () => pushes.mock.calls.filter((_, i) => pushes.mock.contexts[i] === p0).at(-1)
+  const t = bucketNow()
+  // p0 has streamed its bucket: its builder saw the bar's ticks
+  page.socket(sid, tickAt(26100, t + 1), tickAt(26101, t + 2))
+  await waitFor(() => p0?.bars().at(-1)?.close === 26101)
+  expect(actionsFor(page, 'NIFTY')).toEqual(['subscribe'])
+
+  page.push(GRID_TOPICS.command, { op: 'maximize', pane: 'p1' })
+  expect(actionsFor(page, 'NIFTY')).toEqual(['subscribe', 'unsubscribe'])
+  await settle(50)
+  const asked = niftyAsked()
+  await settle(400)
+  expect(niftyAsked()).toBe(asked)
+
+  refresh.mockClear()
+  page.push(GRID_TOPICS.command, { op: 'maximize', pane: null })
+  expect(actionsFor(page, 'NIFTY')).toEqual(['subscribe', 'unsubscribe', 'subscribe'])
+  expect(refresh.mock.contexts.filter((c) => c === p0)).toHaveLength(1)
+  await waitFor(() => niftyAsked() > asked)
+  // a tick in the same bucket goes on from the builder's own bar (the web's reseed on its open)
+  page.socket(sid, tickAt(26099, t + 20))
+  await waitFor(() => p0?.bars().at(-1)?.close === 26099)
+  expect(lastPush()?.[0]).toMatchObject({ time: t, open: 26100, high: 26101, low: 26099 })
+  expect(lastPush()?.[1]).toBeUndefined()
+
+  // hidden and shown again: the next bucket's first tick is not its true open
+  page.push(GRID_TOPICS.command, { op: 'maximize', pane: 'p1' })
+  page.push(GRID_TOPICS.command, { op: 'maximize', pane: null })
+  page.socket(sid, tickAt(26102, t + 300))
+  await waitFor(() => p0?.bars().at(-1)?.time === t + 300)
+  expect(lastPush()?.[0]).toMatchObject({ time: t + 300, open: 26102 })
+  expect(lastPush()?.[1]).toEqual({ provisional: true })
+  expect(page.errors()).toEqual([])
+})
+
+test('two panes on one instrument share one subscription on the page socket, Depth 5 for a tradeable as the web: one subscribe, held while either is live, and a tick reaches both', async () => {
+  const init = fixtureGridInit()
+  const ws = clone(init.workspace) as Obj & { panes: Obj[] }
+  // p0 on INFY too, at its own 5m (p1 is INFY 15m)
+  ws.panes[0] = { ...ws.panes[0], symbol: 'INFY', exchange: 'NSE' }
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, { ...init, workspace: ws } as unknown as JSONValue)
+  await waitFor(page.ready)
+  const sid = await openSocket(page)
+  await settle(100)
+  expect(sends(page).filter((d) => d.includes('"INFY"'))).toEqual([
+    JSON.stringify({
+      action: 'subscribe',
+      symbol: 'INFY',
+      exchange: 'NSE',
+      mode: 3,
+      depth: 5,
+      depth_level: 5,
+    }),
+  ])
+  page.push(GRID_TOPICS.command, { op: 'maximize', pane: 'p0' })
+  page.push(GRID_TOPICS.command, { op: 'maximize', pane: null })
+  expect(actionsFor(page, 'INFY')).toEqual(['subscribe'])
+
+  // the book's price is the tick, with the frame's own time
+  page.socket(sid, {
+    type: 'market_data',
+    symbol: 'INFY',
+    exchange: 'NSE',
+    mode: 3,
+    data: {
+      ltp: 1612.5,
+      timestamp: Math.floor(Date.now() / 1000),
+      depth: { buy: [{ price: 1612.4, quantity: 3 }], sell: [{ price: 1612.6, quantity: 1 }] },
+    },
+  })
+  const closes = () =>
+    page
+      .grid()
+      .cells()
+      .map((c) => c.widget.dataController?.bars().at(-1)?.close)
+  await waitFor(() => closes().every((c) => c === 1612.5))
+
+  page.push(GRID_TOPICS.visible, false)
+  expect(actionsFor(page, 'INFY')).toEqual(['subscribe', 'unsubscribe'])
+  expect(page.errors()).toEqual([])
+})
+
+// Review of the backfill (finding 1): each pane's candles take only the ticks of its own exchange,
+// as the web's terminal matches a frame's symbol and exchange (liveCandles.ts `matches`).
+test('two panes on one symbol on different exchanges: a tick for one exchange moves that pane alone', async () => {
+  const init = fixtureGridInit()
+  const ws = clone(init.workspace) as Obj & { panes: Obj[] }
+  // p0 on INFY at BSE; p1 is INFY at NSE
+  ws.panes[0] = { ...ws.panes[0], symbol: 'INFY', exchange: 'BSE' }
+  const page = await mountGrid()
+  page.push(GRID_TOPICS.init, { ...init, workspace: ws } as unknown as JSONValue)
+  await waitFor(page.ready)
+  expect([page.cell('p0').widget.exchange(), page.cell('p1').widget.exchange()]).toEqual([
+    'BSE',
+    'NSE',
+  ])
+  const sid = await openSocket(page)
+  await waitFor(() => sends(page).filter((d) => d.includes('"INFY"')).length === 2)
+  const close = (id: string) => page.cell(id).widget.dataController?.bars().at(-1)?.close
+  const book = (exchange: string, ltp: number) => ({
+    type: 'market_data',
+    symbol: 'INFY',
+    exchange,
+    mode: 3,
+    data: { ltp, timestamp: Math.floor(Date.now() / 1000) },
+  })
+  page.socket(sid, book('BSE', 1611.25))
+  await waitFor(() => close('p0') === 1611.25)
+  await settle(50)
+  expect(close('p1')).not.toBe(1611.25)
+  page.socket(sid, book('NSE', 1612.5))
+  await waitFor(() => close('p1') === 1612.5)
+  await settle(50)
+  expect(close('p0')).toBe(1611.25)
+  expect(page.errors()).toEqual([])
+})
+
+test("a pane's forming bar after a poll is its builder's reconciled with history's: the builder's open, the union of high and low, the ticks' close, the larger volume", async () => {
+  fastPolls()
+  const t = bucketNow()
+  const before = { timestamp: t - 300, open: 99, high: 100, low: 98, close: 100, volume: 800 }
+  let forming = { timestamp: t, open: 100, high: 101, low: 99, close: 100.5, volume: 1_000 }
+  const page = await mountGrid({
+    answer: (m) => (isHistory(m) ? ok([before, forming]) : undefined),
+  })
+  page.push(GRID_TOPICS.init, NIFTY_ONLY)
+  await waitFor(page.ready)
+  const controller = page.grid().cells()[0]?.widget.dataController
+  const sid = await openSocket(page)
+  page.socket(sid, tickAt(102, t + 10))
+  await waitFor(() => controller?.bars().at(-1)?.close === 102)
+  forming = { timestamp: t, open: 100.2, high: 101.5, low: 98.5, close: 101, volume: 1_500 }
+  await waitFor(() => controller?.bars().at(-1)?.volume === 1_500)
+  await settle(250)
+  expect(controller?.bars().at(-1)).toEqual({
+    time: t,
+    open: 100,
+    high: 102,
+    low: 98.5,
+    close: 102,
+    volume: 1_500,
+  })
+  expect(page.paneEvents()).toEqual([])
+})
+
+test("a study recomputes after a repair: a closed bar history corrects, and the forming bar's reconciled open, are its input", async () => {
+  registerIndicator({
+    id: 'test:open-close',
+    name: 'Open and close',
+    placement: 'onchart',
+    inputs: [],
+    plots: [
+      { key: 'o', type: 'line' },
+      { key: 'c', type: 'line' },
+    ],
+    calc: (bars: Bar[]) => ({ o: bars.map((b) => b.open), c: bars.map((b) => b.close) }),
+  } as never)
+  fastPolls()
+  const t = bucketNow()
+  let closed = { timestamp: t - 300, open: 99, high: 101, low: 98, close: 100, volume: 800 }
+  let forming = { timestamp: t, open: 100, high: 101, low: 99, close: 100.5, volume: 1_000 }
+  const page = await mountGrid({
+    answer: (m) => (isHistory(m) ? ok([closed, forming]) : undefined),
+  })
+  page.push(GRID_TOPICS.init, NIFTY_ONLY)
+  await waitFor(page.ready)
+  const cell = page.grid().cells()[0] as ChartGridCell
+  const sid = await openSocket(page)
+  const study = cell.widget.chart.addIndicator('test:open-close')
+  const at = (key: 'o' | 'c', back: number) => {
+    const v = study.values()[key] ?? []
+    return v[v.length - back]
+  }
+  await waitFor(() => at('c', 2) === 100)
+  page.socket(sid, tickAt(102, t + 10))
+  closed = { ...closed, close: 100.4, high: 101.2 }
+  forming = { ...forming, open: 100.2 }
+  await waitFor(() => at('c', 2) === 100.4)
+  // the forming bar keeps the builder's open, and its close is the tick's
+  await waitFor(() => at('c', 1) === 102)
+  expect(at('o', 1)).toBe(100)
+  expect(page.errors()).toEqual([])
 })
 
 // ── the first load reaches back as OpenAlgo web does (task 7c, ruling M2-R15) ──────────────────

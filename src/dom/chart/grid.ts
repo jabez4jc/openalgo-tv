@@ -1,7 +1,9 @@
 // The grid page once mounted (TV design 6.1, 7): the grid is built on `grid.init`, then follows
-// native's pushes. All panes share one bar cache over one live feed on one emulated socket; each
-// pane's live feed can be switched off. The page holds no token, no server address and no socket,
-// it saves nothing, and it places nothing.
+// native's pushes. All panes share one bar cache over one history feed, and one emulated socket
+// (liveSocket.ts) whose subscriptions they share by count; each pane builds and repairs its live
+// candles as OpenAlgo web's /trading does (liveCandles.ts), and its live subscription can be
+// switched off. The page holds no token, no server address and no real socket, it saves nothing,
+// and it places nothing.
 //
 // On `grid.init`:
 // 1. the trader's OpenScript studies register (custom JavaScript is off on the TV);
@@ -15,20 +17,43 @@
 // Then native drives it (task 7): `active` when the active pane changes; `layout` (each visible
 // cell's rectangle, for native's focus overlays) after the grid's own layout events, a resize
 // and ready; and `pane` for each pane a layout change made or a fill changed. A pane not shown
-// (another one maximized, or the chart screen off) gives up its live subscription and its polls.
+// (another one maximized, or the chart screen off) gives up its live subscription and its polls;
+// shown again it reseeds its candle builder and refreshes once, as the web's page coming back.
 //
-// A quiet chart (task 7b): a pane polls history only while its market is in session by the
-// calendars native pushes (sessions.ts). The page looks again a little after each open and close,
-// and the session's first live bar turns a pane on before it reaches the chart, so the library's
-// gap repair reaches back to the last session: at the open a shown pane refreshes once and polls
-// again; at the close it refreshes once more for the session's last candle, then stops. A pane
-// shown again while its market is closed refreshes once, as it does in session. A live bar outside
-// the session never reaches a chart (paneFeeds.ts). A pane's problem reaches native as its `pane`
-// event, once per change and never once per poll: `error` (no candles, its load failed) or `stale`
-// (its candles kept, a refresh failed in session), with the reason. A refresh that came back
-// empty while the market is closed, or before a bar of the session has closed in its window, is
-// nothing new. The widget's own toasts and status rows are hidden (GridDom.tsx): their buttons sit
-// in the WebView, where the remote never goes.
+// Live candles and their repair (OpenAlgo web's /trading, replicated; liveCandles.ts): each shown
+// pane polls its tail every 30 s, repairs 2.5 s after each bar closes and at once after a gap, and
+// refreshes at once when the page's socket opens or native's feed is live again (FEED_OPEN), in
+// session or not, as the web does: a tick outside the session has no bucket, so no pre-open candle
+// forms and a tail read always reaches the last session's candles (task 7b's cause). Where the web
+// leans on its browser tab, the TV takes the closest thing it has:
+// - The tab hidden and shown again (visibilitychange, terminal.ts:1581-1585, 8066) is native's
+//   `grid.visible`: the chart screen behind another one or the app in the background
+//   (useScreenActive), which is also where Android TV's sleep takes it. Back from sleep each shown
+//   pane refreshes once; native's feed coming back live then sends FEED_OPEN, a refresh at once
+//   with the builder reseeded; and the first tick that skips a bucket repairs the gap at once.
+//   Each widget still follows the WebView's own document too (widget.ts: a visibilitychange shows
+//   its data owner), which can show again before native does: each pane's candles let that show
+//   the data owner only while the pane is shown (liveCandles.ts), so Settings on top of the chart
+//   or a pane behind a maximized one stays off. Nothing stops the event, so each widget's saves on
+//   hiding and its bottom bar's clock hear it as they would.
+// - The web's socket closing and opening again (terminal.ts:8104-8118) is native's feed: the
+//   page's socket stays open across native's reconnects, and FEED_OPEN (wsEmulation.ts) is the
+//   web's 'open'.
+// - The web's 4 s quote polling while its socket is down (startLtpFallback, terminal.ts:6578-6626,
+//   8107) is native's: while its feed is not live, native polls each of the page's symbols every
+//   2 s at home and 5 s over a tunnel (polling.ts POLL_RATES) and relays the quotes to the page
+//   (useGridGateway.ts, whenPolling 'relay'), each stamped with the time native took it, as the web
+//   stamps a polled quote on receipt (terminal.ts:6612): a quote delivered late keeps its bucket.
+// A pane's problem reaches native as its `pane` event, once per change and never once per poll:
+// `error` (no candles, its load failed) or `stale` (its candles kept, a refresh failed in session,
+// or after the close before a refresh brought that session's last candles), with the reason. A
+// refresh that came back empty while the market is closed, or before a bar of the session has
+// closed in its window, is nothing new, and so is one that failed while the market is closed once a
+// refresh after the close answered: the pane polls on and repairs itself when history answers
+// again (the owner's server ends its broker session at 03:00 IST). The page still looks at each
+// pane's session a little after each open and close, for its countdown (task 11a). The widget's
+// own toasts and status rows are hidden (GridDom.tsx): their buttons sit in the WebView, where the
+// remote never goes.
 //
 // The remote inside a pane and the chart tools (task 8): pan, zoom and fit move one pane's window
 // (navigate.ts), and an older page asked for that way that fails is that pane's `error`. Grid lines
@@ -64,7 +89,7 @@
 // at least 64 px of plot while the price pane keeps half (paneFit.ts), and the info line drops whole
 // items from its least useful end rather than cut a number (statusFit.ts). Both are the page's own
 // acts on what it shows: the snapshot carries the web's pane weights and folds.
-import { type DataFeed, type OpenAlgoLiveDataFeed, registeredIndicators } from 'openalgo-charts'
+import { type DataFeed, registeredIndicators } from 'openalgo-charts'
 import { type ChartGrid, type ChartGridCell, createChartGrid } from 'openalgo-charts/widget'
 import {
   type CalendarSpecJson,
@@ -81,17 +106,27 @@ import {
 } from '~/dom/bridge/protocol'
 import type { DomClient } from '~/dom/web/client'
 import { probeCsp } from '~/dom/web/csp'
+import { createBridgedSocketFactory } from '~/dom/web/socket'
 import type { SessionCalendars } from './calendars'
 import { catalog, type PaneStatus, paneInfo } from './catalog'
 import { type CommandPage, isGridCommand, runCommand } from './commands'
 import { createCountdowns, keepCountdowns } from './countdown'
 import { createChartFeeds } from './feeds'
 import { gridOptions } from './gridOptions'
+import { attachLiveCandles, type LiveCandles } from './liveCandles'
+import { createLiveSocket, type LiveSocket } from './liveSocket'
 import { createNavigator } from './navigate'
 import { createFacts, registerScripts } from './openscript'
 import { createPaneFeeds, type PaneFeeds } from './paneFeeds'
 import { createPaneFitter, keepWebPanes } from './paneFit'
-import { barInSession, completedBarIn, nextLookMs, type SessionNow, sessionNow } from './sessions'
+import {
+  completedBarIn,
+  nextLookMs,
+  SESSION_SETTLE_MS,
+  type SessionNow,
+  sessionNow,
+  sessionRanBetween,
+} from './sessions'
 import {
   applyPaneSettings,
   applyWithRetry,
@@ -282,27 +317,29 @@ export function openGridPage(
   let started = false
   let disposed = false
   let grid: ChartGrid | null = null
-  let live: OpenAlgoLiveDataFeed | null = null
+  // The page's one socket, every pane's live candles on it.
+  let socket: LiveSocket | null = null
   let feeds: PaneFeeds | null = null
   let calendars: SessionCalendars | null = null
   // A calendars push that comes before the grid exists, for the grid to open with.
   let pendingCalendars: Record<string, CalendarSpecJson> | null = null
   // The chart screen is showing: while it is not, every pane is off.
   let visible = true
-  // What the page last had for each pane: shown (its live feed on), and its market in session
-  // (its polls on only when both are).
-  const runs = new Map<string, { shown: boolean; open: boolean }>()
+  // Each pane's live candles, by pane id.
+  const liveCandles = new Map<string, LiveCandles>()
   // The page looks at its panes' sessions again (sessions.ts nextLookMs).
   let lookTimer: ReturnType<typeof setTimeout> | null = null
   let ready = false
   // Each pane's load, by pane id, and the listener on each pane's chart.
   const statuses = new Map<string, PaneStatus>()
+  // Each pane's last load or refresh that answered: when (epoch ms) and for which load.
+  const answered = new Map<string, { at: number; request: unknown }>()
   const cellOffs = new Map<string, () => void>()
   // Each pane's first load, until it settles: a pane the grid drops first settles it too.
   const firstSettled = new Map<string, () => void>()
   // The grid's own listeners.
   const gridOffs: Array<() => void> = []
-  // The page's live panes put right once the widgets have followed the document's visibility.
+  // The page's live panes put right once the listeners on what happened now have run.
   let liveTimer: ReturnType<typeof setTimeout> | null = null
   // The first load could not be built: the one error that ends the page (a window error does not).
   const fail = (e: unknown) =>
@@ -377,45 +414,33 @@ export function openGridPage(
     )
 
   /**
-   * Each pane live while the screen shows and the pane is shown, and polling while it is also in
-   * session; its polls stop when not (DataLoadingController.setVisible(false): its timer, its
-   * repairs). A pane whose polls the page turns on refreshes once, even when something else
-   * showed its controller meanwhile (setVisible refreshes only on a change): back on screen, and at
-   * the open. A pane shown again while its market is closed refreshes once too (its stream was off
-   * while it was hidden), and a shown pane whose session just closed refreshes once more, for the
-   * last candle. Its countdown to the bar's close follows its session too (task 11a).
+   * Each pane shown while the screen shows and no other pane is maximized. A shown pane is live
+   * and its controller visible: the web's tab in front (terminal.ts:1581-1585), polling every 30 s
+   * and repairing after a bar closes or a gap, whatever its session (the TV's one-time session gate,
+   * task 7b, is gone with its cause: no candle forms outside the session now). A pane not shown
+   * lets its subscription go and its polls and repairs stop (design 6.3); shown again it reseeds
+   * and refreshes once (liveCandles.ts). Its countdown to the bar's close follows its session
+   * (task 11a).
    */
   function applyLive() {
-    if (feeds === null) return
-    if (grid === null || grid.isDestroyed) return feeds.setAllLive(visible)
-    const maxed = grid.maximized()
+    const g = grid
+    if (g === null || g.isDestroyed) return
+    const maxed = g.maximized()
     const nowMs = Date.now()
     const changes: Array<number | null> = []
-    for (const cell of grid.cells()) {
+    for (const cell of g.cells()) {
       const shown = visible && (maxed === null || maxed === cell.id)
       const session = sessionOf(cell, nowMs)
       changes.push(session.changesAt)
       if (!cell.widget.isDestroyed) countdowns.follow(cell.widget.chart, session.open)
-      const was = runs.get(cell.id)
-      runs.set(cell.id, { shown, open: session.open })
-      feeds.setLive(cell.id, shown)
-      const controller = cell.widget.dataController
-      const polls = shown && session.open
-      const polled = was === undefined || (was.shown && was.open)
-      if (!polls) {
-        controller?.setVisible(false)
-        const shownAgain = shown && was !== undefined && !was.shown
-        const closing = shown && was?.shown === true && was.open && !session.open
-        if (shownAgain || closing) controller?.refresh().catch(ignore)
-      } else if (!polled) {
-        controller?.setVisible(false)
-        controller?.setVisible(true)
-      }
+      const candles = liveCandles.get(cell.id)
+      candles?.setLive(shown)
+      candles?.setVisible(shown)
     }
     lookAgain(changes, nowMs)
   }
 
-  /** The sessions' next change, a little after it: the panes are put right again then. */
+  /** The sessions' next change, a little after it: the panes' countdowns are put right then. */
   function lookAgain(changes: ReadonlyArray<number | null>, nowMs: number) {
     if (lookTimer !== null) clearTimeout(lookTimer)
     lookTimer = null
@@ -439,41 +464,32 @@ export function openGridPage(
   }
 
   /**
-   * Each widget follows the document's visibility on its own (openalgo-charts widget.ts: a
-   * visibilitychange shows its controller again, which refreshes it and starts its polls). While
-   * native has the chart screen off, the page, not the document, decides: the event is kept from
-   * the widgets, so the app coming back from the background with Settings on top sends no request
-   * native would hold until it timed out. While the screen shows, the widgets handle it, and the
-   * page puts back what it has off (a pane hidden behind a maximized one) once they have: in a
-   * task of its own, since a browser runs a microtask queued here before the document's
-   * listeners, the widgets', run at all.
-   */
-  const onVisibility = (e: Event) => {
-    if (!visible && grid !== null) e.stopImmediatePropagation()
-    applyLiveSoon()
-  }
-  // On the window in the capture phase: before any listener on the document, the widgets' included.
-  window.addEventListener('visibilitychange', onVisibility, true)
-
-  /**
    * A pane's status from its chart's data event. A failure that left the pane its candles is
    * stale. One that came back empty while its market is closed, or with no session bar closed in
    * its window yet (the first bar of the day, from a broker whose history holds closed candles
    * only), is nothing new (the library reports any empty refresh while it holds bars,
-   * data-controller.ts:317), so the pane is ready.
+   * data-controller.ts:317), so the pane is ready. So is any failure while its market is closed
+   * once this load had an answer after the session closed (SESSION_SETTLE_MS after, when history
+   * has its last bar): the pane holds that session's candles, and it polls on, as the web's tab
+   * does, until history answers again. A failure after the close with no such answer yet may miss
+   * the session's last candles, and is stale.
    */
   function statusFrom(cell: ChartGridCell, e: { bars: number; error?: string }): PaneStatus {
     if (e.error === undefined && !('error' in e)) return { status: e.bars > 0 ? 'ready' : 'empty' }
     const message = e.error ?? NO_REASON
-    if (cell.widget.dataController?.getState().status !== 'stale') {
-      return { status: 'error', message }
-    }
+    const state = cell.widget.dataController?.getState()
+    if (state?.status !== 'stale') return { status: 'error', message }
+    const nowMs = Date.now()
+    const closed = !sessionOf(cell, nowMs).open
     const empty = feeds?.emptyReply(cell.id) ?? null
-    if (empty !== null) {
-      const nowMs = Date.now()
-      if (!sessionOf(cell, nowMs).open || !completedBarIn(calendars, empty, nowMs / 1000)) {
-        return { status: 'ready' }
-      }
+    if (empty !== null && (closed || !completedBarIn(calendars, empty, nowMs / 1000))) {
+      return { status: 'ready' }
+    }
+    const last = answered.get(cell.id)
+    if (closed && last !== undefined && last.request === state.request) {
+      const inst = { symbol: cell.widget.symbol(), exchange: cell.widget.exchange() }
+      const since = (last.at - SESSION_SETTLE_MS) / 1000
+      if (!sessionRanBetween(calendars, inst, since, nowMs / 1000)) return { status: 'ready' }
     }
     return { status: 'stale', message }
   }
@@ -481,19 +497,41 @@ export function openGridPage(
   const openView = createViewKeeper()
 
   /**
+   * A pane's live candles on the page's socket, built and repaired as OpenAlgo web's /trading does,
+   * bucketing by its exchange's calendar in force.
+   */
+  function attachCandles(cell: ChartGridCell): (() => void) | null {
+    const controller = cell.widget.dataController
+    const cal = calendars
+    if (socket === null || cal === null || controller === null) return null
+    const candles = attachLiveCandles(controller, {
+      socket,
+      calendar: (inst) => cal.calendarOf(inst),
+    })
+    liveCandles.set(cell.id, candles)
+    return () => {
+      candles.dispose()
+      if (liveCandles.get(cell.id) === candles) liveCandles.delete(cell.id)
+    }
+  }
+
+  /**
    * A pane's loads, from its chart's data events: settled once its first load has (ready, empty
    * or in error with its message). After ready, a pane whose status changed says so: once per
-   * change, so a failure every poll is said once. Each load puts the pane's polls right for the
-   * instrument it shows now.
+   * change, so a failure every poll is said once. Each load puts the pane's countdown right for
+   * the instrument it shows now. Its live candles are attached with it, and go with it.
    */
   function watch(cell: ChartGridCell): Promise<void> {
     cellOffs.get(cell.id)?.()
+    const candlesOff = attachCandles(cell)
     return new Promise<void>((resolve) => {
       firstSettled.set(cell.id, resolve)
       const off = cell.widget.on('data', (e) => {
         // The web's first view, once for each symbol and interval the pane opens on.
         if (e.bars > 0 && e.error === undefined) {
           openView(cell.widget.chart, `${e.symbol}|${e.interval}`)
+          const request = cell.widget.dataController?.getState().request
+          answered.set(cell.id, { at: Date.now(), request })
         }
         const next = statusFrom(cell, e)
         const was = statuses.get(cell.id)
@@ -505,7 +543,10 @@ export function openGridPage(
         }
         applyLiveSoon()
       })
-      cellOffs.set(cell.id, off)
+      cellOffs.set(cell.id, () => {
+        off()
+        candlesOff?.()
+      })
     })
   }
 
@@ -515,8 +556,8 @@ export function openGridPage(
   }
 
   /**
-   * What a layout change dropped: its listener, its load, whether the page had it on and its feed.
-   * A first load it never finished counts as settled, so ready still comes for the panes left.
+   * What a layout change dropped: its listener and live candles, its load and its feed. A first
+   * load it never finished counts as settled, so ready still comes for the panes left.
    */
   function forgetDropped(g: ChartGrid) {
     const ids = new Set(g.cells().map((cell) => cell.id))
@@ -527,7 +568,7 @@ export function openGridPage(
       firstSettled.get(id)?.()
       firstSettled.delete(id)
       statuses.delete(id)
-      runs.delete(id)
+      answered.delete(id)
       feeds?.forget(id)
     }
   }
@@ -697,18 +738,10 @@ export function openGridPage(
     const reg = await register(setup).catch(() => NOTHING_REGISTERED)
     if (disposed) return
     const shared = createChartFeeds(client)
-    live = shared.live
-    // A live bar is checked against the calendars in force when it comes. The session's first
-    // one turns its pane on before the chart has it: the library's gap repair then reaches back to
-    // the last session (it drops itself while the pane's polls are off).
-    const paneFeeds = createPaneFeeds(shared.cached, {
-      inSession: (req, time) => barInSession(calendars, req, time),
-      onLiveBar: (id) => {
-        if (runs.get(id)?.open === false) applyLive()
-      },
-    })
+    // One socket for every pane, as the web's one (terminal.ts:8101-8103).
+    socket = createLiveSocket(createBridgedSocketFactory(client))
+    const paneFeeds = createPaneFeeds(shared.cached)
     feeds = paneFeeds
-    paneFeeds.setAllLive(visible)
     const feed = (c: { id: string }): DataFeed => paneFeeds.forPane(c.id)
     // a grid lines choice the page cannot read is none: the web's lines are the page's
     const choice = typeof init.gridLines === 'boolean' ? init.gridLines : null
@@ -775,8 +808,10 @@ export function openGridPage(
     lines = choice ?? gridLinesShow(g)
     putLines(g.cells())
     fitCells(g.cells())
+    // each pane's live candles attach with its first load, before the page puts them on or off
+    const loads = firstLoads(g)
     applyLive()
-    await firstLoads(g)
+    await loads
     await twoFrames()
     const csp = disposed ? null : await probeCsp(window)
     if (csp === null || disposed) return
@@ -812,7 +847,7 @@ export function openGridPage(
         w.chart.setSessionCalendar(calendars({ symbol: w.symbol(), exchange: w.exchange() }))
       }
     }
-    // the sessions may have moved: each pane's polls follow
+    // the sessions may have moved: each pane's countdown follows
     applyLive()
   }
 
@@ -872,7 +907,6 @@ export function openGridPage(
     },
     dispose() {
       disposed = true
-      window.removeEventListener('visibilitychange', onVisibility, true)
       window.removeEventListener('resize', onResize)
       if (liveTimer !== null) clearTimeout(liveTimer)
       if (lookTimer !== null) clearTimeout(lookTimer)
@@ -883,8 +917,7 @@ export function openGridPage(
       cellOffs.clear()
       lineFit.dispose()
       grid?.destroy()
-      feeds?.close()
-      live?.close()
+      socket?.close()
     },
   }
 }

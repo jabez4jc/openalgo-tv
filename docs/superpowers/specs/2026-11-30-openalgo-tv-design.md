@@ -820,8 +820,12 @@ OpenScript, the chart setup runner), adapted: the phone's single-widget page and
 messages are not copied. The page holds no token, no server address and no socket: history, search and live ticks cross
 the bridge, as on the phone.
 
-- All panes share one bar cache over one live data feed, which uses one emulated socket. Each pane has its own live feed
-  that can be switched off.
+- All panes share one bar cache over one history feed, and one emulated socket whose subscriptions they share by count.
+  Each pane builds and repairs its live candles as OpenAlgo web's /trading does (owner, 3 December 2026; the phone's
+  `liveCandles.ts`, copied): every tick into the library's candle builder at the tick's own time, bucketed in its
+  exchange's session; the tail repaired from history every 30 s, 2.5 s after each bar closes and at once after a gap;
+  the forming bar reconciled with history's; a refresh at once when the socket opens, when the app's feed is live
+  again (`FEED_OPEN`) and when the pane is shown again. Each pane's live subscription can be switched off.
 - The widget's own UI is all off: top bar, rail, indicator button, panels, grid bar, bottom bar, full-screen button,
   drawing toolbar and typing navigation. The page saves nothing: no `persist`, no storage or intent messages.
 - Custom JavaScript indicators are off: the server sends devices no indicator modules, so the TV has no indicator
@@ -839,17 +843,18 @@ The WebView never takes D-pad focus on its own: it is patched non-focusable. Nat
   `link`, which is always refused.
 - **A pane's problem** (task 7b, rulings M2-R8 and M2-R11). The widget's own toasts and status rows are hidden: their
   x and Retry sit in the WebView, which the remote never reaches. The page sends each pane's status once per change:
-  `error` (no candles, its load failed) or `stale` (its candles kept, a refresh failed while its market is in
-  session), with the reason. Native shows the active pane's problem as one line over the chart's top edge, under the
-  top bar, with Reload (`grid.redraw` for that pane), which takes the focus only when the chart is in front, no menu is
-  open and the focus is on a pane or nowhere (task 8); it goes when the pane is ready again. Reload is a pill, as Sync
-  now is, so it reads as a button whether or not it has the focus, and so is a failed page's Reload (M2 final
-  review). While it shows, the pane
+  `error` (no candles, its load failed) or `stale` (its candles kept, a refresh failed while its market is in session,
+  or after the close before a refresh since the close answered), with the reason. A refresh that fails while the
+  market is closed, once one after the close has brought the session's last candles, is not a problem: the pane polls
+  on and repairs itself when history answers again (the owner's server ends its broker session at 03:00 IST). Native
+  shows the active pane's problem as one line over the chart's top edge, under the top bar, with Reload (`grid.redraw`
+  for that pane), which takes the focus only when the chart is in front, no menu is open and the focus is on a pane or
+  nowhere (task 8); it goes when the pane is ready again. Reload is a pill, as Sync now is, so it reads as a button
+  whether or not it has the focus, and so is a failed page's Reload (M2 final review). While it shows, the pane
   overlays start under it, so Down from Reload reaches the pane (the active one, which Reload names as its native
   Down, 0.1.1), and Back from Reload returns to the pane. Down from the top bar stops on Reload first (section 5.3's
-  Remote).
-  When OpenAlgo is reachable again (the feed live or polling, the broker logged in), the panes in trouble reload once
-  by themselves.
+  Remote). When OpenAlgo is reachable again (the feed live or polling, the broker logged in), the panes in trouble
+  reload once by themselves.
 - **Overlays.** In the grid, a transparent focusable overlay sits on each cell rectangle the page reports, scaled by the
   host width over the page width. The Android focus engine moves between them, and Up from the top row reaches the top
   bar; Down from the top bar returns to the active pane's overlay, which every top bar button names as its native Down
@@ -893,16 +898,16 @@ one bar cache and one bridge.
 - **The chart screen hidden** (Settings, Search, the watchlist or the option chain on top, or the app in the
   background): every pane is switched off and native holds back requests.
 - **Its market closed** (before the open, after the close, weekends and holidays, by the calendars native pushes): a
-  pane makes no history polls, and its price scale shows no countdown to a bar's close (task 11a: the owner's TV
-  counted down 00:10:22 on an NFO pane at 20:19). openalgo-charts 2.7.5 draws the countdown wherever it is on, so the
-  page switches a countdown the web turned on off through the chart's `setAxisChromeOptions` while the market is
-  closed, and on again in session (a little after the open, when the page looks again); a snapshot the TV keeps
-  carries the web's countdown on. The session's first tick turns it on before the chart has it (so the library's gap
-  repair reaches back to the last session), or a little after the open with no tick, it refreshes once and polls
-  again; a little after the close it refreshes once more for the session's last candle. A pane shown again while its
-  market is closed refreshes once. A live tick outside the session (a broker's pre-open snapshot) never becomes a
-  candle, and a refresh that comes back empty while the market is closed, or before a bar of the session has closed
-  in its window, is not a problem (task 7b).
+  shown pane polls its tail every 30 s as in session, as OpenAlgo web does (owner, 3 December 2026: the web's
+  re-backfill replicated exactly; task 7b's session poll gate is gone with its cause). A live tick outside the session
+  (a broker's pre-open snapshot) has no bucket and never becomes a candle, so every tail read reaches the last
+  session's candles; the session's first tick opens its candle, and the gap repair reaches back to the last session at
+  once. Its price scale shows no countdown to a bar's close (task 11a: the owner's TV counted down 00:10:22 on an NFO
+  pane at 20:19). openalgo-charts 2.7.5 draws the countdown wherever it is on, so the page switches a countdown the
+  web turned on off through the chart's `setAxisChromeOptions` while the market is closed, and on again in session (a
+  little after the open, when the page looks again); a snapshot the TV keeps carries the web's countdown on. A refresh
+  that comes back empty while the market is closed, or before a bar of the session has closed in its window, is not a
+  problem (task 7b), and nor is one that fails while the market is closed once a refresh after the close answered.
 - Each pane holds at most 10,000 bars. Its first load reaches back as OpenAlgo web does (`lookbackDays`: 7 days for
   1m, 30 for 5m, 60 for 15m, 180 for an hour, 3 years for a day), but never further than 10,000 bars of its interval
   would reach in clock time (M2 final review): a 1s pane about 2.8 hours, 5s about 14 hours, 2m about 14 days, so a
@@ -1075,7 +1080,8 @@ Each release ships as an APK on this repository's GitHub Releases, like the phon
 `in.openalgo.tv`. The version is `package.json`'s (`app.config.ts` reads it) and the version code is
 `android.versionCode` in `app.config.ts`, one more for each release: 0.1.0 was version code 1, and the current version,
 0.1.1 (two fixes from the owner's TV, 3 Dec 2026: new panes follow the Grid lines shown, and Down from the top bar
-returns to the active pane), is version code 2, so it installs over 0.1.0 with the TV still signed in. CI's APK check
+returns to the active pane; and the candles built and repaired as OpenAlgo web's /trading does, owner, 3 Dec 2026, the
+phone's code as in its 0.4.0, section 6.1), is version code 2, so it installs over 0.1.0 with the TV still signed in. CI's APK check
 wants the package, version and version code the app's config gives (`expo config`), so a release changes them in
 those two files alone (0.1.1's first CI run failed on a check that still named 0.1.0 and version code 1). The notes are
 `docs/releases/v<version>.md`, in the phone's form; 0.1.1's are short (its fixes, the install over 0.1.0, its testing

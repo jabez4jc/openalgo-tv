@@ -1,14 +1,10 @@
-// Each pane's feed (TV design 6.1, 6.3): every pane reads through the one shared bar cache over the
-// one live feed (one emulated socket), and its live subscriptions can be switched off and on. A
-// pane that is not shown (another one maximized, or the chart screen hidden) gives up its live
-// subscription: the chart keeps the unsubscribe it was given, and the subscription is held here,
-// unsubscribed, until the pane is live again, when it subscribes once more as it was asked.
+// Each pane's feed (TV design 6.1, 6.3): every pane reads history through the one shared bar cache.
+// It is history only, as the feed OpenAlgo web's /trading gives its data owner (terminal.ts:8004-
+// 8055): no live bars and no book. Each pane's live candles are the page's own (liveCandles.ts), on
+// the page's one socket (liveSocket.ts), pushed into its chart's controller.
 //
-// Task 7b: a live bar outside the pane's session (a broker's pre-open snapshot, bucketed at the
-// clock) never reaches its chart, and each pane keeps its last tail read that came back empty,
-// which the page does not count as a problem while the market is closed or before the session's
-// first bar has closed. The page hears of a bar in session just before the chart does, so it can
-// turn on a pane whose market it still had closed (the first tick of the day).
+// Task 7b: each pane keeps its last tail read that came back empty, which the page does not count
+// as a problem while the market is closed or before the session's first bar has closed.
 //
 // Task 7c (ruling M2-R15): a pane's first history load, and only that, reaches back as OpenAlgo web
 // does (`lookbackDays`), where the library's own window is `lookbackBars` times the interval in
@@ -25,52 +21,25 @@
 // the rest of its first day. Capped against the web's window: the seconds frames up to 15s (2
 // days), 1m by 80 minutes of its 7 days, 2m to 4m (30 days), 6m to 8m (60 days), and 16m and 17m
 // (120 days); every other frame keeps the web's window (paneFeeds.test.ts lists them, task 11a).
-import {
-  type Bar,
-  type BarCache,
-  type BarsRequest,
-  type DataFeed,
-  intervalToSeconds,
-  type LiveBarMeta,
-  type UnsubscribeFn,
-} from 'openalgo-charts'
+import { type BarCache, type BarsRequest, type DataFeed, intervalToSeconds } from 'openalgo-charts'
 import { PANE_MAX_BARS } from './gridOptions'
 import { lookbackDays } from './lookback'
 
 export type PaneFeeds = {
   /** The pane's feed: the same one each time it is asked for. */
   forPane(id: string): DataFeed
-  setLive(id: string, on: boolean): void
-  /** Every pane, and each pane made after: the chart screen shown or hidden. */
-  setAllLive(on: boolean): void
   /**
    * The pane's last load or refresh (a `noCache` read: never an older page) when it came back with
    * no bars, else null: before any, and after one that had bars or failed.
    */
   emptyReply(id: string): Readonly<BarsRequest> | null
-  /** A pane the grid no longer has: its subscriptions are released and its id is free again. */
+  /** A pane the grid no longer has: its id is free again. */
   forget(id: string): void
-  /** Releases every subscription for good. */
-  close(): void
 }
 
-export type PaneFeedOptions = {
-  /** Whether a live bar of the pane's request, opening at `time` (UTC s), lies in a session. */
-  inSession?: (req: BarsRequest, time: number) => boolean
-  /** A live bar in session is about to reach the pane's chart. */
-  onLiveBar?: (id: string) => void
-}
-
-/** A live bar's callback, as the chart gives it. */
-type OnBar = (bar: Bar, meta?: LiveBarMeta) => void
-
-/** A subscription a pane's chart holds: what it asked, and the live one while the pane is live. */
-type Held = { start: () => UnsubscribeFn; off: UnsubscribeFn | null }
 /** A load the library has begun and the window the web would have asked for it. */
 type Load = { req: BarsRequest; from: number }
 type Pane = {
-  live: boolean
-  held: Set<Held>
   feed: DataFeed | null
   empty: BarsRequest | null
   load: Load | null
@@ -106,58 +75,24 @@ const sameSeries = (a: BarsRequest, b: BarsRequest) =>
   a.interval === b.interval &&
   JSON.stringify(a.variant ?? null) === JSON.stringify(b.variant ?? null)
 
-const release = (h: Held) => {
-  const off = h.off
-  h.off = null
-  try {
-    off?.()
-  } catch {
-    // a provider's cleanup cannot keep the others from going
-  }
-}
-
-export function createPaneFeeds(shared: BarCache, o: PaneFeedOptions = {}): PaneFeeds {
+export function createPaneFeeds(shared: BarCache): PaneFeeds {
   const panes = new Map<string, Pane>()
-  let all = true
-  let closed = false
 
   const paneOf = (id: string): Pane => {
     let pane = panes.get(id)
     if (pane === undefined) {
-      pane = { live: all, held: new Set(), feed: null, empty: null, load: null }
+      pane = { feed: null, empty: null, load: null }
       panes.set(id, pane)
     }
     return pane
-  }
-
-  /** A live subscription method of the shared cache, held per pane. */
-  const holding =
-    <A extends unknown[]>(pane: Pane, subscribe: (...args: A) => UnsubscribeFn) =>
-    (...args: A): UnsubscribeFn => {
-      const h: Held = { start: () => subscribe(...args), off: null }
-      pane.held.add(h)
-      if (pane.live && !closed) h.off = h.start()
-      return () => {
-        pane.held.delete(h)
-        release(h)
-      }
-    }
-
-  const setLive = (id: string, on: boolean) => {
-    const pane = paneOf(id)
-    pane.live = on
-    for (const h of pane.held) {
-      if (!on) release(h)
-      else if (h.off === null && !closed) h.off = h.start()
-    }
   }
 
   return {
     forPane(id) {
       const pane = paneOf(id)
       if (pane.feed !== null) return pane.feed
-      // Only what the shared cache offers: the library tells a history-only feed from a live one
-      // by `subscribeBars`.
+      // History only (the library tells a history-only feed from a live one by `subscribeBars`):
+      // what the shared cache offers of it.
       const feed: DataFeed = {
         getBars: async (asked) => {
           let req = asked
@@ -187,45 +122,12 @@ export function createPaneFeeds(shared: BarCache, o: PaneFeedOptions = {}): Pane
       if (shared.getBarsPage) feed.getBarsPage = shared.getBarsPage.bind(shared)
       if (shared.dataVariants) feed.dataVariants = shared.dataVariants.bind(shared)
       if (shared.searchSymbols) feed.searchSymbols = shared.searchSymbols.bind(shared)
-      const subscribeBars = shared.subscribeBars?.bind(shared)
-      if (subscribeBars) {
-        const { inSession, onLiveBar } = o
-        feed.subscribeBars = holding(pane, (req: BarsRequest, onBar: OnBar, ...rest: unknown[]) =>
-          subscribeBars(
-            req,
-            inSession || onLiveBar
-              ? (bar, meta) => {
-                  if (inSession && !inSession(req, bar.time)) return
-                  onLiveBar?.(id)
-                  onBar(bar, meta)
-                }
-              : onBar,
-            ...rest,
-          ),
-        )
-      }
-      if (shared.subscribeDepth) {
-        feed.subscribeDepth = holding(pane, shared.subscribeDepth.bind(shared))
-      }
       pane.feed = feed
       return feed
     },
-    setLive,
-    setAllLive(on) {
-      all = on
-      for (const id of panes.keys()) setLive(id, on)
-    },
     emptyReply: (id) => panes.get(id)?.empty ?? null,
     forget(id) {
-      const pane = panes.get(id)
-      if (pane === undefined) return
       panes.delete(id)
-      pane.live = false
-      for (const h of pane.held) release(h)
-    },
-    close() {
-      closed = true
-      for (const pane of panes.values()) for (const h of pane.held) release(h)
     },
   }
 }

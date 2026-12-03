@@ -11,8 +11,9 @@
 // sign out, and say how to check the WebView. Design 6.3 gives memory in one unit. Ruling M3-R6
 // (release without e2e) is in design 14, and 11 and 12 cite it; 11 says what the offline Expo
 // check no longer compares.
-// 0.1.1 (two fixes from the owner's TV) has short notes in 0.1.0's form: its fixes, an install over
-// 0.1.0 with no new sign-in, its testing and Verify. The 0.1.0 notes stay as they were tagged and
+// 0.1.1 (two fixes from the owner's TV, and the candles built and repaired as OpenAlgo web's /trading
+// does, as on the phone's 0.4.0) has short notes in 0.1.0's form: its fixes, an install over 0.1.0
+// with no new sign-in, its testing and Verify. The 0.1.0 notes stay as they were tagged and
 // hold the Setup a first install follows (FIRST_NOTES), which the README and the 0.1.1 notes link.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -89,7 +90,7 @@ test('the notes hold no placeholder, and say the APK SHA-256 is on the release p
   }
 })
 
-test("the 0.1.1 notes, in 0.1.0's form: the two fixes, an install over 0.1.0 with no new sign-in, and where a first install is told", () => {
+test("the 0.1.1 notes, in 0.1.0's form: the two fixes, the candles as OpenAlgo web's, an install over 0.1.0 with no new sign-in, and where a first install is told", () => {
   const notes = read(NOTES)
   assert.match(
     notes,
@@ -101,6 +102,21 @@ test("the 0.1.1 notes, in 0.1.0's form: the two fixes, an install over 0.1.0 wit
   assert.match(fixes, /Layout/)
   assert.match(fixes, /Down from any top bar button/)
   assert.match(fixes, /as Back does/)
+  // owner, 3 December: the re-backfill and the realtime candles of OpenAlgo web's /trading, exactly
+  assert.match(flat(notes.split('\n## ')[0]), /as OpenAlgo web's `\/trading` chart does/)
+  assert.match(fixes, /\*\*Missed candles come back at once\.\*\*/)
+  assert.match(fixes, /the live feed drops and comes back/)
+  assert.match(fixes, /wakes from sleep/)
+  assert.match(fixes, /\*\*Candles as OpenAlgo web builds them\.\*\*/)
+  assert.match(fixes, /its own trade time/)
+  assert.match(fixes, /09:15, 10:15/)
+  assert.match(fixes, /every 30 seconds/)
+  assert.match(fixes, /2\.5 seconds after/)
+  assert.match(fixes, /larger volume/)
+  assert.match(fixes, /03:00 IST/)
+  const testing = flat(section(notes, 'Testing behind this release'))
+  assert.match(testing, /the phone's/)
+  assert.match(testing, /a candle missed for a whole interval/)
   const over = section(notes, `Installing over ${FIRST_VERSION}`)
   assert.match(flat(over), /no new sign-in/)
   assert.match(flat(over), /stays signed in/)
@@ -585,6 +601,7 @@ test('the README says 0.1.0 was the first release and names the latest', () => {
   assert.match(status, new RegExp(`${FIRST_VERSION.replaceAll('.', '\\.')} was the first release`))
   assert.match(status, new RegExp(`${VERSION.replaceAll('.', '\\.')} is the latest`))
   assert.match(status, /installs over 0\.1\.0 with no new sign-in/)
+  assert.match(status, /as OpenAlgo web's `\/trading` chart does/)
   assert.match(status, /GitHub Releases/)
   assert.doesNotMatch(status, /will be the first release|until then/i)
   // the README installs the latest release's APK

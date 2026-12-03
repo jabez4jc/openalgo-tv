@@ -1085,3 +1085,69 @@ and Sync now name the active pane's overlay as their native Down and hand their 
 (`askPane`), `ChartScreen.tsx` (the top bar's `down`, Down's focus ask and the top bar's hint) and
 `src/ui/tv/TvButton.tsx` (`nextFocusDown`). The phone needs none of it: it has no remote, no top bar of buttons and no
 Grid lines tool.
+
+## Chart backfill and live candles
+
+Owner, 3 December 2026: the re-backfill and the realtime aggregation of OpenAlgo web's /trading replicated exactly,
+the same way on the TV and the phone (`frontend/src/lib/trading/terminal.ts` at openalgo-watchlists `8ea3b6256`,
+openalgo-charts 2.7.5). The phone is the source: its `fix/chart-backfill` has the fix, `2ac762a` (fix(chart): build
+and repair candles as OpenAlgo web's /trading does), and `574752f` (fix(chart): the TV's guard test and ISO ltt, as the
+web parses it). The files were first copied from that branch's working tree on 3 December 2026, before the phone's
+review fixes; on 4 December each was diffed against `574752f`, hunk by hunk, and made the same again: the candles
+connect only to a load (or the first refresh) with bars; the widget's own document listener shows a data owner only
+while native shows the chart, and nothing swallows the event; the runReconcile guard has its own test; an untimed tick
+goes to the page at the time native took it; and an `ltt` given as an ISO string is read by `Date.parse`, as the web
+reads it. The commit column names the phone's last commit to each file. It ships in 0.1.1, merged with the two fixes
+above (`grid.ts` holds both).
+
+What the two apps now share: the widget's feed is history only (OpenAlgo web's `OpenAlgoDataFeed` behind the
+10-minute warm-load cache, with no stream); the page has one socket (`liveSocket.ts`, openalgo-charts' `OpenAlgoWsFeed`
+over native's emulation, subscriptions counted per mode, symbol and exchange); each chart builds its candles with the
+library's `CandleBuilder` from every tick at the tick's own time and pushes them into its controller, which repairs
+the tail on the web's poll (30 s), bar-close repair (2.5 s, then two retries 5 s apart) and gap repair; the forming
+bar after a refresh is `builder.reconcile`'s; the socket's open and native's `FEED_OPEN` reseed and refresh at once;
+being shown again refreshes once, and the widget's own document listener shows the data owner only while native shows
+it (`liveCandles.ts`). Native sends a chart host one frame per tick (`everyTick`), each at its market time or else the
+time native took it, and `FEED_OPEN` when the app's feed is live again (`feedOpen`).
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/dom/chart/liveSocket.ts` | `2ac762a` | `src/dom/chart/liveSocket.ts` | Unchanged. |
+| `src/dom/chart/liveSocket.test.ts` | `2ac762a` | `src/dom/chart/liveSocket.test.ts` | Unchanged. |
+| `src/dom/chart/liveCandles.ts` | `2ac762a` | `src/dom/chart/liveCandles.ts` | Unchanged. The TV calls its `setLive` (a pane behind a maximized one) and gives its `setVisible` a pane's shown (the screen showing and no other pane maximized); the phone gives it native's `chart.visible` and never calls `setLive`. |
+| `src/dom/chart/liveCandles.test.ts` | `574752f` | `src/dom/chart/liveCandles.test.ts` | Test changed: `LOADING` comes from `./gridOptions` (the phone's `./widgetOptions`), the one line that differs; the TV's differs only in `maxBars` (10,000), which no case reaches. The phone took the TV's case (a new load started in a refresh's own publish gets no bar of the old interval) in `574752f`. |
+| `src/dom/chart/calendars.ts` | `2ac762a` | `src/dom/chart/calendars.ts` | Unchanged (`calendarOf`, the calendar in force, read at each tick). |
+| `src/core/realtime/tickStore.ts` | `2ac762a` | `src/core/realtime/tickStore.ts` | Unchanged (`ticksOf`: every priced put until the flush, at most 256). |
+| `src/core/realtime/tickStore.test.ts` | `2ac762a` | `src/core/realtime/tickStore.test.ts` | Unchanged. |
+| `src/core/realtime/protocol.ts` | `574752f` | `src/core/realtime/protocol.ts` | The phone's hunks, in the TV's modified copy: the frame's `last_trade_time`, `exchange_timestamp` and `timestamp`, `ltt` read as the other three (a number, a numeric string or an ISO string), the patch's `tickTime` (epoch ms, the first of those and `ltt`, openalgo-ws.ts:254-273) and `tradeQty` (`last_trade_quantity ?? ltq`), and `Quote` without them. The rest of the diff is the TV's earlier differences (no order stream; a closed market's zeros). |
+| `src/core/realtime/protocol.test.ts` | `574752f` | `src/core/realtime/protocol.test.ts` | The phone's three new cases (the tick times, the traded quantity, an ISO `ltt`), in the TV's modified copy. |
+| `src/dom/gateway/wsEmulation.ts` | `2ac762a` | `src/dom/gateway/wsEmulation.ts` | The phone's hunks (`everyTick` with an untimed tick at the time native took it, `feedOpen`, `tickData`, `watchFeed`), in the TV's modified copy (no order stream, so its bridge import has no `Inst`, and no `MAX_TOOL_SYMBOLS`). |
+| `src/dom/gateway/wsEmulation.test.ts` | `2ac762a` | `src/dom/gateway/wsEmulation.test.ts` | The phone's `every tick, for the chart` cases, in the TV's modified copy (its `setup` has no `orderFilter` or order bus). |
+| `src/dom/bridge/protocol.ts` | `2ac762a` | `src/dom/bridge/protocol.ts` | `FEED_OPEN` only, after `GRID_TOPICS`. The phone's `CHART_TOPICS.visible` is not copied: the TV's page has `grid.visible`. |
+| `src/dom/chart/feeds.ts` | `2ac762a` | `src/dom/chart/feeds.ts` | `OpenAlgoDataFeed` behind `withBarCache`, as the phone's; the TV keeps `BAR_CACHE_SIZE`, its own header and the feed's name (`history`, the phone's `rest`), and has no `withFirstLoadWindow` (its first-load window is `paneFeeds.ts`'s), so it returns `{ cached }`. |
+
+Written for the TV (not a copy):
+
+- `src/dom/chart/grid.ts`: one page socket for every pane (`createLiveSocket`), each pane's live candles attached with
+  its load watch and disposed with it; `applyLive` gives each pane `setLive` and `setVisible` (shown: the chart screen
+  showing and no other pane maximized). The session poll gate of task 7b is gone (a pane polls every 30 s while shown,
+  in session or not, as the web; its cause, a pre-open candle, no longer forms because the builder has no bucket outside
+  the session); the countdowns and `lookAgain` stay. The `onVisibility` swallow is gone: each pane's candles keep its
+  data owner hidden while the pane is not shown, so the document's visibilitychange reaches every listener (each
+  widget's saves on hiding, its bottom bar's clock). `statusFrom` keeps its rules and adds one for the polls outside the
+  session: a refresh that fails while the market is closed is not a problem once one after the close answered for that
+  load (`sessionRanBetween`), so a TV left on overnight shows no Reload when the owner's server ends its broker session
+  at 03:00 IST. Its header maps the web's tab visibility, socket reopening and 4 s quote fallback to the TV's
+  `grid.visible` (Android TV sleep), `FEED_OPEN` and native's own polling.
+- `src/dom/chart/paneFeeds.ts`: history only. The live hold (`setLive`, `setAllLive`, `holding`), the session filter
+  (`inSession`, `onLiveBar`) and `subscribeDepth` are gone; `firstLoadFrom` and `emptyReply` stay.
+- `src/dom/chart/sessions.ts`: `barInSession` is gone; `sessionRanBetween` is new.
+- `src/features/chart/useGridGateway.ts`: `everyTick: true` and `feedOpen: true` on the grid's emulation.
+- Tests: `grid.test.ts` (the page socket's subscriptions, FEED_OPEN, a pane maximized and restored, two panes on one
+  instrument, two panes on one symbol at two exchanges, a pre-open tick, the forming bar after a poll, a study after a
+  repair, a failed refresh after the close with and without an answer since the close, the document's visibilitychange
+  heard while the chart screen is hidden), `paneFeeds.test.ts`, `sessions.test.ts`, `chart.test.ts` (`feeds`) and
+  `gateway.test.ts`.
+
+The phone needs none of the TV-only changes above (it has one chart, no `paneFeeds.ts` and no session gate). Every
+copied file is the phone's; a later change to one of them goes back to the phone first.

@@ -7,6 +7,8 @@
 // - Under polling the emulation relays polled quotes, framed only while the instrument's exchange
 //   is in session by the server's calendar; the defaults stand in until that is read, and an
 //   exchange it does not list is not filtered.
+// - The page is a chart host: one frame per tick, with the tick's own time and traded quantity,
+//   and FEED_OPEN when the app's feed is live again (OpenAlgo web's /trading, replicated).
 // - `reset` lets go of everything a page holds: the WebView died, or the screen reloads it or goes.
 //   A page that loads again on the same host restarts its socket ids at 1, so its holds go then
 //   too.
@@ -97,6 +99,10 @@ export function useGridGateway(o: GridGatewayOptions): { handlers: DomHandlers; 
         const spec = sessions.current[calendarExchange(exchange)]
         return spec ? inSession(spec, now) : null
       },
+      // The chart page builds and repairs its candles as OpenAlgo web's /trading does: from every
+      // tick with its own time, and at once when the app's feed is live again (FEED_OPEN).
+      everyTick: true,
+      feedOpen: true,
     }),
   )
 
