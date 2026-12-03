@@ -61,6 +61,12 @@ jobs:
         run: npm run boundaries
 
       - name: Expo dependency versions
+        # Compared with the list the installed expo ships (node_modules/expo/bundledNativeModules.json),
+        # not Expo's versions API: that moves when Expo publishes a patch, which turned every commit
+        # red on 2 Dec 2026 with no change here. Offline, a package outside the list still fails
+        # (scripts/expo-check.test.mjs); moving to Expo's newer patches is a dependency change of its own.
+        env:
+          EXPO_OFFLINE: "1"
         run: npx expo install --check
 
       - name: Chart runtime file matches a fresh build

@@ -1011,7 +1011,10 @@ option once both apps are stable.
 requests:
 
 - **Checks:** lint (`biome ci`), types, unit tests, script tests, import boundaries, Expo dependency versions, bundle
-  budgets, gitleaks over the history and over the exported bundles.
+  budgets, gitleaks over the history and over the exported bundles. The Expo check compares the installed packages
+  with the list the installed `expo` ships (`EXPO_OFFLINE`), not with Expo's versions API, which moves when Expo
+  publishes a patch: on 2 Dec 2026 that turned every commit's CI red with no change to the lockfile. A commit's
+  result is now its own (`scripts/expo-check.test.mjs`); taking Expo's newer patches is a dependency change of its own.
 - **Android TV APK:** a release build, signed with the OpenAlgo release key and its certificate checked (section 12;
   the debug key where the secrets are absent, as on a fork's pull request), uploaded as an artifact.
 - **Android TV e2e** (not in CI yet): Maestro flows on an Android TV emulator, driven by D-pad keys, against the
