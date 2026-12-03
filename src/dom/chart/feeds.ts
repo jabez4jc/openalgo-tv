@@ -1,12 +1,14 @@
-// The chart's data (design 7.9.1, 7.9.2): openalgo-charts' own OpenAlgo feed, unchanged, over the
-// bridge. History and search go through the bridged fetch to native's two allowlisted routes; the
-// socket is native's emulation over the app's own feed. The page sends the placeholder key and
-// URLs that resolve nowhere, so it never holds a sign-in, the server address or a real socket.
-import { type BarCache, OpenAlgoLiveDataFeed, withBarCache } from 'openalgo-charts'
-import { DOM_ORIGIN, DOM_WS_URL, NATIVE_KEY } from '~/dom/bridge/protocol'
+// The chart's data (design 7.9.1, 7.9.2): openalgo-charts' own OpenAlgo history feed, unchanged,
+// over the bridge, behind the web's warm-load cache: OpenAlgo web's /trading gives its data owner
+// exactly that (terminal.ts:8004-8015), a feed with no live bars (openalgo-rest.ts:191-194), and
+// builds the live candles itself from its one socket (liveCandles.ts, liveSocket.ts). History and
+// search go through the bridged fetch to native's two allowlisted routes. The page sends the
+// placeholder key and a URL that resolves nowhere, so it never holds a sign-in or the server
+// address.
+import { type BarCache, OpenAlgoDataFeed, withBarCache } from 'openalgo-charts'
+import { DOM_ORIGIN, NATIVE_KEY } from '~/dom/bridge/protocol'
 import type { DomClient } from '~/dom/web/client'
 import { createBridgedFetch } from '~/dom/web/fetch'
-import { createBridgedSocketFactory } from '~/dom/web/socket'
 import { PANE_MAX_BARS } from './gridOptions'
 
 /** The web terminal's warm-load cache (terminal.ts withBarCache, 10 minutes). */
@@ -43,20 +45,14 @@ function hasOpenInterest(r: { exchange: string }): boolean | undefined {
   return CASH_SEGMENTS.has(r.exchange) ? false : undefined
 }
 
-export function createChartFeeds(client: DomClient): {
-  live: OpenAlgoLiveDataFeed
-  cached: BarCache
-} {
-  const live = new OpenAlgoLiveDataFeed({
+export function createChartFeeds(client: DomClient): { cached: BarCache } {
+  const history = new OpenAlgoDataFeed({
     // Exactly DOM_ORIGIN: the library appends /api/v1/history and /api/v1/search, which native's
     // router matches exactly.
     baseUrl: DOM_ORIGIN,
     apiKey: NATIVE_KEY,
-    wsUrl: DOM_WS_URL,
     fetchImpl: createBridgedFetch(client),
-    socketFactory: createBridgedSocketFactory(client),
-    timezone: 'Asia/Kolkata',
     hasOpenInterest,
   })
-  return { live, cached: withBarCache(live, { ttlMs: BAR_CACHE_TTL_MS, ...BAR_CACHE_SIZE }) }
+  return { cached: withBarCache(history, { ttlMs: BAR_CACHE_TTL_MS, ...BAR_CACHE_SIZE }) }
 }

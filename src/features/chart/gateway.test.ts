@@ -16,6 +16,7 @@ import {
   DOM_WS_URL,
   type DomEvent,
   type DomRequest,
+  FEED_OPEN,
   type JSONValue,
   type NativeToDom,
 } from '~/dom/bridge/protocol'
@@ -69,6 +70,8 @@ function fakeServices() {
     everLive: true,
     broker: 'zerodha',
   }
+  let status_ = status
+  const watchers = new Set<(s: FeedStatus) => void>()
   const realtime = {
     acquire: jest.fn((_r: SubRequest) => {
       held++
@@ -78,8 +81,13 @@ function fakeServices() {
         live = false
       }
     }),
-    status: () => status,
-    onStatus: () => () => {},
+    status: () => status_,
+    onStatus: (fn: (s: FeedStatus) => void) => {
+      watchers.add(fn)
+      return () => {
+        watchers.delete(fn)
+      }
+    },
   }
   const polling = { register: jest.fn((_c: PollConsumer, _a: () => boolean) => () => {}) }
   const call = jest.fn(async (id: string, _body: unknown) => {
@@ -94,6 +102,11 @@ function fakeServices() {
     store,
     realtime,
     held: () => held,
+    /** The app's feed moves to `state`. */
+    setFeed: (state: FeedStatus['state']) => {
+      status_ = { ...status_, state }
+      for (const fn of Array.from(watchers)) fn(status_)
+    },
     flush: () => {
       const fn = pending
       pending = null
@@ -203,6 +216,57 @@ test('the page socket rides the app feed: a subscribe holds it, and a tick comes
   )
   expect(frames.map((f) => f.type)).toEqual(['auth', 'subscribe', 'market_data'])
   expect(frames[2]).toMatchObject({ symbol: 'NIFTY', exchange: 'NSE_INDEX', data: { ltp: 24100 } })
+})
+
+// OpenAlgo web's /trading builds each candle from every socket frame and its own time: the grid's
+// socket is a chart host's, one frame per tick with that tick's time and traded quantity.
+test('the grid page is a chart host: two ticks in one flush are two frames, each with its own time and quantity', async () => {
+  const t = setup()
+  const hook = await renderHook((p: Props) => useGridGateway(p), {
+    initialProps: t.initial,
+    wrapper: t.wrapper,
+  })
+  const { socket } = hook.result.current.handlers
+  socket?.({ v: 1, kind: 'socket', sid: 1, op: 'open', url: DOM_WS_URL })
+  socket?.({ v: 1, kind: 'socket', sid: 1, op: 'send', data: '{"action":"authenticate"}' })
+  socket?.({
+    v: 1,
+    kind: 'socket',
+    sid: 1,
+    op: 'send',
+    data: JSON.stringify({ action: 'subscribe', symbol: 'NIFTY', exchange: 'NSE_INDEX', mode: 1 }),
+  })
+  // 09:09:59.400 and 09:10:00.100 IST on 1 December 2026, epoch ms
+  t.store.put('NSE_INDEX:NIFTY', { ltp: 24100, tickTime: 1_796_096_399_400, tradeQty: 50 }, 'ws')
+  t.store.put('NSE_INDEX:NIFTY', { ltp: 24101, tickTime: 1_796_096_400_100 }, 'ws')
+  t.flush()
+  const ticks = t.first.posted.flatMap((m) =>
+    m.kind === 'socket' && m.event === 'message' && m.data.includes('market_data')
+      ? [JSON.parse(m.data).data]
+      : [],
+  )
+  expect(ticks).toEqual([
+    { ltp: 24100, timestamp: 1_796_096_399_400, ltq: 50 },
+    { ltp: 24101, timestamp: 1_796_096_400_100 },
+  ])
+})
+
+test("the grid page's socket hears FEED_OPEN when the app's feed is live again", async () => {
+  const t = setup()
+  const hook = await renderHook((p: Props) => useGridGateway(p), {
+    initialProps: t.initial,
+    wrapper: t.wrapper,
+  })
+  const { socket } = hook.result.current.handlers
+  socket?.({ v: 1, kind: 'socket', sid: 1, op: 'open', url: DOM_WS_URL })
+  socket?.({ v: 1, kind: 'socket', sid: 1, op: 'send', data: '{"action":"authenticate"}' })
+  t.setFeed('reconnecting')
+  t.setFeed('live')
+  const frames = t.first.posted.flatMap((m) =>
+    m.kind === 'socket' && m.event === 'message' ? [JSON.parse(m.data)] : [],
+  )
+  expect(frames.map((f) => f.type)).toEqual(['auth', 'oa_feed'])
+  expect(frames[1]).toEqual(FEED_OPEN)
 })
 
 test('reset lets go of every socket and clears the outbox; so does the page loading again on its host', async () => {

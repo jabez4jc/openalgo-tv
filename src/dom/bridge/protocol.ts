@@ -143,6 +143,14 @@ export const GRID_TOPICS = {
 } as const
 
 /**
+ * What native's socket emulation sends a chart page's authenticated socket each time the app's
+ * own feed is live again (a reconnect, polling back to live, the app back from the background).
+ * The page's socket never closes for those (RF 4), so this stands in for the socket 'open' OpenAlgo
+ * web reseeds its candles and repairs on (terminal.ts:8113-8117). No server frame has this type.
+ */
+export const FEED_OPEN = { type: 'oa_feed', status: 'open' } as const
+
+/**
  * `grid.redraw`'s payload: null for every pane (the screen back in front, OpenAlgo reachable
  * again), or one pane (its notice's Reload), which also loads that pane again when it is empty.
  */

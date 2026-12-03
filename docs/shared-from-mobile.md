@@ -1070,3 +1070,61 @@ Nothing was copied from the phone, and no shared file changed in code. Written f
 "Back: done" inside it and "Back: all panes" on it; TV-only sentences in a file that also holds the phone's chart sync
 sentences) and `src/features/chart/ChartScreen.tsx` (the hint line asks for them while the focused pane is maximized in
 a grid of more than one). The phone needs none of it: it has no remote, no grid of panes and no hint line.
+
+## Chart backfill and live candles
+
+Owner, 3 December 2026: the re-backfill and the realtime aggregation of OpenAlgo web's /trading replicated exactly,
+the same way on the TV and the phone (`frontend/src/lib/trading/terminal.ts` at openalgo-watchlists `8ea3b6256`,
+openalgo-charts 2.7.5). The phone is the source. Its fix commit on `fix/chart-backfill` was not made when these were
+copied: each file below was copied from openalgo-mobile's `fix/chart-backfill` working tree on 3 December 2026, and
+"pending" in the commit column stands for that fix's sha, which replaces it once it lands. Diff each path against that
+commit then and carry any change.
+
+What the two apps now share: the widget's feed is history only (OpenAlgo web's `OpenAlgoDataFeed` behind the
+10-minute warm-load cache, with no stream); the page has one socket (`liveSocket.ts`, openalgo-charts' `OpenAlgoWsFeed`
+over native's emulation, subscriptions counted per mode, symbol and exchange); each chart builds its candles with the
+library's `CandleBuilder` from every tick at the tick's own time and pushes them into its controller, which repairs
+the tail on the web's poll (30 s), bar-close repair (2.5 s, then two retries 5 s apart) and gap repair; the forming
+bar after a refresh is `builder.reconcile`'s; the socket's open and native's `FEED_OPEN` reseed and refresh at once;
+being shown again refreshes once (`liveCandles.ts`). Native sends a chart host one frame per tick (`everyTick`) and
+`FEED_OPEN` when the app's feed is live again (`feedOpen`).
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `src/dom/chart/liveSocket.ts` | pending | `src/dom/chart/liveSocket.ts` | Unchanged. |
+| `src/dom/chart/liveSocket.test.ts` | pending | `src/dom/chart/liveSocket.test.ts` | Unchanged. |
+| `src/dom/chart/liveCandles.ts` | pending | `src/dom/chart/liveCandles.ts` | Unchanged. The TV calls its `setLive` (a pane behind a maximized one); the phone never does. |
+| `src/dom/chart/liveCandles.test.ts` | pending | `src/dom/chart/liveCandles.test.ts` | Test changed: `LOADING` comes from `./gridOptions` (the phone's `./widgetOptions`); the TV's differs only in `maxBars` (10,000), which no case reaches. One case the phone does not have yet, from the TV's review: a new load started in a refresh's own publish gets no bar of the old interval (the microtask check in `reconcile`). It goes to the phone with its fix commit, and the two files are then the same again but for the import. |
+| `src/dom/chart/calendars.ts` | pending | `src/dom/chart/calendars.ts` | Unchanged (`calendarOf`, the calendar in force, read at each tick). |
+| `src/core/realtime/tickStore.ts` | pending | `src/core/realtime/tickStore.ts` | Unchanged (`ticksOf`: every priced put until the flush, at most 256). |
+| `src/core/realtime/tickStore.test.ts` | pending | `src/core/realtime/tickStore.test.ts` | Unchanged. |
+| `src/core/realtime/protocol.ts` | pending | `src/core/realtime/protocol.ts` | The phone's hunks, in the TV's modified copy: the frame's `last_trade_time`, `exchange_timestamp` and `timestamp`, the patch's `tickTime` (epoch ms, the first of those and `ltt`, openalgo-ws.ts:254-273) and `tradeQty` (`last_trade_quantity ?? ltq`), and `Quote` without them. |
+| `src/core/realtime/protocol.test.ts` | pending | `src/core/realtime/protocol.test.ts` | The phone's two new cases, in the TV's modified copy. |
+| `src/dom/gateway/wsEmulation.ts` | pending | `src/dom/gateway/wsEmulation.ts` | The phone's hunks (`everyTick`, `feedOpen`, `tickData`, `watchFeed`), in the TV's modified copy (no order stream, so its bridge import has no `Inst`). |
+| `src/dom/gateway/wsEmulation.test.ts` | pending | `src/dom/gateway/wsEmulation.test.ts` | The phone's `every tick, for the chart` cases, in the TV's modified copy (its `setup` has no `orderFilter`). |
+| `src/dom/bridge/protocol.ts` | pending | `src/dom/bridge/protocol.ts` | `FEED_OPEN` only, after `GRID_TOPICS`. The phone's `CHART_TOPICS.visible` is not copied: the TV's page has `grid.visible`. |
+| `src/dom/chart/feeds.ts` | pending | `src/dom/chart/feeds.ts` | `OpenAlgoDataFeed` behind `withBarCache`, as the phone's; the TV keeps `BAR_CACHE_SIZE` and has no `withFirstLoadWindow` (its first-load window is `paneFeeds.ts`'s), so it returns `{ cached }`. |
+
+Written for the TV (not a copy):
+
+- `src/dom/chart/grid.ts`: one page socket for every pane (`createLiveSocket`), each pane's live candles attached
+  with its load watch and disposed with it; `applyLive` gives each pane `setLive` and `setVisible` (shown: the chart
+  screen showing and no other pane maximized). The session poll gate of task 7b is gone (a pane polls every 30 s
+  while shown, in session or not, as the web; its cause, a pre-open candle, no longer forms because the builder has
+  no bucket outside the session); the countdowns, `lookAgain` and the `onVisibility` swallow stay. `statusFrom` keeps
+  its rules and adds one for the polls outside the session: a refresh that fails while the market is closed is not a
+  problem once one after the close answered for that load (`sessionRanBetween`), so a TV left on overnight shows no
+  Reload when the owner's server ends its broker session at 03:00 IST. Its header maps the web's tab visibility,
+  socket reopening and 4 s quote fallback to the TV's `grid.visible` (Android TV sleep), `FEED_OPEN` and native's own
+  polling.
+- `src/dom/chart/paneFeeds.ts`: history only. The live hold (`setLive`, `setAllLive`, `holding`), the session filter
+  (`inSession`, `onLiveBar`) and `subscribeDepth` are gone; `firstLoadFrom` and `emptyReply` stay.
+- `src/dom/chart/sessions.ts`: `barInSession` is gone; `sessionRanBetween` is new.
+- `src/features/chart/useGridGateway.ts`: `everyTick: true` and `feedOpen: true` on the grid's emulation.
+- Tests: `grid.test.ts` (the page socket's subscriptions, FEED_OPEN, a pane maximized and restored, two panes on one
+  instrument, two panes on one symbol at two exchanges, a pre-open tick, the forming bar after a poll, a study after a
+  repair, a failed refresh after the close with and without an answer since the close), `paneFeeds.test.ts`,
+  `sessions.test.ts`, `chart.test.ts` (`feeds`) and `gateway.test.ts`.
+
+The phone needs none of the TV-only changes above (it has one chart, no `paneFeeds.ts` and no session gate). Every
+copied file is the phone's; a later change to one of them goes back to the phone first.
