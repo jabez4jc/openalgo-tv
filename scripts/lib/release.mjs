@@ -52,6 +52,22 @@ export function badging(aapt2Output) {
   return { packageName, versionName, versionCode: Number(code) }
 }
 
+/**
+ * The start of `aapt2 dump badging`'s package line for the APK the app's config builds, from
+ * `expo config --json --type public` (its package, version code and version name): what the
+ * android-build action's APK check wants, so it follows each release's version (0.1.1's first CI
+ * run failed on a fixed 0.1.0). Throws on a config without them.
+ */
+export function configBadgingLine(config) {
+  const pkg = config?.android?.package
+  const code = config?.android?.versionCode
+  const version = config?.version
+  if (typeof pkg !== 'string' || !Number.isInteger(code) || typeof version !== 'string') {
+    throw new Error('the app config has no android.package, android.versionCode or version')
+  }
+  return `package: name='${pkg}' versionCode='${code}' versionName='${version}'`
+}
+
 /** Lower-case hex SHA-256 of a file's bytes. */
 export function sha256File(path) {
   return new Promise((resolve, reject) => {

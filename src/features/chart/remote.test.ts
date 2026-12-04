@@ -100,7 +100,7 @@ describe('each key in each place (Review Focus 3)', () => {
 
   // Up from the tools is the focus engine's too: each tool names the pane it came from as its
   // native Up (ChartToolbar), so the remote must not make the overlays again under that move.
-  test.each<RemoteKey>(['up', 'left', 'right', 'down', 'select'])(
+  test.each<RemoteKey>(['up', 'left', 'right', 'select'])(
     "top bar and toolbar: %s is the focus engine's or the button's",
     (key) => {
       for (const s of [topBar, toolbar]) {
@@ -111,6 +111,28 @@ describe('each key in each place (Review Focus 3)', () => {
       }
     },
   )
+
+  test("toolbar: Down is the focus engine's (the row keeps it)", () => {
+    expect(onRemoteKey(toolbar, 'down')).toEqual({
+      state: toolbar,
+      commands: [],
+      effect: null,
+      handled: false,
+    })
+  })
+
+  // 0.1.1, the owner's TV: Down from the top bar went to the pane under the button and made it
+  // active. Each top bar button names the active pane's overlay as its native Down (TopBar), and the
+  // screen asks that overlay as it is (`askPane`): never the overlays made again, as Back makes them,
+  // which would take the focus from the pane the focus engine just put it on.
+  test('top bar: Down asks the focus back to the active pane, as it is; the focus engine moves on the key down', () => {
+    expect(onRemoteKey(topBar, 'down')).toEqual({
+      state: topBar,
+      commands: [],
+      effect: 'askPane',
+      handled: false,
+    })
+  })
 
   test('grid, p2: Play/Pause twice maximizes p2, then restores', () => {
     const first = onRemoteKey(grid('p2'), 'playPause')

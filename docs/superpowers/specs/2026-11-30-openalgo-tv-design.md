@@ -348,7 +348,9 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   the chart loads or cannot be shown, the value buttons are dimmed and the focus passes them by (so are the chart
   tools); Layout and Settings work all the time, as the bottom row's Watchlist does. Its hint: "OK: change ·
   Left/Right: move · Down: chart"; on Layout and Settings "OK: open · Left/Right: move · Down: chart" (Claude's call,
-  Milestone 3 plan; task 5). Settings opens as every screen over the chart does (Milestone 3, task 8, from task 5's
+  Milestone 3 plan; task 5). Down from any of them goes to the active pane, the one the bar acts on, or first to the
+  Reload or Sync now of the line under the bar while one shows, when the hint says "Down: reload" or "Down: sync now"
+  (0.1.1, Remote, below). Settings opens as every screen over the chart does (Milestone 3, task 8, from task 5's
   review): a quick double press opens one, and Back from it with no change gives Settings the focus. Milestone 3 leaves the
   top bar as it is: its 20 sp pills, chart controls only (the symbol, the interval, the chart type, Indicators,
   Layout, Settings); Watchlist and Option chain are on the chart's bottom row (ruling M3-R1, below).
@@ -376,7 +378,8 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   your OpenAlgo web layout" (while the web layout, not one the TV picked, is on screen). Its Sync now is a pill like the
   top bar's buttons, so it reads as a button at rest (task 9b). It never stacks with a pane's notice: the notice wins. Like the notice, it lies over the chart rather than in the layout, so the chart never changes
   size as either comes or goes, and the pane overlays start under it so Down from Sync now reaches the pane (task 9a fix
-  round 1); and like the notice it shows only over a chart that is ready, never over the loading cover or a chart that
+  round 1): the active pane, which Sync now names as its native Down, and Down from the top bar stops on Sync now first
+  (0.1.1, Remote, below); and like the notice it shows only over a chart that is ready, never over the loading cover or a chart that
   cannot be shown (fix round 2). Settings has the same status with Sync now (section 5.5, task 10).
 - **The Layout picker** (owner, 2026-11-30): a Layout item in the top bar offers `web` (the web layout, the default),
   `1x1`, `2 side by side` (1 row, 2 columns), `2 stacked` (2 rows, 1 column), `1 + 2` (one large pane left, two stacked
@@ -463,8 +466,23 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   change the interval" (the symbol, the chart type, the indicators, the <study> settings), never focusable; nothing
   fails silently.
 - Remote:
-  - D-pad moves focus between panes. Up from a top-row pane, or the Menu key, reaches the top bar; Back from the top bar
-    returns to the active pane.
+  - D-pad moves focus between panes. Up from a top-row pane, or the Menu key, reaches the top bar; Back or Down from any
+    top bar button returns to the active pane (0.1.1, from the owner's TV on 3 Dec 2026: Down went to the pane under
+    the button and made it active, so the next top bar action acted on that pane). Each top bar button names the
+    active pane's overlay as its native Down (`nextFocusDown`), as the chart tools name it as their Up, and the screen
+    asks that overlay for the focus as it is (task 9b's ask: `requestTVFocus` at once and every 100 ms until it reports
+    the focus, up to 1.5 s), never making the overlays again. The top bar's hint "Down: chart" stays true.
+  - The line under the top bar (0.1.1, from the review of the fix above): while the active pane's notice or the sync
+    line shows a button (Reload, Sync now), every top bar button names that button as its native Down instead, and the
+    screen asks it for the focus the same way, so Down from the top bar stops on it first and the top bar's hint says
+    "Down: reload" or "Down: sync now". Going straight to the pane would leave the notice's Reload out of the remote's
+    reach for a pane that is not in the top row under it: Up from the pane under Reload makes that pane active, and the
+    notice is the active pane's. Reload and Sync now name the active pane's overlay as their native Down, so Down from
+    them goes to the active pane (their hint "Down: chart"), never the pane under the button. The screen asks for the
+    focus only on Down from a top bar button: the line's button shares the top bar's mode, and a Down from the top bar
+    whose focus report arrived first would look like a Down from the line, so from the line the focus engine moves
+    alone. A line without a button (an empty web setup, how many panes show) is passed by. Sync now is also in the pane
+    menu and in Settings.
   - Select on a pane **enters the pane**:
     - Left and Right scroll the time axis.
     - Up and Down zoom.
@@ -519,12 +537,18 @@ The chart is the landing screen (owner, 2026-11-30, from the TV test). It opens 
   - Back in the grid restores a maximized pane; otherwise it leaves the app, as Milestone 1's Home did. It never signs out.
   - Media play/pause, where the remote has it, toggles full screen for the focused pane.
 - **The chart tools** (owner, 2026-12-01, ruling M2-R17): one row under the chart, inside the safe area: `Zoom in`,
-  `Zoom out`, `Reset view`, `Grid lines: On` / `Grid lines: Off` (the label says what the chart shows). From Milestone 3
+  `Zoom out`, `Reset view`, `Grid lines: On` / `Grid lines: Off` (the label says what the chart shows; with no TV choice,
+  plain `Grid lines` until the page is ready, so it never names a state the panes do not show). From Milestone 3
   the row starts with `Watchlist` and `Option chain` (ruling M3-R1, above). Zoom in, Zoom out and Reset view act on
   the active pane; Reset view is the pane's first view, the web's (the latest 120 bars with a 4-bar pad, the
   price scale on auto). Grid lines switches every pane's lines at once; the choice is kept on the TV for the signed-in
-  profile (ruling M2-R12), and every page is built with it before its first paint. Without a choice each pane keeps
-  the web's lines. Down from a bottom-row pane reaches the row's first button (Zoom in until Milestone 3, Watchlist
+  profile (ruling M2-R12), and every page is built with it before its first paint. Without a choice each of the web's
+  panes keeps the web's lines, and the label says the web's setting as the page found it (On when any of its panes
+  shows lines); every pane the TV makes then (a layout's new cell, one brought back, then filled, picked or changed)
+  draws that setting too, and as the page is built a pane that disagrees with it (one with no lines beside panes with
+  some, as in a desk 0.1.0 kept after its Layout added panes with the library's lines) takes it, while a pane that
+  agrees keeps its own (the web's horizontal lines only, say), so the label and every pane agree (0.1.1, from the
+  owner's TV on 3 Dec 2026: the label said Off while the three panes Layout 2 x 2 made drew the library's lines). Down from a bottom-row pane reaches the row's first button (Zoom in until Milestone 3, Watchlist
   since its task 5), Left and Right move along the row, and Up or Back returns to the pane. The arrows inside a pane
   stay as shortcuts. Up is the focus engine's own: each tool names the overlay of the pane the focus came from as its
   native Up (`nextFocusUp`), and the row traps Down, Left and Right only. The tools and the top bar's items are pills
@@ -796,8 +820,12 @@ OpenScript, the chart setup runner), adapted: the phone's single-widget page and
 messages are not copied. The page holds no token, no server address and no socket: history, search and live ticks cross
 the bridge, as on the phone.
 
-- All panes share one bar cache over one live data feed, which uses one emulated socket. Each pane has its own live feed
-  that can be switched off.
+- All panes share one bar cache over one history feed, and one emulated socket whose subscriptions they share by count.
+  Each pane builds and repairs its live candles as OpenAlgo web's /trading does (owner, 3 December 2026; the phone's
+  `liveCandles.ts`, copied): every tick into the library's candle builder at the tick's own time, bucketed in its
+  exchange's session; the tail repaired from history every 30 s, 2.5 s after each bar closes and at once after a gap;
+  the forming bar reconciled with history's; a refresh at once when the socket opens, when the app's feed is live
+  again (`FEED_OPEN`) and when the pane is shown again. Each pane's live subscription can be switched off.
 - The widget's own UI is all off: top bar, rail, indicator button, panels, grid bar, bottom bar, full-screen button,
   drawing toolbar and typing navigation. The page saves nothing: no `persist`, no storage or intent messages.
 - Custom JavaScript indicators are off: the server sends devices no indicator modules, so the TV has no indicator
@@ -815,18 +843,22 @@ The WebView never takes D-pad focus on its own: it is patched non-focusable. Nat
   `link`, which is always refused.
 - **A pane's problem** (task 7b, rulings M2-R8 and M2-R11). The widget's own toasts and status rows are hidden: their
   x and Retry sit in the WebView, which the remote never reaches. The page sends each pane's status once per change:
-  `error` (no candles, its load failed) or `stale` (its candles kept, a refresh failed while its market is in
-  session), with the reason. Native shows the active pane's problem as one line over the chart's top edge, under the
-  top bar, with Reload (`grid.redraw` for that pane), which takes the focus only when the chart is in front, no menu is
-  open and the focus is on a pane or nowhere (task 8); it goes when the pane is ready again. Reload is a pill, as Sync
-  now is, so it reads as a button whether or not it has the focus, and so is a failed page's Reload (M2 final
-  review). While it shows, the pane
-  overlays start under it, so Down from Reload reaches the pane, and Back from Reload returns to the pane.
-  When OpenAlgo is reachable again (the feed live or polling, the broker logged in), the panes in trouble reload once
-  by themselves.
+  `error` (no candles, its load failed) or `stale` (its candles kept, a refresh failed while its market is in session,
+  or after the close before a refresh since the close answered), with the reason. A refresh that fails while the
+  market is closed, once one after the close has brought the session's last candles, is not a problem: the pane polls
+  on and repairs itself when history answers again (the owner's server ends its broker session at 03:00 IST). Native
+  shows the active pane's problem as one line over the chart's top edge, under the top bar, with Reload (`grid.redraw`
+  for that pane), which takes the focus only when the chart is in front, no menu is open and the focus is on a pane or
+  nowhere (task 8); it goes when the pane is ready again. Reload is a pill, as Sync now is, so it reads as a button
+  whether or not it has the focus, and so is a failed page's Reload (M2 final review). While it shows, the pane
+  overlays start under it, so Down from Reload reaches the pane (the active one, which Reload names as its native
+  Down, 0.1.1), and Back from Reload returns to the pane. Down from the top bar stops on Reload first (section 5.3's
+  Remote). When OpenAlgo is reachable again (the feed live or polling, the broker logged in), the panes in trouble
+  reload once by themselves.
 - **Overlays.** In the grid, a transparent focusable overlay sits on each cell rectangle the page reports, scaled by the
   host width over the page width. The Android focus engine moves between them, and Up from the top row reaches the top
-  bar. The overlays do not grow when focused; the focus ring is 3 dp.
+  bar; Down from the top bar returns to the active pane's overlay, which every top bar button names as its native Down
+  (0.1.1, section 5.3's Remote), after the Reload or Sync now of the line under the top bar while one shows. The overlays do not grow when focused; the focus ring is 3 dp.
 - **Keys.** The remote reaches the chart as key downs: react-native-tvos sends `useTVEventHandler` a key's up only
   unless `ReactFeatureFlags.enableKeyDownEvents` is set, which the app's config plugin does in `MainApplication`
   (`plugins/withKeyDownEvents.js`); the reducer takes the key down and ignores the key up. A held key is one key
@@ -866,16 +898,18 @@ one bar cache and one bridge.
 - **The chart screen hidden** (Settings, Search, the watchlist or the option chain on top, or the app in the
   background): every pane is switched off and native holds back requests.
 - **Its market closed** (before the open, after the close, weekends and holidays, by the calendars native pushes): a
-  pane makes no history polls, and its price scale shows no countdown to a bar's close (task 11a: the owner's TV
-  counted down 00:10:22 on an NFO pane at 20:19). openalgo-charts 2.7.5 draws the countdown wherever it is on, so the
-  page switches a countdown the web turned on off through the chart's `setAxisChromeOptions` while the market is
-  closed, and on again in session (a little after the open, when the page looks again); a snapshot the TV keeps
-  carries the web's countdown on. The session's first tick turns it on before the chart has it (so the library's gap
-  repair reaches back to the last session), or a little after the open with no tick, it refreshes once and polls
-  again; a little after the close it refreshes once more for the session's last candle. A pane shown again while its
-  market is closed refreshes once. A live tick outside the session (a broker's pre-open snapshot) never becomes a
-  candle, and a refresh that comes back empty while the market is closed, or before a bar of the session has closed
-  in its window, is not a problem (task 7b).
+  shown pane polls its tail every 30 s as in session, as OpenAlgo web does (owner, 3 December 2026: the web's
+  re-backfill replicated exactly; task 7b's session poll gate is gone with its cause). A live tick outside the session
+  (a broker's pre-open snapshot) has no bucket and never becomes a candle, so every tail read reaches the last
+  session's candles; the session's first tick opens its candle, and the gap repair reaches back to the last session at
+  once. Its price scale shows no countdown to a bar's close (task 11a: the owner's TV counted down 00:10:22 on an NFO
+  pane at 20:19). openalgo-charts 2.7.5 draws the countdown wherever it is on, so the page switches a countdown the
+  web turned on off through the chart's `setAxisChromeOptions` while the market is closed, and on again in session (a
+  little after the open, when the page looks again; it looks only while the chart screen shows, and at once when the
+  screen shows again, so nothing waits in the background); a snapshot the TV keeps carries the web's countdown on. A
+  refresh that comes back empty while the market is closed, or before a bar of the session has closed in its window,
+  is not a problem (task 7b), and nor is one that fails while the market is closed once a refresh after the close
+  answered.
 - Each pane holds at most 10,000 bars. Its first load reaches back as OpenAlgo web does (`lookbackDays`: 7 days for
   1m, 30 for 5m, 60 for 15m, 180 for an hour, 3 years for a day), but never further than 10,000 bars of its interval
   would reach in clock time (M2 final review): a 1s pane about 2.8 hours, 5s about 14 hours, 2m about 14 days, so a
@@ -1044,8 +1078,16 @@ requests:
 
 ## 12. Release
 
-0.1.0 ships as an APK on this repository's GitHub Releases, like the phone (no store). Application id `in.openalgo.tv`,
-version 0.1.0, version code 1. The notes are `docs/releases/v<version>.md`, in the phone's form.
+Each release ships as an APK on this repository's GitHub Releases, like the phone (no store). Application id
+`in.openalgo.tv`. The version is `package.json`'s (`app.config.ts` reads it) and the version code is
+`android.versionCode` in `app.config.ts`, one more for each release: 0.1.0 was version code 1, and the current version,
+0.1.1 (two fixes from the owner's TV, 3 Dec 2026: new panes follow the Grid lines shown, and Down from the top bar
+returns to the active pane; and the candles built and repaired as OpenAlgo web's /trading does, owner, 3 Dec 2026, the
+phone's code as in its 0.4.0, section 6.1), is version code 2, so it installs over 0.1.0 with the TV still signed in. CI's APK check
+wants the package, version and version code the app's config gives (`expo config`), so a release changes them in
+those two files alone (0.1.1's first CI run failed on a check that still named 0.1.0 and version code 1). The notes are
+`docs/releases/v<version>.md`, in the phone's form; 0.1.1's are short (its fixes, the install over 0.1.0, its testing
+and Verify), and the 0.1.0 notes, as tagged, keep the Setup a first install follows.
 
 **The signing key** (owner, 2026-12-01: "Reuse the phone's key"; Claude had recommended a new TV key). The TV's release
 APK is signed with the OpenAlgo release key that signs openalgo-mobile. The two apps have different application ids,
@@ -1085,7 +1127,8 @@ from a CI build"). Later releases install over 0.1.0.
 `CLAUDE.md`'s step 3 asks for `main`'s CI all green, e2e included. The TV's CI has no e2e job yet (section 11: the
 Maestro TV e2e comes later), so 0.1.0 is released on CI's two jobs, Checks and Android TV APK, and the owner's-TV
 checks recorded in sections 5.0, 5.2, 5.4 and 6.3 stand in for the e2e (ruling M3-R6, owner, 2026-12-03: "Release
-without e2e"; section 14).
+without e2e"; section 14). M3-R6 names 0.1.0: 0.1.1 still has no e2e job, so releasing it on CI's two jobs needs the
+owner's OK again.
 
 1. A release-candidate CI run on the branch, every job green, its summary saying "release key".
 2. A pull request into `main`, its CI green; merge it with a merge commit.
@@ -1093,7 +1136,8 @@ without e2e"; section 14).
 4. Download its APK and check it, in the root of a clone of the repository:
    `gh run download <run id> -n android-tv-apk -D dist-tv/run-<run id>`, then
    `node scripts/release-check.mjs dist-tv/run-<run id>/openalgo-tv-<version>-<sha7>.apk --version <version>
-   --min-version-code <the last release's version code>` (for 0.1.0, `--version 0.1.0 --min-version-code 0`). It
+   --min-version-code <the last release's version code>` (for 0.1.0, `--version 0.1.0 --min-version-code 0`; for 0.1.1,
+   `--version 0.1.1 --min-version-code 1`). It
    requires the certificate above, the package `in.openalgo.tv`, the version name and a higher version code, and only
    then writes `dist-release/openalgo-tv-<version>.apk` and its `.sha256` in that folder, and prints the APK's SHA-256.
 5. Tag the merge commit, push the tag and publish, from the same folder (the clone's root, which holds
@@ -1112,7 +1156,7 @@ without e2e"; section 14).
    commit the clone lacks, with a gitleaks finding, and with stand-ins for gitleaks and gh that pass.)
 
    ```sh
-   VERSION=0.1.0
+   VERSION=0.1.1
    MERGE=<the merge commit>
    git switch --detach "$MERGE" &&
    SHA=$(cut -d ' ' -f 1 "dist-release/openalgo-tv-$VERSION.apk.sha256") &&

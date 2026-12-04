@@ -25,12 +25,16 @@
 // newer than the one they were made over, the line says "Chart setup changed on OpenAlgo web.
 // Select Sync now to see it." with Sync now, which lets the TV's changes go (the page's `syncNow`,
 // tvDesk.ts) and builds the chart over the web's setup.
+// 0.1.1 (from the review of the top bar's Down): Sync now names `down`, the active pane's overlay,
+// as its native Down, so Down never makes the pane under the button active. `onView` hands its view
+// to the screen: the top bar names it as its Down while it shows, so the remote reaches it.
 import { useEffect, useRef } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { type HostInstance, StyleSheet, View } from 'react-native'
 import { useChartSyncState } from '~/core/chartsync/contract'
 import { Text } from '~/ui/Text'
 import { useTheme } from '~/ui/theme'
 import { spacing } from '~/ui/tokens'
+import { nativeTag } from '~/ui/tv/nativeTag'
 import { TvButton } from '~/ui/tv/TvButton'
 import { useGridControls } from './controls'
 import { CHART_COPY, syncNote } from './copy'
@@ -65,12 +69,18 @@ export function SyncNote({
   onFocus,
   onBlur,
   onLeave,
+  onView,
+  down = null,
 }: {
   line: SyncLine
   onFocus?: () => void
   /** Sync now lost the focus (task 9b: the screen's focus asks keep each report with its blur). */
   onBlur?: () => void
   onLeave?: () => void
+  /** Sync now's view on screen, and null as it goes (a stable callback). */
+  onView?: (view: HostInstance | null) => void
+  /** The view Down from Sync now goes to (the active pane's overlay); null: the nearest. */
+  down?: HostInstance | null
 }) {
   const { c } = useTheme()
   const { note, capped } = line
@@ -95,7 +105,9 @@ export function SyncNote({
           {CHART_COPY.capped(capped.shown, capped.onWeb)}
         </Text>
       )}
-      {note?.syncNow ? <SyncNow onFocus={onFocus} onBlur={onBlur} onLeave={onLeave} /> : null}
+      {note?.syncNow ? (
+        <SyncNow onFocus={onFocus} onBlur={onBlur} onLeave={onLeave} onView={onView} down={down} />
+      ) : null}
     </View>
   )
 }
@@ -104,10 +116,14 @@ function SyncNow({
   onFocus,
   onBlur,
   onLeave,
+  onView,
+  down,
 }: {
   onFocus?: () => void
   onBlur?: () => void
   onLeave?: () => void
+  onView?: (view: HostInstance | null) => void
+  down: HostInstance | null
 }) {
   const controls = useGridControls()
   const focused = useRef(false)
@@ -121,9 +137,11 @@ function SyncNow({
   )
   return (
     <TvButton
+      ref={onView}
       testID="chart-sync-now"
       label={CHART_COPY.syncNow}
       compact
+      nextFocusDown={nativeTag(down)}
       onFocus={() => {
         focused.current = true
         onFocus?.()

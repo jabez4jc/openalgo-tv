@@ -6,13 +6,13 @@ import {
   darkTheme,
   indicatorDefaults,
   lightTheme,
+  OpenAlgoDataFeed,
   registeredChartTypes,
   registeredIndicators,
   registeredSeriesTransforms,
 } from 'openalgo-charts'
 import {
   type CalendarSpecJson,
-  DOM_WS_URL,
   type DomReply,
   type DomToNative,
   type JSONValue,
@@ -154,12 +154,11 @@ describe('feeds', () => {
   }
 
   test('history the chart asks for goes over the bridge with the placeholder key', async () => {
-    const { sent, live, cached } = bridged()
+    const { sent, cached } = bridged()
     const bars = await cached.getBars({ symbol: 'NIFTY26DECFUT', exchange: 'NFO', ...window5m })
-    // The feed's socket is native's emulation, never a network socket.
-    expect(sent.filter((m) => m.kind === 'socket')).toEqual([
-      { v: 1, kind: 'socket', sid: expect.any(Number), op: 'open', url: DOM_WS_URL },
-    ])
+    // History only, as OpenAlgo web's /trading feeds its chart (terminal.ts:8004-8015): the page's
+    // one socket is liveSocket.ts's, and this feed opens none.
+    expect(sent.filter((m) => m.kind === 'socket')).toEqual([])
     const requests = () => sent.filter((m) => m.kind === 'request')
     expect(requests()).toEqual([
       {
@@ -183,10 +182,12 @@ describe('feeds', () => {
     const cash = await cached.getBars({ symbol: 'INFY', exchange: 'NSE', ...window5m })
     expect(cash[0]?.oi).toBeUndefined()
 
-    // The widget's feed is the warm-load cache over the live feed, which keeps its socket.
+    // The widget's feed is the warm-load cache over the history feed: no live bars, so the
+    // controller streams nothing itself (data-controller.ts:624) and the page pushes its bars.
     expect(cached).toBeInstanceOf(BarCache)
-    expect(cached.source).toBe(live)
-    expect(typeof cached.subscribeBars).toBe('function')
+    expect(cached.source).toBeInstanceOf(OpenAlgoDataFeed)
+    expect(cached.subscribeBars).toBeUndefined()
+    expect(cached.subscribeDepth).toBeUndefined()
 
     await cached.searchSymbols?.({ query: 'INF' })
     expect(requests().at(-1)).toMatchObject({
@@ -194,7 +195,6 @@ describe('feeds', () => {
       path: '/api/v1/search',
       body: { apikey: NATIVE_KEY, query: 'INF' },
     })
-    live.close()
   })
 })
 
@@ -216,7 +216,7 @@ describe('the shared cache', () => {
   const row = (t: number) => ({ timestamp: t, open: 1, high: 2, low: 1, close: 2, volume: 1 })
 
   test('keeps 8 series at most: a ninth evicts the least used', async () => {
-    const { live, cached } = bridged(() => [row(OPEN)])
+    const { cached } = bridged(() => [row(OPEN)])
     for (let n = 0; n < 9; n++) {
       await cached.getBars({
         symbol: `S${n}`,
@@ -227,12 +227,11 @@ describe('the shared cache', () => {
       })
     }
     expect(cached.stats()).toMatchObject({ entries: 8, evictions: 1 })
-    live.close()
   })
 
   test('keeps four panes of bars at most: a 1s series past 40,000 bars is not kept', async () => {
     const big = Array.from({ length: 40_001 }, (_, i) => row(OPEN + i))
-    const { live, cached } = bridged(() => big)
+    const { cached } = bridged(() => big)
     const bars = await cached.getBars({
       symbol: 'GOLD',
       exchange: 'MCX',
@@ -242,7 +241,6 @@ describe('the shared cache', () => {
     })
     expect(bars.length).toBeGreaterThan(40_000)
     expect(cached.stats().entries).toBe(0)
-    live.close()
   })
 })
 

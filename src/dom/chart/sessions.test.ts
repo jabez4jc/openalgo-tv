@@ -1,15 +1,15 @@
 // Each pane's session (task 7b, rulings M2-R8 and M2-R11): whether its market is open now and when
-// that next changes, from the calendars native pushes, and whether a live bar lies in a session at
-// all. A pre-open tick (a broker's snapshot of the last price) must not become a bar of its own, or
-// every tail refresh after it asks history for a day that has no candles yet.
+// that next changes, from the calendars native pushes. A pre-open tick (a broker's snapshot of the
+// last price) never becomes a bar of its own: the live builder has no bucket for it outside the
+// session (liveCandles.ts, as OpenAlgo web's /trading).
 import { sessionCalendarOf } from './calendars'
 import {
-  barInSession,
   completedBarIn,
   nextLookMs,
   SESSION_LOOK_MAX_MS,
   SESSION_SETTLE_MS,
   sessionNow,
+  sessionRanBetween,
 } from './sessions'
 import { NSE } from './testSync'
 
@@ -22,11 +22,8 @@ const TUE_0825 = utc('2026-12-01T02:55:00Z')
 const TUE_0900 = utc('2026-12-01T03:30:00Z')
 const TUE_0915 = utc('2026-12-01T03:45:00Z')
 const TUE_1030 = utc('2026-12-01T05:00:00Z')
-const TUE_1525 = utc('2026-12-01T09:55:00Z')
 const TUE_1530 = utc('2026-12-01T10:00:00Z')
-const TUE_MIDNIGHT = utc('2026-11-30T18:30:00Z')
 const SAT_1000 = utc('2026-12-05T04:30:00Z')
-const SAT_MIDNIGHT = utc('2026-12-04T18:30:00Z')
 
 test("before the open a pane's market is closed until the pre-open; in the session it is open until the close", () => {
   expect(sessionNow(calendars, NIFTY, TUE_0825)).toEqual({ open: false, changesAt: TUE_0900 })
@@ -45,33 +42,6 @@ test('an exchange without a calendar, or no calendars at all, is always open and
     changesAt: null,
   })
   expect(sessionNow(null, NIFTY, TUE_0825)).toEqual({ open: true, changesAt: null })
-})
-
-test('a bar is in the session when any of its span is: a pre-open, post-close or weekend bar is not', () => {
-  const at = (interval: string, time: number) =>
-    barInSession(calendars, { ...NIFTY, interval }, time)
-  // the TV's pre-open tick, bucketed at 08:25 IST
-  expect(at('5m', TUE_0825)).toBe(false)
-  expect(at('5m', TUE_0900)).toBe(false)
-  expect(at('5m', TUE_0915)).toBe(true)
-  expect(at('5m', TUE_1525)).toBe(true)
-  expect(at('5m', TUE_1530)).toBe(false)
-  expect(at('1m', SAT_1000)).toBe(false)
-  // an hour bar that opens before the session and reaches into it
-  expect(at('1h', TUE_0825)).toBe(true)
-  // a day bar opens at IST midnight: it is in the session on a trading day, not on a Saturday
-  expect(at('D', TUE_MIDNIGHT)).toBe(true)
-  expect(at('D', SAT_MIDNIGHT)).toBe(false)
-  // a calendar period has no fixed length: it is never held back
-  expect(at('M', SAT_MIDNIGHT)).toBe(true)
-})
-
-test('a bar of an exchange without a calendar, or of an interval the library does not know, is in the session', () => {
-  expect(barInSession(calendars, { symbol: 'X', exchange: 'MCX', interval: '5m' }, TUE_0825)).toBe(
-    true,
-  )
-  expect(barInSession(null, { ...NIFTY, interval: '5m' }, TUE_0825)).toBe(true)
-  expect(barInSession(calendars, { ...NIFTY, interval: '10T' }, TUE_0825)).toBe(true)
 })
 
 test('a page looks at its sessions again a little after the soonest change, and at least hourly', () => {
@@ -116,4 +86,35 @@ test('a window the page cannot judge is taken to hold closed bars, as before', (
   expect(completedBarIn(calendars, { ...req, exchange: 'MCX' }, now)).toBe(true)
   expect(completedBarIn(calendars, { ...req, interval: 'M' }, now)).toBe(true)
   expect(completedBarIn(calendars, { ...NIFTY, interval: '5m' }, now)).toBe(true)
+})
+
+// Review of the backfill (finding 3): the page polls outside the session now, so a refresh can fail
+// at 03:00 IST, when the owner's server ends its broker session. That is a problem only when the
+// pane's history last answered before the session closed.
+test('the session ran between two instants only when a regular minute lies between them: after the close, overnight and the weekend it did not', () => {
+  const ran = (from: number, to: number) => sessionRanBetween(calendars, NIFTY, from, to)
+  const WED_0300 = utc('2026-12-01T21:30:00Z')
+  const MON_0825 = utc('2026-12-07T02:55:00Z')
+  // history last answered at 10:30, failing at 15:35: the session's last candles may be missing
+  expect(ran(TUE_1030, TUE_1530 + 300)).toBe(true)
+  // history answered at 15:30:05 or later: nothing of the session can be missing at 03:00
+  expect(ran(TUE_1530, WED_0300)).toBe(false)
+  expect(ran(TUE_1530 + 5, WED_0300)).toBe(false)
+  // a second before the close is still the session
+  expect(ran(TUE_1530 - 1, WED_0300)).toBe(true)
+  // the pre-open is not the session
+  expect(ran(TUE_0825, TUE_0915)).toBe(false)
+  expect(ran(TUE_0825, TUE_0915 + 1)).toBe(true)
+  // Saturday 10:00 to Monday 08:25: no session
+  expect(ran(SAT_1000, MON_0825)).toBe(false)
+  // an empty or reversed span holds nothing
+  expect(ran(TUE_1030, TUE_1030)).toBe(false)
+  expect(ran(TUE_1030 + 60, TUE_1030)).toBe(false)
+})
+
+test('a session the page cannot judge is taken to have run', () => {
+  expect(sessionRanBetween(null, NIFTY, TUE_1530, TUE_1530 + 3600)).toBe(true)
+  expect(
+    sessionRanBetween(calendars, { symbol: 'GOLD', exchange: 'MCX' }, TUE_1530, TUE_1530 + 60),
+  ).toBe(true)
 })

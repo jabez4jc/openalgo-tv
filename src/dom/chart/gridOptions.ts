@@ -1,7 +1,9 @@
 // How the grid page builds its openalgo-charts grid (TV design 6.1, 6.3): every pane through the
 // one shared cache, the widget's own controls off (the TV's menus are native and the remote is the
 // only input), nothing saved, the session calendar and the app's palette. The loading options are
-// the phone's, with a lower bar ceiling for a TV that holds up to four charts.
+// the web terminal's (terminal.ts:8055-8064 at 8ea3b6256), as the phone's, with the two device
+// differences: a lower bar ceiling for a TV that holds up to four charts, and native's history
+// timeout.
 import type { DataFeed, DataLoadingOptions } from 'openalgo-charts'
 import type { ChartGridOptions } from 'openalgo-charts/widget'
 import type { GridInit } from '~/dom/bridge/protocol'
@@ -17,8 +19,11 @@ import { chartTheme } from './theme'
 export const PANE_MAX_BARS = 10_000
 
 export const LOADING: Readonly<DataLoadingOptions> = Object.freeze({
-  // A tail request every 30 s, one after each bar closes and one when the stream skips a bucket:
-  // history is the only source of the forming bar's volume on a depth-only stream.
+  // OpenAlgo web's re-backfill (terminal.ts:8055-8064): a tail request 30 s after the last refresh
+  // settled, one 2.5 s after each bar closes (again twice, 5 s apart, while history lags), and one
+  // at once when the stream skips a bucket, each asking from 5 bars before the tail. History is
+  // the only source of the forming bar's volume on a depth-only stream. liveCandles.ts pushes
+  // the stream's bars in and adds the web's other repairs: the socket open again, shown again.
   pollIntervalMs: 30_000,
   refreshOnBarClose: true,
   refreshOnGap: true,
@@ -73,6 +78,8 @@ export function gridOptions(
     sessionCalendar: sessionCalendarOf(init.calendars),
     theme: chartTheme(o.scheme),
     // The TV's grid lines (task 8): every chart is made with them, so none paints the web's first.
+    // Without a choice a chart is made with the library's (on); the page puts the web's on each
+    // pane a layout makes before any frame paints it (grid.ts, 0.1.1).
     ...(typeof init.gridLines === 'boolean'
       ? { grid: { vertLines: init.gridLines, horzLines: init.gridLines } }
       : {}),

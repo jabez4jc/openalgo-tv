@@ -16,6 +16,8 @@
 // Task 9b: `pick` names the pane the search was opened for (null: the active one), and the store
 // keeps the page's latest error that named a pane (`paneError`), so a change the pane menu or a
 // pick waits for knows when the page refused it, and the one line that says so (`said`).
+// 0.1.1 (the owner's TV): with no TV choice the grid lines are the web's as the page's ready says
+// them, which each pane a layout makes takes too; before ready nothing is known (`gridLinesOn`).
 import { create } from 'zustand'
 import type {
   Catalog,
@@ -54,7 +56,10 @@ export type GridState = {
   web: WebLayout | null
   /** The layout on screen: the web's, or the one the TV picked over it on this page. */
   tvLayout: TvLayout
-  /** Some pane of this page showed grid lines at ready; null before ready. */
+  /**
+   * The grid lines this page shows, as its ready said them: the TV's choice, else the web's (some
+   * pane shows them), which each pane a layout makes takes too (0.1.1); null before ready.
+   */
   linesShown: boolean | null
   /** The intervals this page was built with (its init): the server's list, or its fallback. */
   intervals: string[]
@@ -124,7 +129,8 @@ export const useGridStore = create<GridStore>()((set) => ({
           catalog: e.info.catalog,
           dropped: e.info.dropped,
           settingsRefused: e.info.settingsRefused ?? [],
-          linesShown: e.info.gridLines ?? null,
+          // a page that does not say shows the library's own lines
+          linesShown: e.info.gridLines ?? true,
         })
       case 'pane':
         return set((s) => ({
@@ -178,9 +184,13 @@ export const useGridStore = create<GridStore>()((set) => ({
 export const homePane = (s: Pick<GridState, 'asked' | 'active'>): string | null =>
   s.asked ?? s.active
 
-/** What the chart tools' Grid lines says: the TV's choice, else what the page shows, else on. */
-export const gridLinesOn = (s: Pick<GridState, 'gridLines' | 'linesShown'>): boolean =>
-  s.gridLines ?? s.linesShown ?? true
+/**
+ * What the chart tools' Grid lines says: the TV's choice, else what the page shows (its ready),
+ * else null: nothing is known yet, and the label claims no state (0.1.1: it said On while the chart
+ * loaded over a web setup with none).
+ */
+export const gridLinesOn = (s: Pick<GridState, 'gridLines' | 'linesShown'>): boolean | null =>
+  s.gridLines ?? s.linesShown
 
 /**
  * The pane the top bar's buttons, the chart tools and a menu from the top bar act on: the home

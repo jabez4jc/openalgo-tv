@@ -1,14 +1,16 @@
 // Each pane's session (task 7b, rulings M2-R8 and M2-R11), read from the calendars native pushes
-// (calendars.ts): whether its market is open now and when that next changes, and whether a live
-// bar lies in a session at all.
+// (calendars.ts): whether its market is open now and when that next changes (its bar countdown
+// follows it), whether an empty tail read should have found candles, and whether its session ran
+// since its history last answered (a failed refresh after the close is a problem only then).
 //
 // The owner's TV, 1 December 2026 before the 09:15 open: the broker's snapshot of NIFTY's last
 // price came with no trade time the page could use, openalgo-charts bucketed it at the clock
 // (openalgo-live.ts `_tickTime`) and opened a candle at 08:25 IST. Every tail refresh after it was
 // anchored on that candle (data-controller.ts `_refreshWindow`, `refreshWindowBars: 5`), so it asked
 // history for 1 December alone, which has no candles before the open, and the library reported
-// each empty answer as a failure (data-controller.ts:317). So: a bar outside any session never
-// reaches a pane's chart, and a pane polls history only while its market is in session.
+// each empty answer as a failure (data-controller.ts:317). The live builder now buckets a tick by
+// its session as OpenAlgo web's /trading does, and has no bucket for one outside it
+// (liveCandles.ts), so no such candle forms, and a pane polls every 30 s while shown, as the web.
 import { marketStatusAt, tryResolveInterval } from 'openalgo-charts'
 import type { SessionCalendars } from './calendars'
 
@@ -49,29 +51,6 @@ export function sessionNow(
 }
 
 /**
- * Whether a live bar opening at `time` (UTC s) lies in a session: any part of its span in the
- * regular session. A day bar opens at midnight and holds the day's session; a pre-open tick's
- * 5-minute bar holds none. An interval without a fixed length (a month, a tick count), an exchange
- * without a calendar, or a calendar that cannot answer keeps every bar.
- */
-export function barInSession(
-  calendars: SessionCalendars | null,
-  req: Instrument & { readonly interval: string },
-  time: number,
-): boolean {
-  const bucketing = tryResolveInterval(req.interval)?.bucketing
-  if (bucketing?.mode !== 'interval') return true
-  const source = calendars?.(req) ?? null
-  if (source?.phaseSpans === undefined) return true
-  try {
-    const spans = source.phaseSpans(time, time + bucketing.seconds)
-    return spans.length === 0 || spans.some((s) => s.phase === 'regular')
-  } catch {
-    return true
-  }
-}
-
-/**
  * Whether a tail read of `req` should have found candles: its window, up to now, holds a session bar
  * that has closed. In the first bar of a session it does not, and a broker whose history holds
  * only closed candles rightly answers with none (fix round 1). A window without both ends, an
@@ -93,6 +72,27 @@ export function completedBarIn(
   try {
     const spans = source.phaseSpans(req.from, last + 1)
     return spans.length === 0 || spans.some((s) => s.phase === 'regular')
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Whether the instrument's regular session ran at any time from `fromSec` to `toSec` (UTC s): a
+ * pane whose history answered after its session closed holds every candle that session made. An
+ * exchange without a calendar, or a calendar that cannot answer, is taken to have run.
+ */
+export function sessionRanBetween(
+  calendars: SessionCalendars | null,
+  inst: Instrument,
+  fromSec: number,
+  toSec: number,
+): boolean {
+  const source = calendars?.(inst) ?? null
+  if (source?.phaseSpans === undefined) return true
+  if (!(toSec > fromSec)) return false
+  try {
+    return source.phaseSpans(fromSec, toSec).some((s) => s.phase === 'regular')
   } catch {
     return true
   }
