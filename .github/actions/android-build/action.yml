@@ -1,5 +1,5 @@
 name: Android TV build
-description: Prebuild the Android TV project, assemble a release APK (the OpenAlgo release key when a keystore is given, else the debug key; design section 12), check what the APK declares and which certificate signed it.
+description: Prebuild the Android TV project, assemble a release APK (the OpenAlgo release key when a keystore is given, else the debug key; design section 12), check what the APK declares and which certificate signed it, and with aab "true" the Google Play App Bundle too.
 inputs:
   abis:
     description: Comma-separated ABIs to build (the owner's TV is 32-bit ARM, so armeabi-v7a is required)
@@ -32,6 +32,10 @@ inputs:
     description: SHA-256 of the release signing certificate (colons or none, any case); with has-keystore "true" the APK must be signed by exactly this certificate
     required: false
     default: ""
+  aab:
+    description: '"true" also builds the Google Play App Bundle in the same Gradle run as the APK (bundleRelease, the same ABIs and key), verifies it (scripts/check-aab.mjs) and uploads it as android-tv-aab'
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
@@ -49,13 +53,15 @@ runs:
         EXPO_TV: "1"
       run: npx expo prebuild --platform android --clean --no-install
 
-    - name: Build release APK
+    - name: Build release APK and AAB
       shell: bash
       working-directory: android
       # plugins/withReleaseSigning.js picks the key: OA_KEYSTORE_PATH set -> the release key, else
       # the debug key. The keystore and its passwords exist only inside this step: they are never
       # written to GITHUB_ENV, so no later step (or third-party action) sees them, and the keystore
-      # file is deleted however gradle ends.
+      # file is deleted however gradle ends. With aab "true" the same Gradle run builds the App
+      # Bundle after the APK, signed with the same key: the TV has one build, so the APK and the
+      # AAB are the same app (the phone runs Gradle twice, for its Play-only app config).
       env:
         HAS_KEYSTORE: ${{ inputs.has-keystore }}
         KEYSTORE_BASE64: ${{ inputs.keystore-base64 }}
@@ -63,6 +69,7 @@ runs:
         KEY_ALIAS: ${{ inputs.key-alias }}
         KEY_PASSWORD: ${{ inputs.key-password }}
         ABIS: ${{ inputs.abis }}
+        AAB: ${{ inputs.aab }}
       run: |
         if [ "$HAS_KEYSTORE" = "true" ]; then
           trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
@@ -73,7 +80,9 @@ runs:
           export OA_KEY_PASSWORD="$KEY_PASSWORD"
         fi
         unset KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_PASSWORD
-        ./gradlew assembleRelease -PreactNativeArchitectures="$ABIS" --no-daemon
+        TASKS=(assembleRelease)
+        if [ "$AAB" = "true" ]; then TASKS+=(bundleRelease); fi
+        ./gradlew "${TASKS[@]}" -PreactNativeArchitectures="$ABIS" --no-daemon
 
     - name: Check what the APK declares
       shell: bash
@@ -204,5 +213,83 @@ runs:
       with:
         name: ${{ inputs.artifact }}
         path: dist/*.apk
+        if-no-files-found: error
+        retention-days: 30
+
+    - name: Download bundletool
+      # Reads the AAB as Play does (its manifest, config and split APKs): a release jar, pinned by
+      # version and by the SHA-256 GitHub lists for it (github.com/google/bundletool/releases).
+      if: inputs.aab == 'true'
+      shell: bash
+      env:
+        BUNDLETOOL_VERSION: 1.18.3
+        BUNDLETOOL_SHA256: a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
+      run: |
+        curl -sSfL -o "$RUNNER_TEMP/bundletool.jar" "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar"
+        echo "${BUNDLETOOL_SHA256}  $RUNNER_TEMP/bundletool.jar" | sha256sum -c -
+
+    - name: Verify and rename AAB
+      # scripts/check-aab.mjs: the certificate (jarsigner verifies every entry; one signer, the
+      # expected one), package, versionName and versionCode as the app's config gives them (as the
+      # APK check wants them: app.config.ts, never a run number), targetSdk at Play's floor, what
+      # Play's review of a TV app reads in the manifest (leanback required, touchscreen not, a
+      # LEANBACK_LAUNCHER activity and its banner), the ABIs, and 16 KB page sizes as Google's
+      # page-sizes guide checks them (LOAD and GNU_RELRO of every 64-bit library, the bundle's
+      # PAGE_ALIGNMENT_16K, zipalign -c -P 16 on the split APKs bundletool builds from it).
+      if: inputs.aab == 'true'
+      shell: bash
+      env:
+        KEYSTORE: ${{ inputs.has-keystore }}
+        EXPECT_CERT_SHA256: ${{ inputs.expect-cert-sha256 }}
+        ABIS: ${{ inputs.abis }}
+      run: |
+        VERSIONS=$(npx expo config --json --type public | node --input-type=module -e '
+          import { readFileSync } from "node:fs"
+          import { configVersion } from "./scripts/lib/release.mjs"
+          const { versionName, versionCode } = configVersion(JSON.parse(readFileSync(0, "utf8")))
+          console.log(`${versionName} ${versionCode}`)')
+        VERSION=${VERSIONS% *}
+        CODE=${VERSIONS#* }
+        AAB=android/app/build/outputs/bundle/release/app-release.aab
+        if [ "$KEYSTORE" = "true" ]; then
+          if [ -z "$EXPECT_CERT_SHA256" ]; then
+            echo "::error::expect-cert-sha256 is not set: a release-keystore build must name its certificate"
+            exit 1
+          fi
+          CERT=(--expect-cert "$EXPECT_CERT_SHA256")
+          KEY="release key"
+          NOTE="Signed with the OpenAlgo release key, as the APK is: the bundle to upload to Google Play."
+          NAME="openalgo-tv-${VERSION}-${GITHUB_SHA::7}.aab"
+        else
+          CERT=(--debug-key)
+          KEY="debug key"
+          NOTE="Release keystore secrets not set (a pull request from a fork): signed with the debug key. Google Play would refuse it."
+          NAME="openalgo-tv-${VERSION}-${GITHUB_SHA::7}-debugkey.aab"
+        fi
+        STATUS=0
+        CHECKS=$(node scripts/check-aab.mjs "$AAB" --bundletool "$RUNNER_TEMP/bundletool.jar" \
+          --version "$VERSION" --version-code "$CODE" --abis "$ABIS" "${CERT[@]}" 2>&1) || STATUS=$?
+        printf '%s\n' "$CHECKS"
+        {
+          echo "### Android TV App Bundle ($KEY, Google Play)"
+          echo "$NOTE"
+          echo
+          echo '```'
+          printf '%s\n' "$CHECKS"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+        if [ "$STATUS" -ne 0 ]; then
+          echo "::error::The AAB failed its checks"
+          exit 1
+        fi
+        mkdir -p dist
+        cp "$AAB" "dist/$NAME"
+
+    - name: Upload AAB
+      if: inputs.aab == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: android-tv-aab
+        path: dist/*.aab
         if-no-files-found: error
         retention-days: 30
