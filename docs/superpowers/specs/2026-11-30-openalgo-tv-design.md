@@ -1069,7 +1069,12 @@ requests:
   latest, which only the versions API gives; taking Expo's newer patches is a dependency change with its own check on
   the owner's TV.
 - **Android TV APK:** a release build, signed with the OpenAlgo release key and its certificate checked (section 12;
-  the debug key where the secrets are absent, as on a fork's pull request), uploaded as an artifact.
+  the debug key where the secrets are absent, as on a fork's pull request), uploaded as an artifact. From 0.1.2 the
+  same Gradle run also builds the Google Play App Bundle with the same key, and `scripts/check-aab.mjs` (the phone's,
+  with the TV's checks) checks it before it is uploaded as `android-tv-aab`: the certificate, the package, the version
+  and version code the app's config gives, Play's target SDK floor, what Play's review of a TV app reads in the
+  manifest (leanback required, touchscreen not, a LEANBACK_LAUNCHER activity and its banner), the two ABIs and 16 KB
+  pages on arm64-v8a.
 - **Android TV e2e** (not in CI yet): Maestro flows on an Android TV emulator, driven by D-pad keys, against the
   phone's mock OpenAlgo server; at 1080p, dark and light. The Maestro TV e2e was moved to the release plan (owner,
   2026-12-01: the release is its own plan). 0.1.0's release work (task R1) added release signing, the release check
@@ -1078,16 +1083,27 @@ requests:
 
 ## 12. Release
 
-Each release ships as an APK on this repository's GitHub Releases, like the phone (no store). Application id
-`in.openalgo.tv`. The version is `package.json`'s (`app.config.ts` reads it) and the version code is
-`android.versionCode` in `app.config.ts`, one more for each release: 0.1.0 was version code 1, and the current version,
-0.1.1 (two fixes from the owner's TV, 3 Dec 2026: new panes follow the Grid lines shown, and Down from the top bar
-returns to the active pane; and the candles built and repaired as OpenAlgo web's /trading does, owner, 3 Dec 2026, the
-phone's code as in its 0.4.0, section 6.1), is version code 2, so it installs over 0.1.0 with the TV still signed in. CI's APK check
-wants the package, version and version code the app's config gives (`expo config`), so a release changes them in
-those two files alone (0.1.1's first CI run failed on a check that still named 0.1.0 and version code 1). The notes are
-`docs/releases/v<version>.md`, in the phone's form; 0.1.1's are short (its fixes, the install over 0.1.0, its testing
-and Verify), and the 0.1.0 notes, as tagged, keep the Setup a first install follows.
+Each release ships as an APK on this repository's GitHub Releases, as the phone's do, and from 0.1.2 also on Google
+Play as an Android App Bundle that CI builds in the same Gradle run, from the same commit and with the same key. The
+TV has one build (the phone's Play build differs from its GitHub one), so the APK and the AAB are the same app.
+Application id `in.openalgo.tv`. The version is `package.json`'s (`app.config.ts` reads it) and the version code is
+`android.versionCode` in `app.config.ts`, one more for each release, shared by the APK and the AAB: 0.1.0 was version
+code 1; 0.1.1 (two fixes from the owner's TV, 3 Dec 2026: new panes follow the Grid lines shown, and Down from the top
+bar returns to the active pane; and the candles built and repaired as OpenAlgo web's /trading does, owner, 3 Dec 2026,
+the phone's code as in its 0.4.0, section 6.1) was version code 2; and the current version, 0.1.2 (0.1.1's app, now
+also on Google Play), is version code 3, so it installs over either with the TV still signed in. CI's APK and AAB
+checks want the package, version and version code the app's config gives (`expo config`), so a release changes them
+in those two files alone (0.1.1's first CI run failed on a check that still named 0.1.0 and version code 1). The notes
+are `docs/releases/v<version>.md`, in the phone's form; 0.1.1's and 0.1.2's are short (what changed, the install over
+the release before, the testing and Verify), and the 0.1.0 notes, as tagged, keep the Setup a first install follows.
+
+**Google Play's signing key.** Play signs what it delivers with its app signing key, and a new app is enrolled with a
+key Google generates unless the owner changes it before the first rollout to open testing or production (Play
+Console, App integrity, Change key: "Use the same key as another app in this developer account", openalgo-mobile's).
+The GitHub APK and the Play install update each other only when that key is the OpenAlgo release key below: the Play
+Console's app signing certificate SHA-256 must be the one below. CI signs the AAB with the release key; whether that
+key is also the upload key or the owner registers a separate upload key is the owner's choice, as for the phone (its
+`docs/play/signing.md`, steps 1 to 3).
 
 **The signing key** (owner, 2026-12-01: "Reuse the phone's key"; Claude had recommended a new TV key). The TV's release
 APK is signed with the OpenAlgo release key that signs openalgo-mobile. The two apps have different application ids,
@@ -1110,6 +1126,10 @@ on `marketcalls/openalgo-tv`: `ANDROID_KEYSTORE_BASE64` (the PKCS12 keystore in 
   `RELEASE_CERT_SHA256`), or the job fails. A release-signed APK is named `openalgo-tv-<version>-<sha7>.apk`, a
   debug-key one `openalgo-tv-<version>-<sha7>-debugkey.apk`. The job summary says which key signed it and prints the
   certificate's SHA-256.
+- The AAB's verify step (`scripts/check-aab.mjs`, with bundletool 1.18.3 pinned by its SHA-256) wants jarsigner to
+  verify every entry, exactly one signer and the same certificate, and prints every check into the job summary, under
+  "Android TV App Bundle (release key, Google Play)". The bundle is named as the APK, with `.aab`, and uploaded as
+  `android-tv-aab`.
 
 **TVs with a debug build.** Release signing came in with commit `1a28834` (2 Dec 2026). A CI APK is release-signed
 only when its commit has `1a28834` in its history and the run has the secrets; every other CI APK, and a fork's pull
@@ -1128,7 +1148,7 @@ from a CI build"). Later releases install over 0.1.0.
 Maestro TV e2e comes later), so 0.1.0 is released on CI's two jobs, Checks and Android TV APK, and the owner's-TV
 checks recorded in sections 5.0, 5.2, 5.4 and 6.3 stand in for the e2e (ruling M3-R6, owner, 2026-12-03: "Release
 without e2e"; section 14). M3-R6 names 0.1.0: 0.1.1 still has no e2e job, so releasing it on CI's two jobs needs the
-owner's OK again.
+owner's OK again, and so does 0.1.2 (0.1.1's app, with no e2e job either).
 
 1. A release-candidate CI run on the branch, every job green, its summary saying "release key".
 2. A pull request into `main`, its CI green; merge it with a merge commit.
@@ -1137,7 +1157,7 @@ owner's OK again.
    `gh run download <run id> -n android-tv-apk -D dist-tv/run-<run id>`, then
    `node scripts/release-check.mjs dist-tv/run-<run id>/openalgo-tv-<version>-<sha7>.apk --version <version>
    --min-version-code <the last release's version code>` (for 0.1.0, `--version 0.1.0 --min-version-code 0`; for 0.1.1,
-   `--version 0.1.1 --min-version-code 1`). It
+   `--version 0.1.1 --min-version-code 1`; for 0.1.2, `--version 0.1.2 --min-version-code 2`). It
    requires the certificate above, the package `in.openalgo.tv`, the version name and a higher version code, and only
    then writes `dist-release/openalgo-tv-<version>.apk` and its `.sha256` in that folder, and prints the APK's SHA-256.
 5. Tag the merge commit, push the tag and publish, from the same folder (the clone's root, which holds
@@ -1156,7 +1176,7 @@ owner's OK again.
    commit the clone lacks, with a gitleaks finding, and with stand-ins for gitleaks and gh that pass.)
 
    ```sh
-   VERSION=0.1.1
+   VERSION=0.1.2
    MERGE=<the merge commit>
    git switch --detach "$MERGE" &&
    SHA=$(cut -d ' ' -f 1 "dist-release/openalgo-tv-$VERSION.apk.sha256") &&
@@ -1175,6 +1195,11 @@ owner's OK again.
    non-zero when the body does not have it. (`tail -n 1` would print an empty line: GitHub keeps the body's final
    newline and gh prints one more. `scripts/release-docs.test.mjs` runs this check on the body step 5 publishes, as gh
    prints it.)
+7. Google Play (from 0.1.2): the same run's App Bundle is the Play upload:
+   `gh run download <run id> -n android-tv-aab -D dist-tv/run-<run id>` gives `openalgo-tv-<version>-<sha7>.aab`,
+   and the run's summary, "Android TV App Bundle (release key, Google Play)", holds its checks, every line `ok`. The
+   owner uploads it in the Play Console. Play refuses a version code it has had before, so each release's bundle is
+   its own (one more version code, as above).
 
 ## 13. Left to the builder
 

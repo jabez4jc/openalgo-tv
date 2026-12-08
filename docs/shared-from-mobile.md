@@ -1153,3 +1153,34 @@ Written for the TV (not a copy):
 
 The phone needs none of the TV-only changes above (it has one chart, no `paneFeeds.ts` and no session gate). Every
 copied file is the phone's; a later change to one of them goes back to the phone first.
+
+## The Google Play App Bundle (0.1.2)
+
+The owner approved releasing the TV on Google Play as 0.1.2: 0.1.1's app, with the Play App Bundle (AAB) CI builds
+next to the APK. The phone's Play build came in openalgo-mobile `55cc834` (feat(release): a Play build (AAB, no GitHub
+update check) next to the GitHub APK); the files below are copied from its `main` at `8d9d58e`, and none of them
+changed there after `55cc834`. The TV has one build, so the phone's Play and GitHub split is not copied: no
+`OPENALGO_DISTRIBUTION`, no `extra.distribution` and no check of the bundle's embedded app config (`appDistribution`,
+`APP_CONFIG_ENTRY`). The TV's version code is fixed in `app.config.ts` (0.1.2 is 3), not the run's `BUILD_NUMBER`, so
+CI checks the AAB's version name and code against the app's config, as the TV's APK check does. The TV's
+`release-check.mjs` still takes an APK only (the phone's also takes an AAB): CI's check of the release-key AAB is the
+Play upload's check (design section 12, step 7).
+
+Whole files:
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `scripts/check-aab.mjs` | `8d9d58e` | `scripts/check-aab.mjs` | The header names the TV's checks (Play's review of a TV app; the version from the app's config; the owner's TV's 32-bit libraries); the code is unchanged. |
+| `scripts/lib/aab.mjs` | `8d9d58e` | `scripts/lib/aab.mjs` | `readBundle` reads no embedded app config (no `appConfig`, no `APP_CONFIG_ENTRY` import); the header names `check-aab.mjs` alone. |
+
+Parts, copied into files the TV already had:
+
+| Mobile path | Mobile commit | TV path | What changed |
+|---|---|---|---|
+| `scripts/lib/release.mjs` (the App Bundle half) | `8d9d58e` | `scripts/lib/release.mjs` | `PLAY_MIN_TARGET_SDK`, `jarSignerSha`, `jarVerified`, `bundleManifest`, `bundleLibAlignment`, `PAGE_16K`, `ABIS_16K`, `elfSegments`, `elf16kProblem`, `checkLines` and `check16k` as the phone's (`bundleManifest`'s attribute reader is the module's `xmlAttr`, which `tvManifest` shares). `checkBundle` has no `appConfig` and no distribution line, and adds four lines from `tvManifest` (new): `android.software.leanback` required (Android's default when `android:required` is left out), `android.hardware.touchscreen` declared not required, an activity or alias whose MAIN intent filter has the LEANBACK_LAUNCHER category, and a banner on that activity or the application. Not copied: `APP_CONFIG_ENTRY`, `appDistribution`, `releaseAabName`. New: `configVersion` (the app config's package, version and version code, which `configBadgingLine` now uses and the AAB's verify step reads). |
+| `scripts/release.test.mjs` (the App Bundle cases) | `8d9d58e` | `scripts/release.test.mjs` | The phone's `zip`, keytool and jarsigner captures, bundle config captures, ELF fixtures, `fakeJdk`, `fakeZipalignSdk`, and the `jarSignerSha`, `jarVerified`, `bundleManifest`, `bundleLibAlignment`, `elfSegments`, `elf16kProblem`, `check16k` and `checkBundle` cases, with the TV's manifest (`MANIFEST_012`: bundletool's dump of the AAB CI built for 0.1.2, version code 3, in run 47989968212) and its ABI order. Not copied: the distribution, app config and release-check AAB cases. New: `tvManifest` and the TV lines' failures (leanback off or missing, touchscreen required or missing, no LEANBACK_LAUNCHER, one without MAIN or on a service, no banner; a banner on the activity, an alias and a left-out `android:required` pass), a 64-bit-only bundle failing the ABI check, check-aab's own run, `configVersion`, the verify step reading the version from `expo config` (never a run number), the one Gradle run with `aab` "true", the step order, and the TV's targetSdk (react-native-tvos's 36, which `app.config.ts` does not override) at Play's floor. |
+| `.github/actions/android-build/action.yml` (the `aab` input, the build step's AAB, Download bundletool, Verify and rename AAB, Upload AAB) | `8d9d58e` | `.github/actions/android-build/action.yml` (the TV's own, since `e2191e4`) | The build step is "Build release APK and AAB": one Gradle run builds `assembleRelease` and, with `aab` "true", `bundleRelease` (the phone runs Gradle twice, `OPENALGO_DISTRIBUTION=github` then `play` with `--no-configuration-cache`, for its Play-only config). Download bundletool is unchanged (1.18.3, its SHA-256). The verify step takes the version and version code from `expo config` through `configVersion` (the phone's: `package.json` and `BUILD_NUMBER`), names the bundle `openalgo-tv-<version>-<sha7>.aab` (`-debugkey.aab` without the keystore) and heads its summary "Android TV App Bundle (release key, Google Play)". The artifact is `android-tv-aab` (the phone's `android-aab`). |
+| `.github/workflows/ci.yml` (`aab: "true"`) | `8d9d58e` | `.github/workflows/ci.yml` | In the `android-tv` job; its comment names `android-tv-aab`. |
+
+The phone needs none of the TV's changes: its manifest is a phone's (no leanback, no LEANBACK_LAUNCHER), its version
+code is the run's `BUILD_NUMBER`, and its two builds need its two Gradle runs.
