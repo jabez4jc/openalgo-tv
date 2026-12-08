@@ -8,7 +8,7 @@
 // APK of 57d6a9f. The Google Play App Bundle's (0.1.2) are the phone's (openalgo-mobile 8d9d58e):
 // keytool and jarsigner from JDK 17.0.18 and bundletool 1.18.3 on a bundle bundletool built and
 // jarsigner signed, as AGP signs one, with two more throwaway certificates. The TV's manifest is
-// written in bundletool's form from what config-tv puts in the TV's merged manifest.
+// bundletool's dump of the AAB CI built for 0.1.2.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
@@ -824,23 +824,162 @@ const JARSIGNER_ADDED = JARSIGNER_OK.replace(
 const JARSIGNER_TAMPERED =
   'jarsigner: java.lang.SecurityException: SHA-256 digest error for base/assets/app.config\n'
 
-// bundletool dump manifest --bundle=..., in its form, with what @react-native-tvos/config-tv puts in
-// the TV's merged manifest (the features, LEANBACK_LAUNCHER and @drawable/tv_banner)
+// bundletool 1.18.3's dump manifest --bundle=... (the base module's) of CI's AAB for 0.1.2, version
+// code 3 (run 47989968212, PR #5 at 22bdfe4), as it prints it
 const MANIFEST_012 = `<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:compileSdkVersion="37" android:compileSdkVersionCodename="17" android:versionCode="3" android:versionName="0.1.2" package="in.openalgo.tv" platformBuildVersionCode="37" platformBuildVersionName="17">
+      
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36"/>
-  <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
-  <uses-feature android:name="android.hardware.faketouch" android:required="false"/>
-  <uses-feature android:name="android.software.leanback" android:required="true"/>
+      
   <uses-permission android:name="android.permission.INTERNET"/>
-  <application android:allowBackup="false" android:banner="@drawable/tv_banner" android:icon="@mipmap/ic_launcher" android:label="@string/app_name" android:name="in.openalgo.tv.MainApplication">
-    <activity android:exported="true" android:name="in.openalgo.tv.MainActivity">
+      
+  <uses-permission android:name="android.permission.VIBRATE"/>
+      
+  <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+      
+  <uses-feature android:name="android.hardware.faketouch" android:required="false"/>
+      
+  <uses-feature android:name="android.software.leanback" android:required="true"/>
+      
+  <queries>
+            
+    <intent>
+                  
+      <action android:name="android.intent.action.VIEW"/>
+                  
+      <category android:name="android.intent.category.BROWSABLE"/>
+                  
+      <data android:scheme="https"/>
+              
+    </intent>
+            
+        
+    <intent>
+                  
+      <action android:name="android.intent.action.OPEN_DOCUMENT_TREE"/>
+              
+    </intent>
+            
+    <intent>
+                  
+            
+      <action android:name="android.intent.action.VIEW"/>
+                  
+      <data android:mimeType="*/*"/>
+              
+    </intent>
+            
+    <intent>
+                  
+            
+      <action android:name="android.support.customtabs.action.CustomTabsService"/>
+              
+    </intent>
+        
+  </queries>
+      
+  <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+   
+    
+  <uses-permission android:name="android.permission.USE_FINGERPRINT"/>
+      
+  <permission android:name="in.openalgo.tv.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" android:protectionLevel="0x00000002"/>
+      
+  <uses-permission android:name="in.openalgo.tv.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"/>
+      
+  <uses-permission android:name="com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE"/>
+      
+  <application android:allowBackup="false" android:appComponentFactory="androidx.core.app.CoreComponentFactory" android:banner="@drawable/tv_banner" android:enableOnBackInvokedCallback="false" android:extractNativeLibs="false" android:gwpAsanMode="0" android:icon="@mipmap/ic_launcher" android:label="@string/app_name" android:name="in.openalgo.tv.MainApplication" android:roundIcon="@mipmap/ic_launcher_round" android:supportsRtl="true" android:theme="@style/AppTheme" android:usesCleartextTraffic="true">
+            
+    <meta-data android:name="expo.modules.updates.ENABLED" android:value="false"/>
+            
+    <meta-data android:name="expo.modules.updates.ENABLE_BSDIFF_PATCH_SUPPORT" android:value="true"/>
+            
+    <meta-data android:name="expo.modules.updates.EXPO_UPDATES_CHECK_ON_LAUNCH" android:value="ALWAYS"/>
+            
+    <meta-data android:name="expo.modules.updates.EXPO_UPDATES_LAUNCH_WAIT_MS" android:value="0"/>
+            
+    <activity android:configChanges="0x80000fb0" android:exported="true" android:launchMode="2" android:name="in.openalgo.tv.MainActivity" android:theme="@style/Theme.App.SplashScreen" android:windowSoftInputMode="0x00000010">
+                  
       <intent-filter>
+                        
         <action android:name="android.intent.action.MAIN"/>
+                        
         <category android:name="android.intent.category.LAUNCHER"/>
+                        
         <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+                    
       </intent-filter>
+                  
+      <intent-filter>
+                        
+        <action android:name="android.intent.action.VIEW"/>
+                        
+        <category android:name="android.intent.category.DEFAULT"/>
+                        
+        <category android:name="android.intent.category.BROWSABLE"/>
+                        
+        <data android:scheme="openalgo-tv"/>
+                    
+      </intent-filter>
+              
     </activity>
+            
+    <meta-data android:name="org.unimodules.core.AppLoader#react-native-headless" android:value="expo.modules.adapters.react.apploader.RNHeadlessAppLoader"/>
+            
+    <meta-data android:name="com.facebook.soloader.enabled" android:value="true"/>
+            
+    <provider android:authorities="in.openalgo.tv.FileSystemFileProvider" android:exported="false" android:grantUriPermissions="true" android:name="expo.modules.filesystem.FileSystemFileProvider">
+                  
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_system_provider_paths"/>
+              
+    </provider>
+            
+    <activity android:exported="false" android:launchMode="1" android:name="expo.modules.webbrowser.BrowserProxyActivity" android:taskAffinity=".webContainer" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+            
+    <uses-library android:name="androidx.window.extensions" android:required="false"/>
+            
+    <uses-library android:name="androidx.window.sidecar" android:required="false"/>
+            
+    <provider android:authorities="in.openalgo.tv.androidx-startup" android:exported="false" android:name="androidx.startup.InitializationProvider">
+                  
+      <meta-data android:name="androidx.emoji2.text.EmojiCompatInitializer" android:value="androidx.startup"/>
+                  
+      <meta-data android:name="androidx.lifecycle.ProcessLifecycleInitializer" android:value="androidx.startup"/>
+                  
+      <meta-data android:name="androidx.profileinstaller.ProfileInstallerInitializer" android:value="androidx.startup"/>
+              
+    </provider>
+            
+    <receiver android:directBootAware="false" android:enabled="true" android:exported="true" android:name="androidx.profileinstaller.ProfileInstallReceiver" android:permission="android.permission.DUMP">
+                  
+      <intent-filter>
+                        
+        <action android:name="androidx.profileinstaller.action.INSTALL_PROFILE"/>
+                    
+      </intent-filter>
+                  
+      <intent-filter>
+                        
+        <action android:name="androidx.profileinstaller.action.SKIP_FILE"/>
+                    
+      </intent-filter>
+                  
+      <intent-filter>
+                        
+        <action android:name="androidx.profileinstaller.action.SAVE_PROFILE"/>
+                    
+      </intent-filter>
+                  
+      <intent-filter>
+                        
+        <action android:name="androidx.profileinstaller.action.BENCHMARK_OPERATION"/>
+                    
+      </intent-filter>
+              
+    </receiver>
+        
   </application>
+  
 </manifest>
 `
 // bundletool dump config --bundle=..., with 16 KB, 4 KB and no native library alignment
@@ -1023,8 +1162,8 @@ const TV = {
   ),
   noBanner: MANIFEST_012.replace(BANNER, ''),
   bannerOnActivity: MANIFEST_012.replace(BANNER, '').replace(
-    '<activity android:exported="true"',
-    `<activity${BANNER} android:exported="true"`,
+    ' android:name="in.openalgo.tv.MainActivity"',
+    `${BANNER} android:name="in.openalgo.tv.MainActivity"`,
   ),
   alias: MANIFEST_012.replace(LEANBACK_LAUNCHER_LINE, '').replace(
     '  </application>',
@@ -1033,6 +1172,8 @@ const TV = {
 }
 
 test("tvManifest reads what Play's TV review reads: the features, the TV launcher and its banner", () => {
+  // each variant is the capture with its one change made
+  for (const [name, manifest] of Object.entries(TV)) assert.notEqual(manifest, MANIFEST_012, name)
   assert.deepEqual(tvManifest(MANIFEST_012), {
     leanback: true,
     touchscreen: false,
