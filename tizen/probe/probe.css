@@ -1,0 +1,38 @@
+body {
+  margin: 0;
+  padding: 27px 48px;
+  background: #000;
+  color: #eee;
+  font: 22px / 1.3 sans-serif;
+}
+h1 {
+  margin: 0 0 4px;
+  font-size: 30px;
+}
+.hint {
+  margin: 4px 0;
+  color: #aaa;
+}
+ol {
+  margin: 8px 0;
+  padding-left: 36px;
+  columns: 2;
+  column-gap: 48px;
+}
+li {
+  break-inside: avoid;
+  margin-bottom: 6px;
+}
+.ok b {
+  color: #26a69a;
+}
+.fail b {
+  color: #ef5350;
+}
+.note b {
+  color: #ffca28;
+}
+.detail {
+  color: #bbb;
+  word-break: break-all;
+}

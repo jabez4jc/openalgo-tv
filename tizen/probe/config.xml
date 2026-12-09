@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- OpenAlgo TV's Tizen probe (docs/superpowers/specs/2026-12-09-tizen-design.md, section 5).
+     required_version is low on purpose: the probe should open on any Samsung so it can say why the
+     app would not. The Key Manager needs no privilege since Tizen 3.0, and must not declare one. -->
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
+  id="https://github.com/marketcalls/openalgo-tv/probe" version="0.1.0" viewmodes="maximized">
+  <tizen:application id="OATvProbe1.Probe" package="OATvProbe1" required_version="3.0"/>
+  <tizen:profile name="tv-samsung"/>
+  <content src="index.html"/>
+  <icon src="icon.png"/>
+  <name>OpenAlgoTVProbe</name>
+  <access origin="*" subdomains="true"/>
+  <!-- file: beside 'self': an app's pages are file: URLs, which 'self' has not always matched -->
+  <!-- script-src also allows the srcdoc frame's inline script by its hash (scripts/tizen-probe.mjs) -->
+  <tizen:content-security-policy>default-src 'self' file:; script-src 'self' file: {{FRAME_HASH}}; connect-src * ws: wss:; img-src 'self' file: data:</tizen:content-security-policy>
+  <tizen:privilege name="http://tizen.org/privilege/internet"/>
+  <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+  <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable"
+    encryption="disable" install-location="auto" hwkey-event="enable"/>
+</widget>
