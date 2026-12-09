@@ -11,7 +11,9 @@
     "test:scripts": "node --test --test-reporter=spec --test-force-exit \"scripts/**/*.test.mjs\"",
     "boundaries": "depcruise src --config .dependency-cruiser.cjs",
     "export": "EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH=1 EXPO_UNSTABLE_TREE_SHAKING=1 node scripts/export.mjs",
-    "bundles": "node scripts/check-bundles.mjs dist-export"
+    "bundles": "node scripts/check-bundles.mjs dist-export",
+    "export:web": "node scripts/export-web.mjs",
+    "tizen": "node scripts/tizen.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.17",
