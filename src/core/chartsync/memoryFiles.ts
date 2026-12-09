@@ -7,9 +7,12 @@ export type MemoryFiles = ChartSyncFiles & {
   readonly data: Map<string, string>
 }
 
+/** A file's key in `data`: its root and its path, as `<root>/<path>`. */
+export const fileKey = (root: FileRoot, path: string) => `${root}/${path.replace(/^\/+|\/+$/g, '')}`
+
 export function memoryChartSyncFiles(sha256: (text: string) => Promise<string>): MemoryFiles {
   const data = new Map<string, string>()
-  const at = (root: FileRoot, path: string) => `${root}/${path.replace(/^\/+|\/+$/g, '')}`
+  const at = fileKey
   return {
     data,
     async read(root, path) {
