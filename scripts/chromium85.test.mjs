@@ -50,6 +50,22 @@ test('AbortSignal.throwIfAborted and canvas roundRect are problems until polyfil
   assert.deepEqual(problems(code, new Set(['throwIfAborted', 'roundRect'])), [])
 })
 
+// The grid page's root was { position: 'fixed', inset: 0 } (M70B, second install): Chromium 85 has
+// no inset (Chrome 87), so the root shrank to its content and every pane was a strip.
+test('a style object placed with inset is a problem; a table that only names inset is not', () => {
+  assert.deepEqual(
+    problems("const ROOT = { position: 'fixed', inset: 0, overflow: 'hidden' }", new Set()).map(
+      (p) => p.split(':')[0],
+    ),
+    ['{ position, inset }'],
+  )
+  assert.deepEqual(problems('const order = { display: 2, flex: 2, inset: 2 }', new Set()), [])
+  assert.deepEqual(
+    problems("const ROOT = { position: 'fixed', top: 0, right: 0, bottom: 0, left: 0 }", new Set()),
+    [],
+  )
+})
+
 test("the polyfills are read from the app's polyfill file", () => {
   const names = polyfilled(
     readFileSync(new URL('../src/tv-web/polyfills.ts', import.meta.url), 'utf8'),

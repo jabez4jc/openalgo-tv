@@ -19,10 +19,15 @@ import { type GridPage, messageOf, openGridPage } from './grid'
 import { DOM_BUNDLE } from './marker'
 import { LINE_FIT_CSS } from './statusFit'
 
-// The grid fills the WebView; the remote, not a pointer, drives it, through native.
+// The grid fills the WebView; the remote, not a pointer, drives it, through native. The four sides
+// and not `inset`, which Tizen 6.5's Chromium 85 lacks (Chrome 87): there the root shrank to its
+// content and every pane was a strip (M70B, 9 Dec; scripts/chromium85.mjs fails on it).
 const ROOT_STYLE: CSSProperties = {
   position: 'fixed',
-  inset: 0,
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
   overflow: 'hidden',
   touchAction: 'none',
   userSelect: 'none',

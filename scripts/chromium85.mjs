@@ -70,6 +70,14 @@ export function problems(code, filled) {
         if (/[dv]/.test(n.flags))
           note(`/re/${n.flags}`, 'the d and v flags are Chromium 90 and 112')
         break
+      case 'ObjectExpression': {
+        // A React style object: Chromium 85 has no inset (Chrome 87), and drops it without a word.
+        const keys = new Set(n.properties.map((p) => p.key?.name ?? p.key?.value))
+        if (keys.has('position') && keys.has('inset')) {
+          note('{ position, inset }', 'CSS inset is Chromium 87: write top, right, bottom and left')
+        }
+        break
+      }
       case 'MemberExpression':
         if (!n.computed && n.property.type === 'Identifier') {
           const name = n.property.name
