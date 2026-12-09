@@ -64,12 +64,11 @@ OpenAlgo TV is React with a web chart page, so it becomes a `.wgt`.
 - **Device sign-in on.** The server used for the first device (an HTTPS OpenAlgo on the internet) answers discovery
   with `device_sign_in: false, reason: turned_off` (9 Dec 2026). Neither TV app can sign in until it is turned on
   under Admin, Device sign-in.
-- **Cross-origin reads.** A packaged app's requests carry `Origin: file://`. The same server sends no
-  `Access-Control-*` header, on a GET or on a preflight (an `OPTIONS` with `Authorization` requested answers 200 with
-  none). If Tizen's engine enforces CORS for a packaged app with `<access origin="*">`, every read fails. OpenAlgo
-  would then need a change: CORS on the device routes (discovery, device sign-in, chart sync, watchlists, the API
-  the app reads) for the packaged app's origin, released as 2.0.3.9 was (section 8 of the main design). The probe
-  answers this first.
+- **Cross-origin reads: no server change.** A packaged app's requests carry `Origin: file://`, and the same server
+  sends no `Access-Control-*` header, on a GET or on a preflight (an `OPTIONS` with `Authorization` requested
+  answers 200 with none). The probe on the M70B read every reply all the same (section 5's results): Tizen's engine
+  does not apply CORS to a packaged app with `<access origin="*">`. OpenAlgo needs no change. The config keeps
+  that access element.
 - **The live feed** over `wss://<host>/ws` for an HTTPS server, `ws://<host>:8765` on the LAN, as on Android.
 
 ## 5. The probe (milestone T0)
@@ -91,6 +90,30 @@ node scripts/tizen-probe.mjs https://<openalgo-host>
 | Discovery GET, Form POST, Bearer GET (preflight) | section 4: whether the engine lets the app read OpenAlgo's replies, and if not, whether CORS is the reason |
 | WebSocket | the live feed opens from the TV |
 | Registered keys, Last key | the remote's key codes reach the app |
+
+**Results on the M70B** (LS43BM700U, firmware T-NKLBWWC-1740.1, 9 Dec 2026, the contributor's photo of the probe):
+
+- **Engine:** Tizen 6.5, Chromium 85.0.4183.93, `file:` pages, 1920x1080 CSS px at 1x, a JS heap limit of 386 MB.
+  The agent names no Chrome: `(KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36`. Nothing in `src/` reads
+  the agent, and openalgo-charts reads it only to tell a Mac's modifier keys. ResizeObserver, AbortController,
+  TextEncoder, WebSocket, `Promise.allSettled`, localStorage, IndexedDB, WebGL, `crypto.subtle` and the IST time
+  zone are there. `Array.prototype.at`, `structuredClone`, `Object.hasOwn` and `AbortSignal.timeout` are missing, as
+  D1 expected.
+- **D4 holds:** the sandboxed frame with its script inline ran, could not reach the app's document or storage, and
+  posted from origin `null`; the frame loaded from a file got no script, as in desktop Chrome.
+- **Section 4 holds:** discovery's GET read 200, a form POST read 404 (the probe's first build guessed the token
+  path wrong; the reply was read all the same), and a GET with a random bearer, which needs a preflight, read the
+  server's 401 (`invalid_token`, "Device sign-in is turned off on this server"). The live feed opened over
+  `wss://<host>/ws`.
+- **Keys:** MediaPlayPause, MediaPlay, MediaPause, ChannelUp, ChannelDown and Info registered, and the remote's keys
+  reached the page.
+- **Key Manager, not yet:** saveData failed with "Provided alias already exists". The probe passed bare strings to
+  getData and removeData, which take a `KeyManagerAlias` dictionary (`{ name }` for the app's own data), so an
+  earlier run's value was never removed, and saveData never overwrites a name. D2's store therefore removes
+  `{ name }` (a NotFoundError is fine) before each save. The fixed probe runs again to confirm it.
+- **Memory, to measure in T2:** the 386 MB heap limit is the JavaScript heap alone. Android's 4-pane figure (280 to
+  409 MB) is the whole process, renderer and graphics included, so the two cannot be compared; the T2 check
+  measures the chart on the M70B.
 
 ## 6. Milestones
 
