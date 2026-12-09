@@ -18,6 +18,7 @@ import {
   createTvDesk,
   type DeskEntry,
   deleteTvDesk,
+  deskWithoutExpired,
   readTvDesk,
   SYNC_NOW_WAIT_MS,
   saveTvDesk,
@@ -174,6 +175,48 @@ describe('on the TV (the profile storage)', () => {
     const unkept = expectLog('warn', /\[chart\] the TV's chart could not be kept/)
     expect(await saveTvDesk(storage, SIGN_IN, ENTRY)).toBe(false)
     expect(unkept).toHaveLength(1)
+  })
+})
+
+describe('an expired future the desk keeps (owner, 10 Dec: "swap expired futures for the index")', () => {
+  const future = (id: string, symbol: string) => ({
+    id,
+    symbol,
+    exchange: 'NFO',
+    interval: '5m',
+    variant: { session: 'regular' },
+    chart: { version: 1, drawings: { drawings: [{ id: 'd1' }] } },
+  })
+  const desk: DeskEntry = {
+    base: BASE,
+    workspace: { ...WORKSPACE, panes: [future('p0', 'NIFTY27OCT26FUT'), ...WORKSPACE.panes] },
+    layout: '2h',
+    hidden: [future('p2', 'BANKNIFTY29DEC26FUT'), future('p3', 'BANKNIFTY24NOV26FUT')],
+  }
+  const DEC_10 = Date.UTC(2026, 11, 10, 3, 30) // 09:00 IST
+
+  test('shows the index in its place, with neither the variant nor the drawings of the future', () => {
+    const out = deskWithoutExpired(desk, DEC_10)
+    expect(out.workspace.panes).toEqual([
+      { id: 'p0', symbol: 'NIFTY', exchange: 'NSE_INDEX', interval: '5m', chart: { version: 1 } },
+      ...WORKSPACE.panes,
+    ])
+    // the panes kept off screen too: December's future has not expired, November's has
+    expect(out.hidden).toEqual([
+      future('p2', 'BANKNIFTY29DEC26FUT'),
+      {
+        id: 'p3',
+        symbol: 'BANKNIFTY',
+        exchange: 'NSE_INDEX',
+        interval: '5m',
+        chart: { version: 1 },
+      },
+    ])
+    expect(out).toMatchObject({ base: BASE, layout: '2h' })
+  })
+
+  test('a desk with nothing expired is the same desk', () => {
+    expect(deskWithoutExpired(ENTRY, DEC_10)).toEqual(ENTRY)
   })
 })
 

@@ -87,6 +87,7 @@ import {
   createTvDesk,
   type DeskEntry,
   deleteTvDesk,
+  deskWithoutExpired,
   readTvDesk,
   saveTvDesk,
   settleDeskReset,
@@ -382,7 +383,8 @@ export function useGridPage(): GridPage {
     const kept = asEntry(memDesk.current.take(p.epoch))
     void (kept !== null ? Promise.resolve(kept) : readTvDesk(s.storage, signInRef.current))
       .then((desk) => {
-        p.desk = desk
+        // a future the TV kept that has expired since shows as its index, as the web's does
+        p.desk = desk === null ? null : deskWithoutExpired(desk)
         if (desk !== null && keeps(p)) sync?.markTvChange(desk.base)
         arrived()
         return sync ? sync.prepareGrid() : null

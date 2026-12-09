@@ -50,3 +50,13 @@ export function derivativeOf(
     contract: strike === undefined ? `FUT ${expiry}` : `${strike} ${side} ${expiry}`,
   }
 }
+
+/**
+ * A future's underlying and its expiry as the symbol writes it (`NIFTY29DEC26FUT`: `NIFTY`,
+ * `29DEC26`); null for an option or any other symbol.
+ */
+export function futureOf(symbol: string): { underlying: string; expiry: string } | null {
+  const m = DERIVATIVE.exec(symbol)
+  if (m === null || m[5] !== undefined) return null
+  return { underlying: m[1] as string, expiry: `${m[2]}${m[3]}${m[4]}` }
+}

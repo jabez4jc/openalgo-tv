@@ -38,6 +38,7 @@ import {
   TV_DESK_NAME,
 } from '~/core/chartsync/contract'
 import { deskEnded, deskInOrder } from '~/core/chartsync/desk'
+import { withoutExpired } from '~/core/chartsync/projectGrid'
 import type { ProfileStorage } from '~/core/config/storage'
 import { log } from '~/core/log/logger'
 import { type JSONValue, MAX_GRID_PANES, MAX_SNAPSHOT_CHARS } from '~/dom/bridge/protocol'
@@ -74,6 +75,25 @@ const EntrySchema = z.object({
 const keptOf = (e: Pick<DeskEntry, 'workspace' | 'hidden'>) =>
   e.hidden === undefined ? { workspace: e.workspace } : { workspace: e.workspace, hidden: e.hidden }
 const DeskSchema = EntrySchema.extend({ v: z.literal(1), signIn: z.number() })
+
+/**
+ * The desk with each pane on an expired future, shown or kept off screen, on what the TV shows in
+ * its place (`withoutExpired`, owner 10 Dec 2026): a future kept on the TV expires there too.
+ */
+export function deskWithoutExpired(desk: DeskEntry, now: number = Date.now()): DeskEntry {
+  type Pane = { [k: string]: JSONValue }
+  const isPane = (v: JSONValue): v is Pane =>
+    v !== null && typeof v === 'object' && !Array.isArray(v)
+  const swap = (pane: Pane) => withoutExpired(pane, now)
+  const { panes } = desk.workspace
+  return {
+    ...desk,
+    workspace: Array.isArray(panes)
+      ? { ...desk.workspace, panes: panes.map((p) => (isPane(p) ? swap(p) : p)) }
+      : desk.workspace,
+    ...(desk.hidden === undefined ? {} : { hidden: desk.hidden.map(swap) }),
+  }
+}
 
 /** A kept entry as the page reads it; null for anything else. */
 export function asEntry(x: unknown): DeskEntry | null {

@@ -1184,3 +1184,15 @@ Parts, copied into files the TV already had:
 
 The phone needs none of the TV's changes: its manifest is a phone's (no leanback, no LEANBACK_LAUNCHER), its version
 code is the run's `BUILD_NUMBER`, and its two builds need its two Gradle runs.
+
+## Expired futures show as their index (nothing copied)
+
+Owner, 10 Dec 2026: "swap expired futures for the index automatically". Nothing was copied from the phone, and no
+copied part changed. Written for the TV (not a copy): `futureOf` in `src/market/instruments/derivative.ts` (a
+future's underlying and expiry, by the same symbol pattern as `derivativeOf`); `spotOfExpiredFuture` in
+`src/market/options/target.ts`, beside that file's copied `INDEX_OPTION_UNDERLYINGS` and `listed`, which are
+unchanged; `withoutExpired` in `src/core/chartsync/projectGrid.ts` (the grid projection is the TV's own; the copied
+`instrumentKey` and `widgetInstrumentKey` are unchanged); and `deskWithoutExpired` in
+`src/features/chart/tvDesk.ts`, applied where a page takes its desk (`useGridPage.ts`). The phone shows the web
+layout's first chart through its own `project.ts`, not checked here for expired futures; whether it wants the same
+rule is the owner's call.

@@ -4317,6 +4317,33 @@ describe('app opens, Sync now and a lost renderer: the TV keeps its changes (tas
     expect(chartSync.tvBases.at(-1)).toEqual(fakeBase(7))
   })
 
+  test('an expired future the TV kept is shown as its index when the app opens again (owner, 10 Dec)', async () => {
+    const FUT = { id: 'p0', symbol: 'NIFTY27OCT22FUT', exchange: 'NFO', interval: '15m' }
+    chartSync = fakeChartSync({ epoch: 1 })
+    chartSync.answer = fakePrepared(GRID, 1)
+    await setup()
+    await open()
+    await load()
+    await ready()
+    await event({ name: 'pane', pane: { ...PANE, ...FUT } })
+    await event({ name: 'snapshot', workspace: { ...SNAP, panes: [FUT] } })
+    await settle()
+    // kept as the page sent it: the TV's desk is the TV's own record
+    expect((await deskOf())?.workspace).toEqual({ ...SNAP, panes: [FUT] })
+
+    await reopen(fakeChartSync({ epoch: 1 }))
+    if (!chartSync) throw new Error('chart sync')
+    chartSync.answer = fakePrepared(GRID, 1)
+    await settle()
+    await load()
+    expect(inits()).toEqual([
+      expect.objectContaining({
+        source: 'tv',
+        workspace: { ...SNAP, panes: [{ ...FUT, symbol: 'NIFTY', exchange: 'NSE_INDEX' }] },
+      }),
+    ])
+  })
+
   test("a lost renderer reloads with source tv and the last snapshot; a second loss within 60 s shows 'The chart was closed to free memory.' and Reload", async () => {
     await changedOnTheTv()
     // the TV's storage is failing: the page made again in this epoch still has the snapshot

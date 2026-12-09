@@ -217,6 +217,45 @@ describe('a web layout larger than the cap (Review Focus 1)', () => {
   })
 })
 
+describe('an expired future on the web (owner, 10 Dec: "swap expired futures for the index")', () => {
+  const FUT = 'NFO:NIFTY27OCT26FUT'
+  /** The shared example with p0 on NIFTY's October future, which has drawings of its own. */
+  function withFuture(): ChartSetup {
+    const d = clone(SHARED) as unknown as Obj & { workspace: { panes: Obj[] }; drawings: Obj }
+    Object.assign(d.workspace.panes[0] as Obj, {
+      exchange: 'NFO',
+      symbol: 'NIFTY27OCT26FUT',
+      variant: { session: 'regular' },
+    })
+    const p0 = (d.drawings.grid as Obj).p0 as Obj
+    p0[FUT] = { ...(p0['NSE_INDEX:NIFTY'] as Obj) }
+    return parse(d)
+  }
+  const AFTER = Date.UTC(2026, 11, 10, 3, 30) // 10 Dec 2026, 09:00 IST
+  const BEFORE = Date.UTC(2026, 9, 1, 3, 30) // 1 Oct 2026
+
+  test('once expired, the pane shows the index, with the index’s drawings and its default data', () => {
+    const p = projectGrid(withFuture(), 4, AFTER)
+    const pane = paneOf(p, 'p0')
+    expect(pane).toMatchObject({ exchange: 'NSE_INDEX', symbol: 'NIFTY' })
+    expect(pane).not.toHaveProperty('variant')
+    expect(pane.chart.drawings).toEqual(paneOf(projectGrid(parse(SHARED), 4), 'p0').chart.drawings)
+    // the future's own drawings stay with the future, beside the pane, as any other instrument's
+    expect(p.drawings.p0?.map((x) => `${x.exchange}:${x.symbol}`)).toContain(FUT)
+    // the other pane is the web's
+    expect(paneOf(p, 'p1')).toMatchObject({ exchange: 'NSE', symbol: 'INFY' })
+  })
+
+  test('before it expires, the pane is the web’s future', () => {
+    const pane = paneOf(projectGrid(withFuture(), 4, BEFORE), 'p0')
+    expect(pane).toMatchObject({
+      exchange: 'NFO',
+      symbol: 'NIFTY27OCT26FUT',
+      variant: { session: 'regular' },
+    })
+  })
+})
+
 test('revision 0 gives workspace: null', () => {
   expect(projectGrid(parse(EMPTY), 4)).toEqual({
     workspace: null,

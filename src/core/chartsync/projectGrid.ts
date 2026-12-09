@@ -13,7 +13,11 @@
 // - Each pane's drawings for its own instrument go into its `chart.drawings`: the on-screen
 //   context's entry, else `grid`'s. Its other instruments' documents go beside it.
 // - The web's theme (`widget.theme`), comparisons and alerts stay on the web.
+// - An NFO or BFO future whose expiry has closed is shown as its index (or NSE stock), as
+//   `spotOfExpiredFuture` names it, with that instrument's drawings and its data's default
+//   variant; the future's drawings stay beside the pane (owner, 10 Dec 2026).
 import type { JSONValue, PaneDrawings } from '~/dom/bridge/protocol'
+import { spotOfExpiredFuture } from '~/market/options/target'
 import type { GridProjection } from './contract'
 import type { ChartSetup, SetupPane } from './schemas'
 
@@ -148,8 +152,28 @@ function favoritesOf(preferences: Obj): string[] {
     : []
 }
 
+/**
+ * A pane on an expired future, on the instrument shown in its place (`spotOfExpiredFuture`), with
+ * its data's default variant and none of the future's drawings in its chart; any other pane, the
+ * web's or the TV's desk's, as it is.
+ */
+export function withoutExpired<P extends Obj>(pane: P, now: number): P {
+  const { exchange, symbol } = pane
+  if (typeof exchange !== 'string' || typeof symbol !== 'string') return pane
+  const spot = spotOfExpiredFuture(exchange, symbol, now)
+  if (spot === null) return pane
+  const { variant: _variant, ...rest } = pane
+  if (!isRecord(pane.chart)) return { ...rest, ...spot } as Obj as P
+  const { drawings: _drawings, ...chart } = pane.chart
+  return { ...rest, ...spot, chart } as Obj as P
+}
+
 /** The web's document on a grid of at most `max` panes (see the head of this file). */
-export function projectGrid(doc: ChartSetup, max: number): GridProjection {
+export function projectGrid(
+  doc: ChartSetup,
+  max: number,
+  now: number = Date.now(),
+): GridProjection {
   const ws = doc.workspace
   const favorites = favoritesOf(doc.preferences)
   const panesOnWeb = ws?.panes.length ?? 0
@@ -173,7 +197,8 @@ export function projectGrid(doc: ChartSetup, max: number): GridProjection {
 
   const settings: GridProjection['settings'] = {}
   const drawings: GridProjection['drawings'] = {}
-  const projected = panes.map((pane) => {
+  const projected = panes.map((webPane) => {
+    const pane = withoutExpired(webPane, now)
     const { own, others } = drawingsOf(doc, pane)
     const flat = settingsOf(pane.settings)
     if (Object.keys(flat).length > 0) settings[pane.id] = flat

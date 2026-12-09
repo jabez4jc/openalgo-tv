@@ -8,8 +8,8 @@
 // ChainTarget and DEFAULT_TARGET (src/features/optionchain/model.ts), word for word. chainTargetOf
 // stands for the phone's optionChainTarget and its model's targetOf; pickerTargets is the TV's.
 import type { WatchItem } from '~/core/watchlists/contract'
-import { derivativeOf } from '~/market/instruments/derivative'
-import { optionsExchangeOf } from './expiry'
+import { derivativeOf, futureOf } from '~/market/instruments/derivative'
+import { expiryInstantMs, optionsExchangeOf } from './expiry'
 
 /** The indices with listed options, by their index exchange. */
 export const INDEX_OPTION_UNDERLYINGS = {
@@ -85,4 +85,31 @@ export function pickerTargets(items: readonly WatchItem[]): ChainTarget[] {
     out.push(t)
   }
   return out
+}
+
+/**
+ * What the TV shows in place of an NFO or BFO future whose expiry day has closed (owner, 10 Dec
+ * 2026: "swap expired futures for the index automatically"): a listed index's future is the index
+ * on its index exchange, an NFO stock future the NSE stock. Null for anything else: a future not
+ * yet expired, an option, a BFO future on no listed index, and MCX and CDS futures, which have no
+ * index to show.
+ */
+export function spotOfExpiredFuture(
+  exchange: string,
+  symbol: string,
+  now: number = Date.now(),
+): { exchange: string; symbol: string } | null {
+  const ex = exchange.toUpperCase()
+  if (ex !== 'NFO' && ex !== 'BFO') return null
+  const future = futureOf(symbol)
+  if (future === null) return null
+  const closes = expiryInstantMs(future.expiry, ex)
+  if (closes === null || now <= closes) return null
+  const { underlying } = future
+  if (ex === 'BFO') {
+    return listed('BSE_INDEX', underlying) ? { exchange: 'BSE_INDEX', symbol: underlying } : null
+  }
+  return listed('NSE_INDEX', underlying)
+    ? { exchange: 'NSE_INDEX', symbol: underlying }
+    : { exchange: 'NSE', symbol: underlying }
 }

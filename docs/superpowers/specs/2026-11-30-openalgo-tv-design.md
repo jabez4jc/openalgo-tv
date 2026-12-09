@@ -989,6 +989,12 @@ told which web setup the TV's changes were made over (`markTvChange(base)`), and
 - **Drawings:** each pane's drawings for its own instrument go into the chart; its other instruments' documents are set
   when that instrument is shown. Drawings are read-only: there is no rail and no pointer.
 - **Removed:** the web's theme and comparisons. The flat chart settings are applied after each web apply.
+- **Expired futures** (owner, 2026-12-10: "swap expired futures for the index automatically"): a pane on an NFO or BFO
+  future whose expiry day has closed (15:30 IST) shows the index in its place, on its index exchange (NIFTY's on
+  `NSE_INDEX`, SENSEX's on `BSE_INDEX`), and an NFO stock future shows the NSE stock. It takes that instrument's
+  drawings and its data's default variant; the future's drawings stay with the future. The same holds for a pane the
+  TV's desk kept, shown or kept off screen, when the app opens. MCX and CDS futures, options and a BFO future on no
+  listed index are left as they are. Nothing is written to the server: the web still names the future.
 
 ## 8. Watchlists (OpenAlgo 2.0.3.9, released 2026-11-30)
 
