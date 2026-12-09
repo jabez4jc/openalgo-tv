@@ -2,6 +2,10 @@
 // this before any other module (metro.config.js), and scripts/chromium85.mjs fails the web export on
 // a call to one with no `fill` here. Each is added only where the engine has none, out of a for-in.
 
+/** The literal the web entry uses, so tree shaking keeps this module (scripts/export-web.mjs checks
+ *  that the export holds it). */
+export const POLYFILLS = 'oa-web:polyfills'
+
 /** Adds `name` to `target` unless it has one. scripts/chromium85.mjs reads these calls. */
 export function fill(target: object, name: string, value: unknown) {
   if (!(name in target)) {

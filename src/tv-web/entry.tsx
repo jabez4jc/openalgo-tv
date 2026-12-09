@@ -5,8 +5,11 @@
 // lives in memory and Back never pops a browser entry. A Back no screen takes goes back a route, as
 // expo-router's own listener does on Android; on the first route it leaves the app. On Tizen the
 // remote's media, channel and Info keys reach the app once registered (Tizen plan T2, task 4).
-import './polyfills'
-import './jitless'
+// jitless and the polyfills by name, never bare: Expo's tree shaking (on in CI) drops a module whose
+// bindings nothing uses, as it once dropped the chart page's prelude (src/dom/web/prelude.ts). The
+// polyfills run before any module all the same (metro.config.js), and jitless before the app's.
+import { JITLESS } from './jitless'
+import { POLYFILLS } from './polyfills'
 import '@expo/metro-runtime'
 import { ExpoRoot, router } from 'expo-router'
 import { ctx } from 'expo-router/_ctx'
@@ -14,6 +17,9 @@ import { renderRootComponent } from 'expo-router/build/renderRootComponent'
 import { Head } from 'expo-router/head'
 import { registerKeys } from './keys'
 import { BackHandler, onUnhandledBack } from './remote'
+
+if (typeof document !== 'undefined')
+  document.documentElement.dataset.oaWeb = `${POLYFILLS}+${JITLESS}`
 
 type Tizen = { tvinputdevice?: { registerKey(name: string): void } }
 registerKeys((globalThis as { tizen?: Tizen }).tizen?.tvinputdevice)

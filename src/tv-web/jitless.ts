@@ -4,3 +4,7 @@
 import { z } from 'zod'
 
 z.config({ jitless: true })
+
+/** The literal the web entry uses, so tree shaking keeps this module (scripts/export-web.mjs checks
+ *  that the export holds it). */
+export const JITLESS = 'oa-web:jitless'

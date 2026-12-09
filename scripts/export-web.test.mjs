@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { expoWebArgs, relativePaths } from './export-web.mjs'
+import { expoWebArgs, missingNeedles, relativePaths, webNeedles } from './export-web.mjs'
 
 test("the page's scripts and links load beside it, not from the disk's root", () => {
   const html =
@@ -81,4 +81,15 @@ test('on web the polyfills run first, before React Native and Expo set up', () =
   const first = config.serializer.getModulesRunBeforeMainModule('/entry.js')
   assert.equal(first[0], join(process.cwd(), 'src', 'tv-web', 'polyfills.ts'))
   assert.ok(first.length > 1)
+})
+
+test("the web entry's literals: the polyfills and zod's jitless, read from their modules", () => {
+  assert.deepEqual(webNeedles(), ['oa-web:polyfills', 'oa-web:jitless'])
+})
+
+test('an export that lost either module fails: tree shaking drops a module no binding uses', () => {
+  const needles = ['oa-web:polyfills', 'oa-web:jitless']
+  assert.deepEqual(missingNeedles(['a "oa-web:polyfills" b', 'c "oa-web:jitless"'], needles), [])
+  assert.deepEqual(missingNeedles(['a "oa-web:polyfills" b'], needles), ['oa-web:jitless'])
+  assert.deepEqual(missingNeedles([], needles), needles)
 })
