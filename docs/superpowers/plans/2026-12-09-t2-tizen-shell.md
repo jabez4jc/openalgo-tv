@@ -100,5 +100,7 @@ the Key Manager. The Android build does not change.
    container queries stay dropped. Owner, 10 Dec: an expired future shows as its index (design 7). The fourth
    install checks full screen in a grid of two and of four, and Back to the grid.
 
+   M70B, 10 Dec, fourth install (`330b8ad3`): full screen works (owner).
+
 Each task: the failing test first, then the code; `npm run lint && npm run typecheck && npm test &&
 npm run test:scripts && npm run boundaries` before each push. The phone needs none of it.
