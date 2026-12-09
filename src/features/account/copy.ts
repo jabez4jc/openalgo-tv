@@ -28,6 +28,9 @@ export const SETTINGS_COPY = {
   openalgo: 'OpenAlgo version',
   app: 'App version',
   theme: 'Theme',
+  /** Tizen only: the layout's size (src/ui/tv/screenSize.web.ts). */
+  screen: 'Screen size',
+  screenSizes: { tv: 'TV', monitor: 'Monitor' },
   unknown: 'Unknown',
   /** The server is being asked for its version, and none was kept (task 11a). */
   checking: 'Checking…',
@@ -61,6 +64,7 @@ export const SETTINGS_COPY = {
 /** Settings' hint line, true for where the focus is (design 5.0 item 2). */
 export const SETTINGS_HINT = {
   theme: 'OK: switch theme · Down: move · Back: return to chart',
+  screen: 'OK: switch screen size, the app restarts · Up/Down: move · Back: return to chart',
   syncNow: 'OK: sync now · Up/Down: move · Back: return to chart',
   syncing: 'Syncing with OpenAlgo web · Up/Down: move · Back: return to chart',
   signOut: 'OK: sign out · Up: move · Back: return to chart',
@@ -72,6 +76,8 @@ export const SETTINGS_HINT = {
    * the TV signed in (final review).
    */
   themeConfirming: 'OK: switch theme · Down: move · Back: stay signed in',
+  screenConfirming:
+    'OK: switch screen size, the app restarts · Up/Down: move · Back: stay signed in',
   syncNowConfirming: 'OK: sync now · Up/Down: move · Back: stay signed in',
   syncingConfirming: 'Syncing with OpenAlgo web · Up/Down: move · Back: stay signed in',
 } as const

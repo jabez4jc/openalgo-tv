@@ -404,7 +404,8 @@ export function WatchlistScreen() {
           : tileHint(focusedRow)
 
   return (
-    <Screen>
+    // laid out by arithmetic for 960 x 540: on Tizen's Monitor size, that design scaled to fill
+    <Screen tvSize>
       <View testID="watchlist-screen" style={styles.column}>
         <View style={styles.tabsRow}>
           <ListTabs

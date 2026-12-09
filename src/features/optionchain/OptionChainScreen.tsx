@@ -673,7 +673,8 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
 
   return (
     <QuoteTickerContext.Provider value={ticker}>
-      <Screen>
+      {/* laid out by arithmetic for 960 x 540: on Tizen's Monitor size, that design scaled to fill */}
+      <Screen tvSize>
         <View testID="oc-screen" style={styles.column}>
           <View testID="oc-header" style={styles.header}>
             <TvButton

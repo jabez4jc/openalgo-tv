@@ -87,6 +87,11 @@ jest.mock('expo-router', () => ({
 }))
 // The grid page's own code runs in the dom project; here the chart's WebView entry renders nothing.
 jest.mock('~/features/chart/entry', () => ({ GridDom: () => null }))
+// Android TV offers no screen size (null); a test sets the Tizen build's choice here.
+const mockScreen: { choice: { size: 'tv' | 'monitor'; switchTo: jest.Mock } | null } = {
+  choice: null,
+}
+jest.mock('~/ui/tv/screenSize', () => ({ useScreenSize: () => mockScreen.choice }))
 /** The chart's DOM host as the screen last gave it its props, so a case can play the page. */
 const mockDomHost: { props: DomHostProps<GridDomProps> | null } = { props: null }
 jest.mock('~/dom/bridge/DomHost', () => {
@@ -570,6 +575,44 @@ describe('Settings', () => {
     expect(usePrefs.getState().theme).toBe('dark')
   })
 
+  test('Android TV offers no screen size: there is no Screen row', async () => {
+    await settings()
+    expect(screen.queryByTestId('settings-screen')).toBeNull()
+  })
+
+  // Tizen: TV lays the app out 960 wide, zoomed 2x; Monitor 1920 wide at 1x (screenSize.web.ts)
+  test('on Tizen the Screen row shows the size, and OK switches it (the app restarts)', async () => {
+    const switchTo = jest.fn()
+    mockScreen.choice = { size: 'tv', switchTo }
+    try {
+      await settings()
+      const row = screen.getByTestId('settings-screen')
+      expect(row).toHaveTextContent('TV')
+      await fireEvent(row, 'focus')
+      expect(screen.getByTestId('settings-hint')).toHaveTextContent(SETTINGS_HINT.screen)
+      expect(SETTINGS_HINT.screen).toBe(
+        'OK: switch screen size, the app restarts · Up/Down: move · Back: return to chart',
+      )
+      await fireEvent.press(row)
+      expect(switchTo).toHaveBeenCalledWith('monitor')
+    } finally {
+      mockScreen.choice = null
+    }
+  })
+
+  test('on Monitor the row says so, and OK switches back to TV', async () => {
+    const switchTo = jest.fn()
+    mockScreen.choice = { size: 'monitor', switchTo }
+    try {
+      await settings()
+      expect(screen.getByTestId('settings-screen')).toHaveTextContent('Monitor')
+      await fireEvent.press(screen.getByTestId('settings-screen'))
+      expect(switchTo).toHaveBeenCalledWith('tv')
+    } finally {
+      mockScreen.choice = null
+    }
+  })
+
   test('the theme row has the one preferred focus; Sign out has not', async () => {
     await settings()
     expect(screen.getByTestId('settings-theme').props.hasTVPreferredFocus).toBe(true)
@@ -651,6 +694,9 @@ describe('Settings', () => {
     )
     await fireEvent(screen.getByTestId('settings-sync-now'), 'focus')
     expect(hint()).toHaveTextContent(SETTINGS_HINT.syncNowConfirming)
+    expect(SETTINGS_HINT.screenConfirming).toBe(
+      'OK: switch screen size, the app restarts · Up/Down: move · Back: stay signed in',
+    )
     expect(SETTINGS_HINT.syncNowConfirming).toBe(
       'OK: sync now · Up/Down: move · Back: stay signed in',
     )

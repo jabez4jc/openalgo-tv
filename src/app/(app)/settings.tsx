@@ -21,6 +21,9 @@
 //   that has each), how many of the web layout's charts show (over the web's layout only, as on the
 //   chart's sync line: a layout the TV picked shows what it shows), and the drawings that stayed on
 //   the web. Only when there is something to say.
+// Screen size (Tizen only; src/ui/tv/screenSize.web.ts): TV lays the app out 960 wide, which the TV
+// zooms 2x; Monitor 1920 wide at 1x, for a monitor at a desk. OK switches it, and the app restarts.
+// Android TV lays out at its own density and shows no such row.
 // Every control is a pill with the app's large ring, and one hint line at the bottom says what the
 // keys do where the focus is (design 5.0). The rows sit in a list that scrolls to the focus.
 import { useRouter } from 'expo-router'
@@ -47,12 +50,13 @@ import { useTheme } from '~/ui/theme'
 import { spacing } from '~/ui/tokens'
 import { Focusable } from '~/ui/tv/Focusable'
 import { Screen } from '~/ui/tv/Screen'
+import { useScreenSize } from '~/ui/tv/screenSize'
 import pkg from '../../../package.json'
 
 const APP_VERSION: string = pkg.version
 
 /** Where the focus is, for the hint line. */
-type Spot = 'theme' | 'syncNow' | 'signOut' | 'cancel' | 'confirm'
+type Spot = 'theme' | 'screen' | 'syncNow' | 'signOut' | 'cancel' | 'confirm'
 
 function Row({ id, label, value }: { id: string; label: string; value: string }) {
   return (
@@ -112,6 +116,7 @@ export default function SettingsRoute() {
   const { profile, markWiped } = useSignedInState()
   const theme = usePrefs((s) => s.theme)
   const setPrefs = usePrefs((s) => s.setPrefs)
+  const screenSize = useScreenSize()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   /** The device's name, once the server could not be told and the tokens are deleted. */
@@ -279,9 +284,11 @@ export default function SettingsRoute() {
         : SETTINGS_HINT.syncing
       : confirming && spot === 'theme'
         ? SETTINGS_HINT.themeConfirming
-        : confirming && spot === 'syncNow'
-          ? SETTINGS_HINT.syncNowConfirming
-          : SETTINGS_HINT[spot]
+        : confirming && spot === 'screen'
+          ? SETTINGS_HINT.screenConfirming
+          : confirming && spot === 'syncNow'
+            ? SETTINGS_HINT.syncNowConfirming
+            : SETTINGS_HINT[spot]
 
   if (unreachable !== null) {
     return (
@@ -328,6 +335,19 @@ export default function SettingsRoute() {
             onPress={() => setPrefs({ theme: theme === 'dark' ? 'light' : 'dark' })}
           />
         </View>
+        {screenSize === null ? null : (
+          <View style={styles.row}>
+            <Text tone="muted" style={styles.label}>
+              {SETTINGS_COPY.screen}
+            </Text>
+            <Pill
+              testID="settings-screen"
+              label={SETTINGS_COPY.screenSizes[screenSize.size]}
+              onFocus={() => setSpot('screen')}
+              onPress={() => screenSize.switchTo(screenSize.size === 'tv' ? 'monitor' : 'tv')}
+            />
+          </View>
+        )}
         {line === null ? null : (
           <View style={[styles.row, styles.top]}>
             <Text tone="muted" style={styles.label}>
