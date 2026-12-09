@@ -4,6 +4,7 @@
 // disk, not a route. The router starts at '/', and history writes are no-ops there, so navigation
 // lives in memory and Back never pops a browser entry. A Back no screen takes goes back a route, as
 // expo-router's own listener does on Android; on the first route it leaves the app.
+import './polyfills'
 import '@expo/metro-runtime'
 import { ExpoRoot, router } from 'expo-router'
 import { ctx } from 'expo-router/_ctx'

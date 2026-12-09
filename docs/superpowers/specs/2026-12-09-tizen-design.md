@@ -125,7 +125,9 @@ node scripts/tizen-probe.mjs https://<openalgo-host>
   focus behaviour the screens rely on (sections 5.0 and 6.2 of the main design); the web export runs every screen in
   a Chromium 85-class browser with the keyboard's arrows, Enter and Escape for Back.
 - **T2, the Tizen shell**: the `.wgt` build (config.xml, CSP with the chart page's hashes, icon), the Key Manager
-  token store, the key map, the screensaver, the chart frame and its bridge; CI builds and checks the `.wgt`;
+  token store, the key map, the screensaver, the chart frame and its bridge (the frame runs the polyfills too:
+  openalgo-charts calls `replaceChildren` and `crypto.randomUUID`, and its `:focus-visible` rules, Chromium 86,
+  are dropped on the M70B, which costs only those outlines); CI builds and checks the `.wgt`;
   the TV check on the M70B, with the main design's walk and a 4-pane memory reading (the M70B's memory limit is
   measured, not assumed).
 - **T3, release**: README install steps for Apps2Samsung, release notes, and the `.wgt` in the release.

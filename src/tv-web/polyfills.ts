@@ -1,0 +1,75 @@
+// What the web bundle calls that Tizen 6.5's Chromium 85 lacks (Tizen plan T1, task 5). Metro runs
+// this before any other module (metro.config.js), and scripts/chromium85.mjs fails the web export on
+// a call to one with no `fill` here. Each is added only where the engine has none, out of a for-in.
+
+/** Adds `name` to `target` unless it has one. scripts/chromium85.mjs reads these calls. */
+export function fill(target: object, name: string, value: unknown) {
+  if (!(name in target)) {
+    Object.defineProperty(target, name, { value, writable: true, configurable: true })
+  }
+}
+
+export const hasOwn = (o: object, key: PropertyKey) =>
+  // biome-ignore lint/suspicious/noPrototypeBuiltins: this is Object.hasOwn, where the engine has none
+  Object.prototype.hasOwnProperty.call(o, key)
+
+export function at(this: ArrayLike<unknown>, index: number) {
+  const n = Math.trunc(index) || 0
+  return this[n < 0 ? this.length + n : n]
+}
+
+type Test = (value: unknown, index: number, array: unknown[]) => unknown
+
+export function findLastIndex(this: unknown[], test: Test, thisArg?: unknown) {
+  for (let i = this.length - 1; i >= 0; i--) if (test.call(thisArg, this[i], i, this)) return i
+  return -1
+}
+
+export function findLast(this: unknown[], test: Test, thisArg?: unknown) {
+  return this[findLastIndex.call(this, test, thisArg)]
+}
+
+export function toSpliced(this: unknown[], ...args: unknown[]) {
+  const copy = Array.prototype.slice.call(this)
+  ;(copy.splice as (...a: unknown[]) => unknown[])(...args)
+  return copy
+}
+
+export function replaceChildren(this: Element, ...nodes: (Node | string)[]) {
+  while (this.lastChild) this.removeChild(this.lastChild)
+  this.append(...nodes)
+}
+
+export function randomUUID() {
+  const b = crypto.getRandomValues(new Uint8Array(16))
+  b[6] = ((b[6] ?? 0) & 0x0f) | 0x40
+  b[8] = ((b[8] ?? 0) & 0x3f) | 0x80
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
+}
+
+export function timeout(ms: number) {
+  const c = new AbortController()
+  setTimeout(() => c.abort(), ms)
+  return c.signal
+}
+
+export function canParse(url: string, base?: string) {
+  try {
+    new URL(url, base)
+    return true
+  } catch {
+    return false
+  }
+}
+
+fill(Object, 'hasOwn', hasOwn)
+fill(Array.prototype, 'at', at)
+fill(String.prototype, 'at', at)
+fill(Array.prototype, 'findLast', findLast)
+fill(Array.prototype, 'findLastIndex', findLastIndex)
+fill(Array.prototype, 'toSpliced', toSpliced)
+if (typeof Element !== 'undefined') fill(Element.prototype, 'replaceChildren', replaceChildren)
+if (typeof crypto !== 'undefined') fill(Object.getPrototypeOf(crypto), 'randomUUID', randomUUID)
+if (typeof AbortSignal !== 'undefined') fill(AbortSignal, 'timeout', timeout)
+fill(URL, 'canParse', canParse)

@@ -45,10 +45,12 @@ the arrow keys, Enter and Back, as on Android TV. The Android build does not cha
    `nextFocus*`, `hasTVPreferredFocus` and `focusable` as the engine reads them. Lost focus (a focused element
    removed) goes to the first focusable on screen, as Android gives it. Check (jest, web environment): the layer's
    keys move focus between rendered elements as the engine says, and Back reaches listeners in order.
-5. **Chromium 85.** Polyfills for what the bundle uses of `Object.hasOwn`, `Array.prototype.at`,
-   `structuredClone` and `AbortSignal.timeout`, loaded first; the bundle's syntax lowered to `chrome85`. Check: a
-   script test parses `dist-web` and fails on syntax Chromium 85 lacks (class static blocks, `#x in`, top-level
-   await) and on a missing API with no polyfill.
+5. **Chromium 85.** Polyfills for what the bundle uses, run before any other module. Found by the scan (9 Dec):
+   `Object.hasOwn`, `at`, `findLast`, `findLastIndex`, `toSpliced`, `replaceChildren`, `crypto.randomUUID`,
+   `AbortSignal.timeout` and `URL.canParse` (the last two behind feature tests; filled anyway); no
+   `structuredClone`. The syntax needs no lowering: Babel's output has nothing newer than Chromium 85. Check:
+   `scripts/chromium85.mjs` fails every web export on syntax Chromium 85 lacks (class static blocks, `#x in`,
+   top-level await, the `d` and `v` RegExp flags) and on a newer API with no polyfill.
 6. **Every screen with the keyboard.** In desktop Chrome from `file:`: sign-in (against the test server), the chart,
    the watchlist, the option chain, search, settings; the main design's walk (5.0) with presses counted. The chart
    page renders inline here; T2 moves it into its sandboxed frame (D4).

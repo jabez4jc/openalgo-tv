@@ -23,4 +23,10 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   return resolve(context, moduleName, platform)
 }
 
+// What Chromium 85 lacks (src/tv-web/polyfills.ts), before React Native's and Expo's setup run. Metro
+// runs only the modules in the bundle's graph: the web entry imports it, Android's bundle has none.
+const POLYFILLS = path.join(appSrc, 'tv-web', 'polyfills.ts')
+const runBefore = config.serializer.getModulesRunBeforeMainModule
+config.serializer.getModulesRunBeforeMainModule = (entry) => [POLYFILLS, ...runBefore(entry)]
+
 module.exports = config

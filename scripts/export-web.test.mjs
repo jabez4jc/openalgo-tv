@@ -75,3 +75,10 @@ test("on web the app's react-native is its TV layer; Android's and the libraries
     assert.ok(source(file, 'web').every((s) => s.includes('react-native-web/dist/')))
   }
 })
+
+test('on web the polyfills run first, before React Native and Expo set up', () => {
+  const config = createRequire(import.meta.url)('../metro.config.js')
+  const first = config.serializer.getModulesRunBeforeMainModule('/entry.js')
+  assert.equal(first[0], join(process.cwd(), 'src', 'tv-web', 'polyfills.ts'))
+  assert.ok(first.length > 1)
+})
