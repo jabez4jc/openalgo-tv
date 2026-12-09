@@ -33,7 +33,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
   },
   plugins: [
-    'expo-router',
+    // One web bundle: Tizen opens the web export from file:, where a route chunk fetched by its
+    // root path would miss (Tizen plan T1, task 1). Android has no async routes either way.
+    ['expo-router', { asyncRoutes: { web: false } }],
     [
       'expo-splash-screen',
       {
