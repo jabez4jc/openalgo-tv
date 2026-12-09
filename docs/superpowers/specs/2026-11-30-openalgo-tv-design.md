@@ -8,6 +8,8 @@ OpenAlgo TV puts a trader's OpenAlgo charts on a television. It is a **charting-
 Android TV boxes, Fire TV), driven by the TV remote. The trader signs in once with a code they approve on OpenAlgo web,
 and the TV shows the same chart layout, indicators, drawings and watchlists they set up on OpenAlgo web `/trading`, with
 live prices. It never places, modifies or cancels an order (owner, 2026-11-30: "it is only a charting app").
+A build for Samsung's Tizen TVs and Smart Monitors, with the same screens and rules, is designed in
+`2026-12-09-tizen-design.md` (in testing on `feat/tizen`; it needs the owner's OK).
 
 Why: a trader wants their markets on the big screen beside the desk, without a PC, and without typing a 64-character API
 key on a remote. Device sign-in (OpenAlgo 2.0.3.7+) was built for exactly this: its server already registers the
