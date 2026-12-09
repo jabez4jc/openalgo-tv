@@ -11,6 +11,13 @@ const moduleNameMapper = { '^~/(.*)$': '<rootDir>/src/$1' }
 // OpenScript with.
 const ESM_PACKAGES = ['openalgo-charts', 'openalgo-script', 'expo/build/dom']
 const transformIgnorePatterns = [`/node_modules/(?!(${ESM_PACKAGES.join('|')})/)`]
+// Built for web, as Expo exports a web page.
+const webTransform = {
+  '\\.[mc]?[jt]sx?$': [
+    'babel-jest',
+    { presets: [expoPreset], caller: { name: 'metro', bundler: 'metro', platform: 'web' } },
+  ],
+}
 
 /** @type {import('jest').Config} */
 module.exports = {
@@ -28,6 +35,8 @@ module.exports = {
         // WebView content, and the contract test that runs the library, run in the "dom" project.
         '<rootDir>/src/dom/(web|chart)/',
         '<rootDir>/test/contract/',
+        // the Tizen web build's TV layer runs in the "tv-web" project
+        '<rootDir>/src/tv-web/',
       ],
     },
     {
@@ -41,19 +50,24 @@ module.exports = {
         '<rootDir>/src/dom/{web,chart}/**/*.test.{ts,tsx}',
         '<rootDir>/test/contract/**/*.test.{ts,tsx}',
       ],
-      transform: {
-        '\\.[mc]?[jt]sx?$': [
-          'babel-jest',
-          {
-            presets: [expoPreset],
-            caller: { name: 'metro', bundler: 'metro', platform: 'web' },
-          },
-        ],
-      },
+      transform: webTransform,
       transformIgnorePatterns,
       moduleNameMapper,
       globals: { __DEV__: false },
       testPathIgnorePatterns: ['/node_modules/'],
+    },
+    {
+      // The Tizen web build's TV layer (Tizen design D3): react-native-web in a browser.
+      displayName: 'tv-web',
+      testEnvironment: 'jsdom',
+      roots: ['<rootDir>/src/tv-web'],
+      transform: webTransform,
+      // react-native-web's browser build is ESM
+      transformIgnorePatterns: [
+        `/node_modules/(?!(${[...ESM_PACKAGES, 'react-native-web'].join('|')})/)`,
+      ],
+      moduleNameMapper,
+      globals: { __DEV__: false },
     },
   ],
 }

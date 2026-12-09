@@ -37,7 +37,8 @@ the arrow keys, Enter and Back, as on Android TV. The Android build does not cha
    `nextFocus*` wins over geometry. A focus guide with destinations is a candidate of its own, and focus that
    enters it goes to its first focusable destination; `autoFocus` goes to the child last focused inside it, else
    its first; `trapFocus*` keeps the focus inside when the guide has no candidate that way.
-4. **The TV layer** (`src/tv-web/index.tsx`): on web, `react-native` resolves to it (metro.config.js), and it
+4. **The TV layer** (`src/tv-web/index.tsx`): on web, the app's `react-native` imports are it (babel.config.js,
+   ahead of babel-preset-expo's react-native-web rewrite, which runs before Metro resolves anything), and it
    re-exports react-native-web with `TVFocusGuideView`, `useTVEventHandler`, `BackHandler` (Back runs the
    listeners last added first; when none takes it, the router goes back, and on the first screen the app exits),
    `findNodeHandle` (an element's id for `nextFocus*`), `requestTVFocus`, and `View` and `Pressable` that keep

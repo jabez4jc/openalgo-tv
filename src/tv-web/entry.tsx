@@ -2,12 +2,14 @@
 // entry-classic here on web, so Android's entry is unchanged. Tizen opens the app from a file: URL,
 // where history may not change the path (a SecurityError) and the path is the package's place on
 // disk, not a route. The router starts at '/', and history writes are no-ops there, so navigation
-// lives in memory and Back never pops a browser entry.
+// lives in memory and Back never pops a browser entry. A Back no screen takes goes back a route, as
+// expo-router's own listener does on Android; on the first route it leaves the app.
 import '@expo/metro-runtime'
-import { ExpoRoot } from 'expo-router'
+import { ExpoRoot, router } from 'expo-router'
 import { ctx } from 'expo-router/_ctx'
 import { renderRootComponent } from 'expo-router/build/renderRootComponent'
 import { Head } from 'expo-router/head'
+import { BackHandler, onUnhandledBack } from './remote'
 
 if (typeof location !== 'undefined' && location.protocol === 'file:') {
   const none = () => {}
@@ -15,6 +17,8 @@ if (typeof location !== 'undefined' && location.protocol === 'file:') {
   history.replaceState = none
   history.go = none
 }
+
+onUnhandledBack(() => (router.canGoBack() ? router.back() : BackHandler.exitApp()))
 
 function App() {
   return (

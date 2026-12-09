@@ -47,3 +47,31 @@ test("on web expo-router's entry is the app's own; Android's is resolved as befo
   config.resolver.resolveRequest(context, 'expo-router/entry-classic', 'android')
   assert.deepEqual(passed, [['expo-router/entry-classic', 'android']])
 })
+
+test("on web the app's react-native is its TV layer; Android's and the libraries' are unchanged", () => {
+  const babel = createRequire(import.meta.url)('@babel/core')
+  const src = join(process.cwd(), 'src')
+  const layer = join(src, 'tv-web', 'index.tsx')
+  const source = (filename, platform) =>
+    babel
+      .transformSync(
+        "import { View, TVFocusGuideView } from 'react-native'\nexport const both = [View, TVFocusGuideView]\nexport { Text } from 'react-native'",
+        {
+          filename,
+          cwd: process.cwd(),
+          caller: { name: 'metro', bundler: 'metro', platform, supportsStaticESM: true },
+        },
+      )
+      .code.match(/from\s*["'][^"']+["']/g)
+      .map((s) => s.replace(/^from\s*["']|["']$/g, ''))
+  const screen = join(src, 'features', 'x.tsx')
+  assert.deepEqual(source(screen, 'web'), [layer, layer])
+  assert.deepEqual(source(screen, 'android'), ['react-native', 'react-native'])
+  // WebView content never takes the layer, nor do libraries
+  for (const file of [
+    join(src, 'dom', 'chart', 'x.tsx'),
+    join(process.cwd(), 'node_modules', 'x', 'x.js'),
+  ]) {
+    assert.ok(source(file, 'web').every((s) => s.includes('react-native-web/dist/')))
+  }
+})
