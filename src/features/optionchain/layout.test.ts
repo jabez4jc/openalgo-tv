@@ -19,6 +19,8 @@ import {
   LADDER_ROW_H,
   MONITOR_FIT,
   STRIKE_COL,
+  TIZEN_TV_FIT,
+  TIZEN_TV_SIDES,
   TV_FIT,
 } from './layout'
 
@@ -170,4 +172,40 @@ test('Monitor size: 20 rows, the Greeks and the prices side by side, within 1824
   expect(f.used.height).toBe(TV_FIT.used.height - TV_FIT.ladder + f.ladder)
   expect(f.used.height).toBeLessThanOrEqual(box.height)
   expect(f.used.height + LADDER_ROW_H + LADDER_ROW_GAP).toBeGreaterThan(box.height)
+})
+
+// Samsung at TV size (contributor, 10 Dec 2026: "the option chain can use the full page width
+// available"): a monitor shows the whole picture, so the chain keeps only TIZEN_TV_SIDES of the safe
+// area at the sides, and every column of a half widens by the same dp until one more would not fit.
+// Android TV keeps the 48 dp safe area and the columns' TV widths (TV_FIT).
+test('Samsung at TV size: the same 7 rows, every column widened to fill 944 dp', () => {
+  expect(TIZEN_TV_SIDES).toBe(spacing.sm)
+  const box = { width: 960 - 2 * TIZEN_TV_SIDES, height: CONTENT.height }
+  expect(box.width).toBe(944)
+  const f = TIZEN_TV_FIT
+  expect(chainFit(box, true)).toEqual(f)
+  expect({ rows: f.rows, strikes: f.strikes, both: f.both }).toEqual({
+    rows: TV_FIT.rows,
+    strikes: TV_FIT.strikes,
+    both: false,
+  })
+  expect(f.cols).toEqual([80, 80, 106, 106])
+  const more = (f.cols[0] as number) - (LADDER_COLS[0] as number)
+  expect(f.cols).toEqual(LADDER_COLS.map((c) => c + more))
+  expect(f.halfInner.width).toBe(
+    f.cols.reduce((a, b) => a + b, 0) + (f.cols.length - 1) * LADDER_COL_GAP,
+  )
+  expect(f.half.width).toBe(f.halfInner.width + 2 * (focus.ringWidth + HALF_PADDING.x))
+  expect(f.inset).toEqual(windowInset(f.half.width, LADDER_ROW_H))
+  expect(f.used.width).toBe(2 * f.half.width + STRIKE_COL + 2 * f.inset.x)
+  expect(f.used.width).toBeLessThanOrEqual(box.width)
+  // one dp more in each column would not fit
+  const wider = f.half.width + f.cols.length
+  expect(2 * wider + STRIKE_COL + 2 * windowInset(wider, LADDER_ROW_H).x).toBeGreaterThan(box.width)
+  expect(f.used.height).toBe(TV_FIT.used.height)
+
+  // without filling, the columns keep their widths at every size
+  expect(TV_FIT.cols).toEqual(LADDER_COLS)
+  expect(MONITOR_FIT.cols).toEqual(colsOf('both'))
+  expect(chainFit(box).cols).toEqual(LADDER_COLS)
 })

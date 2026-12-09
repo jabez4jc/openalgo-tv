@@ -104,7 +104,6 @@ import {
   CHAIN_ROWS,
   CHAIN_TEXT,
   type ChainFit,
-  colsOf,
   HALF_PADDING,
   HEADER,
   LADDER_COL_GAP,
@@ -112,6 +111,8 @@ import {
   LADDER_ROW_H,
   MONITOR_FIT,
   STRIKE_COL,
+  TIZEN_TV_FIT,
+  TIZEN_TV_SIDES,
   TV_FIT,
 } from './layout'
 import {
@@ -222,7 +223,9 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   const [asked, setAsked] = useState<string | null>(null)
   const [view, setView] = useState<LadderView>('price')
   // the chain at the screen's size: Monitor's shows 20 rows and both views, so no view to switch
-  const fit: ChainFit = useScreenSize()?.size === 'monitor' ? MONITOR_FIT : TV_FIT
+  // Android TV has no screen size; Samsung's TV size fills the width (TIZEN_TV_FIT)
+  const size = useScreenSize()?.size
+  const fit: ChainFit = size === 'monitor' ? MONITOR_FIT : size === 'tv' ? TIZEN_TV_FIT : TV_FIT
   const rows = fit.rows
   const shown: LadderShown = fit.both ? 'both' : view
   const [picker, setPicker] = useState(false)
@@ -613,6 +616,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
           item={it}
           optionsExchange={optionsExchange}
           view={shown}
+          cols={fit.cols}
           {...rowAsk}
           onFocus={onLegFocus}
           onView={onLegView}
@@ -620,7 +624,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
         />
       )
     },
-    [items, legAsk, legAskOpen, optionsExchange, shown, onLegFocus, onLegView, onLegPress],
+    [items, legAsk, legAskOpen, optionsExchange, shown, fit, onLegFocus, onLegView, onLegPress],
   )
   // the same array while the view stays, so Android is sent the destination only when it changes;
   // an empty one (never undefined, which would leave Android's as it was) while the anchor's half
@@ -675,7 +679,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
 
   return (
     <QuoteTickerContext.Provider value={ticker}>
-      <Screen>
+      <Screen sides={size === 'tv' ? TIZEN_TV_SIDES : undefined}>
         <View testID="oc-screen" style={styles.column}>
           <View testID="oc-header" style={[styles.header, { paddingHorizontal: fit.inset.x }]}>
             <TvButton
@@ -854,7 +858,7 @@ function SpotWords({ ltp, prev }: { ltp: number | undefined; prev: number | unde
 /** The columns' names over the ladder, in its columns' places. */
 function ColumnHead({ shown, fit }: { shown: LadderShown; fit: ChainFit }) {
   const words = LADDER_HEAD[shown]
-  const outerToInner = colsOf(shown)
+  const outerToInner = fit.cols
   const innerToOuter = [...outerToInner].reverse()
   const cell = (w: string, width: number, align: 'right' | 'left' | 'center') => (
     <Text

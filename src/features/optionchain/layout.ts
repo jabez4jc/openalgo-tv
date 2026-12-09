@@ -15,6 +15,9 @@
 //   rows), and a half shows the Greeks and the prices side by side (eight columns), so there is no
 //   view to switch. `chainFit` works out both from the content box: TV_FIT and MONITOR_FIT, with
 //   the strikes either side of the ATM each asks the server for, as many as its rows hold.
+// - Samsung at TV size (contributor, 10 Dec 2026: "the option chain can use the full page width
+//   available") keeps TIZEN_TV_SIDES of the side safe area, and every column of a half widens by
+//   the same dp until one more would not fit (TIZEN_TV_FIT). Android TV keeps TV_FIT.
 import { densePill, focus, spacing, type } from '~/ui/tokens'
 import { type Box, CONTENT, lineOf } from '~/ui/tv/box'
 import { windowInset } from '~/ui/tv/WindowedRows'
@@ -92,6 +95,8 @@ export type ChainFit = {
   strikes: number
   /** The Greeks and the prices side by side; else one view at a time. */
   both: boolean
+  /** A half's columns, outer to inner, in dp: `colsOf` the view, widened when the chain fills. */
+  cols: readonly number[]
   half: Box
   halfInner: Box
   /** The ladder window's inset: what a focused half grows by on each side. */
@@ -108,11 +113,15 @@ const ladderWidth = (half: Box) =>
 
 /**
  * The chain in `content`: both views side by side when their halves fit its width, and as many
- * ladder rows as its height leaves after the other rows.
+ * ladder rows as its height leaves after the other rows. With `fill`, every column is widened by
+ * the same dp while the ladder still fits the width.
  */
-export function chainFit(content: Box): ChainFit {
+export function chainFit(content: Box, fill = false): ChainFit {
   const both = ladderWidth(halfOf(colsOf('both')).half) <= content.width
-  const { half, halfInner } = halfOf(colsOf(both ? 'both' : 'price'))
+  const wider = (cs: readonly number[]) => cs.map((c) => c + 1)
+  let cols = colsOf(both ? 'both' : 'price')
+  while (fill && ladderWidth(halfOf(wider(cols)).half) <= content.width) cols = wider(cols)
+  const { half, halfInner } = halfOf(cols)
   const inset = windowInset(half.width, LADDER_ROW_H)
   const room = content.height - OTHER_ROWS - 2 * inset.y + LADDER_ROW_GAP
   const rows = Math.max(1, Math.floor(room / (LADDER_ROW_H + LADDER_ROW_GAP)))
@@ -121,6 +130,7 @@ export function chainFit(content: Box): ChainFit {
     rows,
     strikes: Math.floor((rows - 1) / 2),
     both,
+    cols,
     half,
     halfInner,
     inset,
@@ -131,6 +141,13 @@ export function chainFit(content: Box): ChainFit {
 
 /** The TV's chain (Android TV, and Tizen at TV size): 864 x 486 dp, 7 rows, one view at a time. */
 export const TV_FIT = chainFit(CONTENT)
+/** Samsung at TV size keeps 8 dp of the side safe area: a monitor shows the whole picture. */
+export const TIZEN_TV_SIDES = spacing.sm
+/** Samsung at TV size: 944 x 486 dp, 7 rows, one view at a time, the columns widened to fill. */
+export const TIZEN_TV_FIT = chainFit(
+  { width: 960 - 2 * TIZEN_TV_SIDES, height: CONTENT.height },
+  true,
+)
 /** Tizen's Monitor size: 1920 x 1080 at 1x less the safe area, 20 rows, both views. */
 export const MONITOR_FIT = chainFit({
   width: 1920 - 2 * spacing.safeX,

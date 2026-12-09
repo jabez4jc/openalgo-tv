@@ -30,7 +30,7 @@ import { lineOf } from '~/ui/tv/box'
 import { Focusable } from '~/ui/tv/Focusable'
 import { legCells, strikeText } from './cells'
 import type { LadderShown } from './copy'
-import { CHAIN_TEXT, colsOf, HALF_PADDING, LADDER_COL_GAP, STRIKE_COL } from './layout'
+import { CHAIN_TEXT, HALF_PADDING, LADDER_COL_GAP, STRIKE_COL } from './layout'
 import { type LadderRow, strikeId } from './model'
 
 export type Side = 'ce' | 'pe'
@@ -55,6 +55,7 @@ export const StrikeRow = memo(function StrikeRow({
   item,
   optionsExchange,
   view,
+  cols,
   askSide,
   askN,
   askOpen,
@@ -65,6 +66,8 @@ export const StrikeRow = memo(function StrikeRow({
   item: LadderRow
   optionsExchange: string
   view: LadderShown
+  /** A half's columns, outer to inner (the screen's fit): the same array while the fit stays. */
+  cols: readonly number[]
   onFocus: LegFocus
   onView: LegView
   onPress: (leg: ChainLeg) => void
@@ -84,6 +87,7 @@ export const StrikeRow = memo(function StrikeRow({
         strike={row.strike}
         optionsExchange={optionsExchange}
         view={view}
+        cols={cols}
         itm={itm}
         preferred={asked && askOpen}
         onFocus={onFocus}
@@ -119,6 +123,7 @@ const Half = memo(function Half({
   strike,
   optionsExchange,
   view,
+  cols,
   itm,
   preferred,
   onFocus,
@@ -130,6 +135,7 @@ const Half = memo(function Half({
   strike: number
   optionsExchange: string
   view: LadderShown
+  cols: readonly number[]
   itm: boolean
   preferred: boolean
   onFocus: LegFocus
@@ -172,7 +178,14 @@ const Half = memo(function Half({
       restBorderColor="transparent"
       style={[styles.half, { backgroundColor: itm ? ladder[scheme].itm : c.card }]}
     >
-      <LegCells id={id} leg={shown} shows={showsOf(shown, view)} side={side} view={view} />
+      <LegCells
+        id={id}
+        leg={shown}
+        shows={showsOf(shown, view)}
+        side={side}
+        view={view}
+        cols={cols}
+      />
     </Focusable>
   )
 })
@@ -200,6 +213,7 @@ const LegCells = memo(
     leg,
     side,
     view,
+    cols,
   }: {
     id: string
     leg: ChainLeg
@@ -207,12 +221,12 @@ const LegCells = memo(
     shows: string
     side: Side
     view: LadderShown
+    cols: readonly number[]
   }) {
     const { c, scheme } = useTheme()
     const tone = ladder[scheme]
     const cells = legCells(leg, view)
     const ordered = side === 'ce' ? cells : [...cells].reverse()
-    const cols = colsOf(view)
     const widths = side === 'ce' ? cols : [...cols].reverse()
     return (
       <>
@@ -236,7 +250,12 @@ const LegCells = memo(
       </>
     )
   },
-  (a, b) => a.shows === b.shows && a.id === b.id && a.side === b.side && a.view === b.view,
+  (a, b) =>
+    a.shows === b.shows &&
+    a.id === b.id &&
+    a.side === b.side &&
+    a.view === b.view &&
+    a.cols === b.cols,
 )
 
 /** The spot's own row between the strikes around it: the chain's last read of the underlying. */

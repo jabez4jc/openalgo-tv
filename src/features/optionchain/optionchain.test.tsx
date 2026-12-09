@@ -43,7 +43,7 @@ import { seedSignedIn } from '../../../test/helpers/signedIn'
 import { flexRow, textWidth, textWidthAtMost } from '../../../test/helpers/textWidth'
 import * as cells from './cells'
 import { CHAIN_COPY, CHAIN_HINT } from './copy'
-import { TV_FIT } from './layout'
+import { TIZEN_TV_FIT, TIZEN_TV_SIDES, TV_FIT } from './layout'
 import { GREEK_DP, OPTION_CHAIN_KEEP_AWAKE_TAG } from './model'
 import { FOCUS_THEN_KEY_MS } from './OptionChainScreen'
 import * as chainHook from './useOptionChain'
@@ -2121,5 +2121,35 @@ describe('Monitor size (Tizen, 1920 x 1080; contributor, 10 Dec 2026: "20 rows, 
     const leg = legOf(24550, 'ce')
     expect(text('oc-ce-24550-ltp')).toBe(fmtPrice(leg.ltp))
     expect(text('oc-ce-24550-delta')).toBe(fmtPrice(leg.delta, GREEK_DP.delta))
+  })
+})
+
+// Samsung at TV size (contributor, 10 Dec 2026: "the option chain can use the full page width
+// available"): the chain keeps TIZEN_TV_SIDES of the side safe area and its columns widen to fill
+// the rest. Android TV (no screen size) keeps the 48 dp safe area and the columns' TV widths.
+describe('Samsung at TV size: the chain uses the screen’s width', () => {
+  afterEach(() => {
+    mockScreen.size = null
+  })
+  const widths = (side: 'ce' | 'pe') =>
+    ['oi', 'iv', 'change', 'ltp'].map((k) => flat(`oc-${side}-24550-${k}`).width)
+
+  test('the side safe area drops to 8 dp and every column widens, the view still switches', async () => {
+    mockScreen.size = 'tv'
+    await open({ params: { exchange: 'NSE_INDEX', symbol: 'NIFTY' } })
+    expect(flat('screen').paddingHorizontal).toBe(TIZEN_TV_SIDES)
+    expect(flat('oc-head').width).toBe(TIZEN_TV_FIT.used.width)
+    expect(widths('ce')).toEqual([80, 80, 106, 106])
+    expect(widths('pe')).toEqual([80, 80, 106, 106])
+    expect(screen.getByTestId('oc-view')).toBeTruthy()
+    expect(chainCalls().map((c) => (c.body as { strike_count?: number }).strike_count)).toEqual([3])
+    expect(shownRows()).toHaveLength(TIZEN_TV_FIT.rows)
+  })
+
+  test('on Android TV the safe area and the columns stay as they were', async () => {
+    await open({ params: { exchange: 'NSE_INDEX', symbol: 'NIFTY' } })
+    expect(flat('screen').paddingHorizontal).toBe(48)
+    expect(flat('oc-head').width).toBe(TV_FIT.used.width)
+    expect(widths('ce')).toEqual([68, 68, 94, 94])
   })
 })

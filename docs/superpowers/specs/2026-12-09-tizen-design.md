@@ -57,7 +57,10 @@ OpenAlgo TV is React with a web chart page, so it becomes a `.wgt`.
   The option chain lays out at Monitor's size (contributor, 2026-12-10: "20 rows, both views"): its ladder takes the
   height the other rows leave, 20 strikes, and each side shows the Greeks and the prices together, so it has no
   view to switch. It asks for 9 strikes either side (contributor, 2026-12-10): the 19 strikes and the spot's row fill its
-  20 rows. Android TV is unchanged.
+  20 rows. At TV size on Samsung the option chain uses the screen's width (contributor, 2026-12-10: "the option
+  chain can use the full page width available"): a monitor shows the whole picture, so the chain keeps 8 dp of the
+  48 dp side safe area, and each column widens by the same 12 dp (80, 80, 106 and 106 dp), still 7 rows and 3
+  strikes either side. Other screens keep the safe area. Android TV is unchanged.
 
 **On Tizen, by area:**
 
@@ -147,5 +150,6 @@ node scripts/tizen-probe.mjs https://<openalgo-host>
 
 - The owner's OK for D2 (the security rule's wording) and D5 (distribution), and for CLAUDE.md's product rule
   "an Android TV app" becoming "an app for Android TV and Samsung Tizen", and for its layout rule naming D6's
-  Monitor size (laid out at 1920x1080 on Tizen, by the trader's choice).
+  Monitor size (laid out at 1920x1080 on Tizen, by the trader's choice) and the option chain's 8 dp side margin at
+  Samsung's TV size.
 - Whether openalgo-mobile needs anything: no shared file changes in T0.

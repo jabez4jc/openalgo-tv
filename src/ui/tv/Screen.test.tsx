@@ -21,6 +21,18 @@ test('pads 48 dp at the sides and 27 dp top and bottom, on the theme background'
   expect(screen.getByText('body')).toBeTruthy()
 })
 
+test('a screen can keep less of the side safe area (`sides`): the top and bottom stay', async () => {
+  await render(
+    <Screen sides={8}>
+      <Text>body</Text>
+    </Screen>,
+  )
+  expect(flat(screen.getByTestId('screen'))).toMatchObject({
+    paddingHorizontal: 8,
+    paddingVertical: 27,
+  })
+})
+
 test('a title renders as a heading above the children', async () => {
   await render(
     <Screen title="Sign in">
