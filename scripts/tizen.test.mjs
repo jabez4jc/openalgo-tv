@@ -193,6 +193,11 @@ test('the build: the web export, the frame and the config, packed as an unsigned
     const version = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')).version
     assert.match(config, new RegExp(`version="${version.replaceAll('.', '\\.')}"`))
     assert.match(config, /required_version="6\.5"/)
+    // the TV's model for the device name OpenAlgo web lists (webapis.productinfo.getRealModel)
+    assert.match(
+      config,
+      /<tizen:privilege name="http:\/\/developer\.samsung\.com\/privilege\/productinfo"\/>/,
+    )
     for (const s of scripts) assert.ok(config.includes(cspHash(s)), 'every frame script by hash')
     const index = readFileSync(join(out, 'index.html'), 'utf8')
     for (const s of scripts) assert.ok(index.includes(cspHash(s)), 'the same policy in the index')

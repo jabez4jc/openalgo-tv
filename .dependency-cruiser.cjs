@@ -192,10 +192,10 @@ module.exports = {
       name: 'core-logic-pure',
       severity: 'error',
       comment:
-        'Pure core logic imports no react-native or expo-*, except use* hooks and bindings.ts.',
+        'Pure core logic imports no react-native or expo-*, except use* hooks and bindings.ts (and its web twin, bindings.web.ts).',
       from: {
         path: `${SRC}core/(config|log|http|capabilities|realtime|credentials|auth)/`,
-        pathNot: ['/use[^/]*\\.tsx?$', '/bindings\\.ts$'],
+        pathNot: ['/use[^/]*\\.tsx?$', '/bindings(\\.web)?\\.ts$'],
       },
       to: {
         path: `(?:^|/)node_modules/${RN}/|^${RN}(/|$)`,
