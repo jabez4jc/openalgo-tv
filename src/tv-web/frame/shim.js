@@ -14,6 +14,35 @@
     if (typeof ratio === 'number' && ratio > window.devicePixelRatio)
       window.devicePixelRatio = ratio
   } catch {}
+  // Chromium 85 (Tizen 6.5) drops a whole rule that uses :is() (Chrome 88) and ignores inset (Chrome
+  // 87), and the chart library's stylesheets use both: a maximized pane kept its half of the grid
+  // beside an empty one (M70B, 10 Dec). Each <style> is rewritten as it arrives or changes: :is()
+  // becomes :-webkit-any(), which Chromium 85 takes for compound selectors (the library's; any
+  // other is dropped, as it was), and inset its four sides. :has() and @container have no stand-in.
+  const SIDES = ['top', 'right', 'bottom', 'left']
+  const sides = (all, before, value) => {
+    // ponytail: values split on spaces, so one with a function (calc) is left as it is
+    if (value.includes('(')) return all
+    const important = /!important\s*$/.test(value) ? ' !important' : ''
+    const [t, r = t, b = t, l = r] = value
+      .replace(/!important\s*$/, '')
+      .trim()
+      .split(/\s+/)
+    return before + [t, r, b, l].map((v, i) => `${SIDES[i]}: ${v}${important}`).join('; ')
+  }
+  const fixStyle = (el) => {
+    const css = el.textContent
+    const fixed = css
+      .replace(/:is\(/g, ':-webkit-any(')
+      .replace(/(^|[{;\s])inset\s*:\s*([^;}]+?)(?=\s*[;}]|$)/g, sides)
+    if (fixed !== css) el.textContent = fixed
+  }
+  new MutationObserver((records) => {
+    for (const r of records) {
+      if (r.target.nodeName === 'STYLE') fixStyle(r.target)
+      for (const n of r.addedNodes) if (n.nodeName === 'STYLE') fixStyle(n)
+    }
+  }).observe(document, { childList: true, subtree: true })
   window.ReactNativeWebView = {
     postMessage: (message) => app.postMessage(String(message), '*'),
     injectedObjectJson: () => window.name,
