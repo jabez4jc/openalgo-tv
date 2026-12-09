@@ -53,7 +53,26 @@ the arrow keys, Enter and Back, as on Android TV. The Android build does not cha
    top-level await, the `d` and `v` RegExp flags) and on a newer API with no polyfill.
 6. **Every screen with the keyboard.** In desktop Chrome from `file:`: sign-in (against the test server), the chart,
    the watchlist, the option chain, search, settings; the main design's walk (5.0) with presses counted. The chart
-   page renders inline here; T2 moves it into its sandboxed frame (D4).
+   page does not render on web until T2 gives it its sandboxed frame (D4): inline, its prelude put the chart CSP
+   (`connect-src 'none'`, no eval) on the app's own document and stopped its network, so `entry.web.tsx` renders
+   nothing in its place, and chart sync's files live in memory (`bindings.web.ts`).
+
+   Walked 9 Dec in headless Chrome at 960x540 dp, with the keys only, against the owner's OpenAlgo server:
+   - Server address, device code (with its QR), approval and sign-in; the chart screen's top bar and toolbar,
+     where the chart-only buttons are skipped while the chart loads.
+   - Watchlist: the web's 12 symbols, seeded by one `multiquotes` read a few seconds after the screen opens,
+     then ticking (MCX, 22:50 IST); the grid moves and scrolls; OK opens the chart on the chosen symbol.
+   - Option chain: live spot, expiries and the strike ladder; Up and Down move along the strikes and scroll,
+     Left and Right switch between call and put.
+   - Settings and the Layout menu: their buttons move as laid out; the menu keeps the focus; Back closes each.
+   - After Back from each screen, the focus stays on the button that opened it. It did not at first:
+     react-native-web's `createAnimatedComponent` made a new ref every render, so ChartScreen heard its
+     focused view go away and moved the focus after 1.5 s. The TV layer now gives the inner component one
+     steady ref, as Android's is.
+   - Not walked: Symbol search and the chart's own keys, which need a chart on screen (T2). Presses were not
+     counted against 5.0.
+   - Found, Android too: with the chart failed and the Layout menu open, an AppState change re-registers
+     ChartScreen's failed-page Back listener above the menu's, so the first Back goes to the page, not the menu.
 
 Each task: the failing test first, then the code; `npm run lint && npm run typecheck && npm test &&
 npm run test:scripts && npm run boundaries` before each push. The phone needs none of it.
