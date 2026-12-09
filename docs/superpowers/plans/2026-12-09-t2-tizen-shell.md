@@ -56,5 +56,13 @@ the Key Manager. The Android build does not change.
    keys); then the M70B, installed with Apps2Samsung: the main design's walk, the screensaver over a still chart,
    and a 4-pane memory reading.
 
+   Desktop, 9 Dec, signed in to the owner's server: the app's page logged nothing under its policy but the
+   missing `webapis.js` (the TV's own). The frame ran its prelude, registered `deliver`, held the OpenScript
+   runtime, and reported the page's CSP probe blocked by both policies (the app's, which it inherits, and its
+   own). The chart opened 1.1 s after sign-in with the web layout's three panes; the watchlist's pick, Symbol
+   search and Zoom in reached it; the focus never entered the frame. Found on the way: CI's tree shaking dropped
+   the polyfills and `jitless` from the web bundle while the Chromium 85 scan passed it; the entry now uses a
+   literal from each, and the web export fails without them.
+
 Each task: the failing test first, then the code; `npm run lint && npm run typecheck && npm test &&
 npm run test:scripts && npm run boundaries` before each push. The phone needs none of it.
