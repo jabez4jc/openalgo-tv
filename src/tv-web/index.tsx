@@ -6,9 +6,19 @@
 // - `TVFocusGuideView`: a View the focus engine reads as a guide (destinations, autoFocus, traps);
 // - `Pressable` keeps `nextFocus*` and `hasTVPreferredFocus` (the focus as it is made, or as the
 //   prop turns true, as on Android). Only Pressables take them in the app (Focusable);
-// - every element's `requestTVFocus` (src/ui/tv/requestTVFocus.ts) is its focus().
+// - every element's `requestTVFocus` (src/ui/tv/requestTVFocus.ts) is its focus();
+// - `Animated.createAnimatedComponent` keeps the caller's ref steady, as React Native 0.88's does.
 
-import { forwardRef, type Ref, useEffect, useId } from 'react'
+import {
+  type ComponentType,
+  forwardRef,
+  type Ref,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+} from 'react'
 import * as Web from 'react-native-web'
 import type { TvEvent } from './keys'
 import { BackHandler, install, listen } from './remote'
@@ -24,6 +34,69 @@ if (typeof document !== 'undefined') {
     this.focus()
   }
 }
+
+type RefFn = (el: unknown) => unknown
+
+/** Gives a ref its element as React does; returns how it lets go (its cleanup, else null). */
+function give(ref: Ref<unknown> | undefined, el: unknown): () => void {
+  if (typeof ref === 'function') {
+    const cleanup = (ref as RefFn)(el)
+    return typeof cleanup === 'function' ? (cleanup as () => void) : () => (ref as RefFn)(null)
+  }
+  if (ref) (ref as { current: unknown }).current = el
+  return () => {
+    if (ref) (ref as { current: unknown }).current = null
+  }
+}
+
+/**
+ * react-native-web's Animated makes a new ref on every render (useAnimatedProps memoizes on the
+ * props), so React gives the caller's ref null and the element again each time: a screen that reads
+ * null as its view gone (the chart's focus reports) loses what it knew. React Native 0.88's keeps
+ * it. Here the caller's ref gets its element once and lets go once, when the element goes.
+ */
+function createAnimatedComponent(Component: ComponentType<unknown>) {
+  const Inner = Web.Animated.createAnimatedComponent(Component)
+  return forwardRef(function Steady(props: Record<string, unknown>, ref: Ref<unknown>) {
+    const held = useRef<{ el: unknown; ref: Ref<unknown>; undo?: () => void; going: boolean }>({
+      el: null,
+      ref,
+      going: false,
+    })
+    const steady = useCallback((el: unknown) => {
+      const h = held.current
+      if (el === null) {
+        // the same element comes back in this commit when only the ref was made again
+        h.going = true
+        queueMicrotask(() => {
+          if (!h.going) return
+          h.going = false
+          h.el = null
+          h.undo?.()
+          h.undo = undefined
+        })
+        return
+      }
+      h.going = false
+      if (el === h.el) return
+      h.undo?.()
+      h.el = el
+      h.undo = give(h.ref, el)
+    }, [])
+    // a new ref from the caller: the old one lets go, the new one gets the element
+    useLayoutEffect(() => {
+      const h = held.current
+      if (h.ref === ref) return
+      h.ref = ref
+      if (h.el === null) return
+      h.undo?.()
+      h.undo = give(ref, h.el)
+    }, [ref])
+    return <Inner {...props} ref={steady} />
+  })
+}
+
+export const Animated = { ...Web.Animated, createAnimatedComponent }
 
 let lastTag = 0
 /** An element's tag, given on the first ask; null for anything else. */

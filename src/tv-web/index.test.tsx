@@ -1,5 +1,5 @@
 import { act, type ReactNode } from 'react'
-import { findNodeHandle, Pressable, TVFocusGuideView, useTVEventHandler } from './index'
+import { Animated, findNodeHandle, Pressable, TVFocusGuideView, useTVEventHandler } from './index'
 import type { TvEvent } from './keys'
 
 // The app has no @types/react-dom: the call this file makes, typed here.
@@ -92,4 +92,28 @@ test('useTVEventHandler hears the remote while the component is shown', async ()
   await show(null)
   await down(39)
   expect(heard).toEqual(['right'])
+})
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
+
+test("an Animated component's ref gets its element once and null once, as on Android", async () => {
+  const calls: unknown[] = []
+  const ref = (el: unknown) => {
+    calls.push(el)
+  }
+  for (const n of [1, 2, 3])
+    await show(<AnimatedPressable testID="a" ref={ref} style={{ opacity: n / 3 }} />)
+  expect(calls).toEqual([byTest('a')])
+  await show(null)
+  expect(calls).toEqual([expect.any(HTMLElement), null])
+})
+
+test("an Animated component's ref cleanup runs once, as it goes", async () => {
+  const gone = jest.fn()
+  const ref = () => gone
+  for (const n of [1, 2])
+    await show(<AnimatedPressable testID="a" ref={ref} style={{ opacity: n / 2 }} />)
+  expect(gone).not.toHaveBeenCalled()
+  await show(null)
+  expect(gone).toHaveBeenCalledTimes(1)
 })
