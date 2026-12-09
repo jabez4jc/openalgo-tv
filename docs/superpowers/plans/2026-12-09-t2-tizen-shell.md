@@ -91,5 +91,14 @@ the Key Manager. The Android build does not change.
    dialogs, alerts and splitters, which the grid hides or does not open on the TV. The third install checks the
    panes, the Screen size row and both sizes on the chart, the watchlist and the option chain.
 
+   M70B, 10 Dec, third install (`53032bc5`): the panes filled their cells. A pane set to full screen kept its half
+   of the grid beside the grid's blue background, under the library's tabs. On maximize openalgo-charts hides the
+   other cells and collapses the grid to one cell with `.oac-grid:is([data-maximized="true"])` rules, which
+   Chromium 85 drops whole (`:is()` is Chrome 88). The frame's shim now rewrites each stylesheet as it arrives:
+   `:is()` as `:-webkit-any()`, `inset` as its four sides. In headless Chromium 85 the library's two rules over a
+   two-column grid gave the maximized cell 478 x 540 px, and 960 x 540 with the shim. The library's `:has()` and
+   container queries stay dropped. Owner, 10 Dec: an expired future shows as its index (design 7). The fourth
+   install checks full screen in a grid of two and of four, and Back to the grid.
+
 Each task: the failing test first, then the code; `npm run lint && npm run typecheck && npm test &&
 npm run test:scripts && npm run boundaries` before each push. The phone needs none of it.
