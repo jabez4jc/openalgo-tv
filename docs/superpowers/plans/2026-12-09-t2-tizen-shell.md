@@ -102,5 +102,9 @@ the Key Manager. The Android build does not change.
 
    M70B, 10 Dec, fourth install (`330b8ad3`): full screen works (contributor).
 
+   M70B, 10 Dec, fifth install: the option chain at Monitor size, 20 rows with the Greeks and the prices together,
+   works (contributor: "Everything works great"). Sixth install (`43e23e64`), with 3 strikes either side at TV size
+   and 9 at Monitor's, and the chain filling the width at TV size (design D6): full width works (contributor).
+
 Each task: the failing test first, then the code; `npm run lint && npm run typecheck && npm test &&
 npm run test:scripts && npm run boundaries` before each push. The phone needs none of it.
