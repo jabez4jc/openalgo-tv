@@ -124,6 +124,63 @@ jobs:
           sys.exit(1 if bad else 0)
           '
 
+  tizen:
+    # The Samsung Tizen app (Tizen plan T2, task 6): the web export with the Android export's chart
+    # page in its sandboxed frame, as an unsigned .wgt that Apps2Samsung signs for the trader's TV.
+    name: Tizen .wgt
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Export the chart page (Android) and the app (web)
+        # the web export fails on what Chromium 85 cannot run, and on a lost polyfill module
+        run: npm run export && npm run export:web
+
+      - name: Build the .wgt
+        # fails on a frame script Chromium 85 cannot run or cannot inline
+        run: npm run tizen
+
+      - name: Install gitleaks
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -sSfL -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum -c -
+          tar -xzf gitleaks.tgz gitleaks
+          sudo mv gitleaks /usr/local/bin/gitleaks
+          rm gitleaks.tgz
+
+      - name: Secret scan (the app)
+        run: gitleaks dir --redact --config .gitleaks.toml dist-tizen/app
+
+      - name: Key scan (the app)
+        run: node scripts/check-bundle-keys.mjs dist-tizen/app
+
+      - name: Upload the .wgt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openalgo-tv-tizen
+          path: |
+            dist-tizen/OpenAlgoTV.wgt
+            dist-tizen/OpenAlgoTV.wgt.sha256
+          if-no-files-found: error
+          retention-days: 30
+
   android-tv:
     name: Android TV APK
     needs: checks
