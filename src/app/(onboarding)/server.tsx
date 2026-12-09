@@ -1,7 +1,8 @@
-// First run, step 1 (design 5.1): the server address. One field, pre-filled, with the TV keyboard;
-// Continue (or the keyboard's Done) reads what the server says and goes to the matching screen.
-// After a sign-out the field holds the last server's address (sign-out keeps the profile, as the
-// phone's server step pre-fills `draft.existing?.restOrigin`); else it starts at `http://192.168.`.
+// First run, step 1 (design 5.1): the server address. One field with the TV keyboard; Continue (or
+// the keyboard's Done) reads what the server says and goes to the matching screen. After a sign-out
+// the field holds the last server's address (sign-out keeps the profile, as the phone's server step
+// pre-fills `draft.existing?.restOrigin`); else it starts empty, and a bare address is completed
+// (https for a public name, http and :5000 on the home network: urlRules.normalizeServerUrl).
 import { useEffect, useState } from 'react'
 import { StyleSheet } from 'react-native'
 import { createProfileRepo } from '~/core/config/profile'
@@ -27,8 +28,8 @@ export default function ServerRoute() {
     let live = true
     createProfileRepo(deps.kv)
       .load()
-      .then((p) => p?.restOrigin ?? COPY.prefill)
-      .catch(() => COPY.prefill)
+      .then((p) => p?.restOrigin ?? '')
+      .catch(() => '')
       .then((value) => {
         if (live) setInput((now) => now ?? value)
       })

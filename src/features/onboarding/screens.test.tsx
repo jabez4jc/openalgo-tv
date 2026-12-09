@@ -61,9 +61,11 @@ beforeEach(() => {
 })
 
 describe('server screen', () => {
-  test('is pre-filled http://192.168. with the hint, and the field has the first focus', async () => {
+  // empty, not http://192.168.: a public server's owner had to delete it first (M70B, 9 Dec), and a
+  // bare address is completed either way (https for a public name, http and :5000 at home)
+  test('starts empty with the hint, and the field has the first focus', async () => {
     await renderScreen(<ServerRoute />, scriptedFetch({}))
-    expect((await screen.findByTestId('server-url')).props.value).toBe('http://192.168.')
+    expect((await screen.findByTestId('server-url')).props.value).toBe('')
     expect(
       screen.getByText('The address you open OpenAlgo at, for example http://192.168.1.10:5000'),
     ).toBeTruthy()
@@ -96,13 +98,13 @@ describe('server screen', () => {
     expect(fetch.calls[0]?.url).toBe(`${ORIGIN}${DISCOVERY_PATH}`)
   })
 
-  test('a store that cannot be read pre-fills http://192.168.', async () => {
+  test('a store that cannot be read leaves the field empty', async () => {
     const kv = memoryKV()
     kv.get = async () => {
       throw new Error('storage')
     }
     await renderScreen(<ServerRoute />, scriptedFetch({}), undefined, kv)
-    expect((await screen.findByTestId('server-url')).props.value).toBe('http://192.168.')
+    expect((await screen.findByTestId('server-url')).props.value).toBe('')
   })
 
   test.each([['192.168.1.6:5000 '], ['http://192.168.1.6:5000/']])(

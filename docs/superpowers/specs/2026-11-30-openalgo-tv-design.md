@@ -123,8 +123,10 @@ were not counted in this check.
 
 ### 5.1 First run
 
-1. **Server address.** One field with the TV keyboard, pre-filled `http://192.168.` and a hint
-   "The address you open OpenAlgo at, for example http://192.168.1.10:5000". The app reads
+1. **Server address.** One field with the TV keyboard, empty (after a sign-out it holds the last server's address),
+   and a hint "The address you open OpenAlgo at, for example http://192.168.1.10:5000". A bare address is completed:
+   https for a public name, http and port 5000 on the home network. (It was pre-filled `http://192.168.` until the
+   M70B check on 9 Dec 2026, where an owner with a public https server had to delete it first.) The app reads
    `/.well-known/openalgo-device` and branches as the phone does: device sign-in on, turned off (tells the admin where
    to turn it on), server not ready, OpenAlgo Desktop (not yet), not OpenAlgo.
 2. **Sign in.** The phone's device screen at TV size:

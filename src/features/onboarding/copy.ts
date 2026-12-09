@@ -16,8 +16,7 @@ import { userMessage } from '~/core/http/errors'
 export type UrlError = Extract<UrlCheck, { ok: false }>['reason']
 
 export const COPY = {
-  /** The server field's pre-filled text and the hint under it (design 5.1). */
-  prefill: 'http://192.168.',
+  /** The hint under the server field (design 5.1). */
   hint: 'The address you open OpenAlgo at, for example http://192.168.1.10:5000',
   unreachable: "Can't reach this server. Check the address and that OpenAlgo is running.",
   notOpenAlgo: "This doesn't look like an OpenAlgo server",
