@@ -43,12 +43,18 @@ import { seedSignedIn } from '../../../test/helpers/signedIn'
 import { flexRow, textWidth, textWidthAtMost } from '../../../test/helpers/textWidth'
 import * as cells from './cells'
 import { CHAIN_COPY, CHAIN_HINT } from './copy'
-import { LADDER_ROWS_SHOWN } from './layout'
+import { TV_FIT } from './layout'
 import { GREEK_DP, OPTION_CHAIN_KEEP_AWAKE_TAG } from './model'
 import { FOCUS_THEN_KEY_MS } from './OptionChainScreen'
 import * as chainHook from './useOptionChain'
 
 jest.mock('~/features/chart', () => ({ pickForChart: jest.fn() }))
+/** Tizen's screen size, as Settings sets it; null as on Android TV, which has none. */
+const mockScreen: { size: 'tv' | 'monitor' | null } = { size: null }
+jest.mock('~/ui/tv/screenSize', () => ({
+  useScreenSize: () =>
+    mockScreen.size === null ? null : { size: mockScreen.size, switchTo: () => {} },
+}))
 
 const mockRouter = {
   push: jest.fn(),
@@ -504,7 +510,7 @@ describe('the chain', () => {
     expect(text('oc-expiry-02DEC26')).toBe('02 Dec · 1d')
     expect(text('oc-expiry-30DEC26')).toBe('30 Dec · 29d')
     // 21 strikes and the spot's row: 22 items; the ATM row (24550, item 10) in the middle of 7
-    expect(LADDER_ROWS_SHOWN).toBe(7)
+    expect(TV_FIT.rows).toBe(7)
     expect(shownRows()).toEqual([7, 8, 9, 10, 11, 12, 13])
     expect(rowOf('oc-ce-24550')).toBe(10)
     expect(rowOf('oc-spot-row')).toBe(11)
@@ -936,7 +942,7 @@ describe('problems and loading (design 5.0 item 7)', () => {
     expect(text('oc-view')).toBe('View: Prices')
     expect(text('oc-spot')).toBe('--')
     expect(screen.queryAllByTestId(/^oc-expiry-frame-\d+$/).length).toBeGreaterThan(0)
-    expect(screen.queryAllByTestId(/^oc-frame-\d+$/)).toHaveLength(LADDER_ROWS_SHOWN)
+    expect(screen.queryAllByTestId(/^oc-frame-\d+$/)).toHaveLength(TV_FIT.rows)
     expect(text('oc-head')).toBe('OIIVChangeLTPStrikeLTPChangeIVOI')
     expect(
       screen.getByTestId('oc-screen').queryAll((n) => String(n.type).includes('ActivityIndicator')),
@@ -1397,7 +1403,7 @@ describe('the remote', () => {
       oa.chain = 'hold'
       await open()
       await focusOn('oc-expiry-02DEC26')
-      expect(screen.queryAllByTestId(/^oc-frame-\d+$/)).toHaveLength(LADDER_ROWS_SHOWN)
+      expect(screen.queryAllByTestId(/^oc-frame-\d+$/)).toHaveLength(TV_FIT.rows)
       expect(hint()).toBe(CHAIN_HINT.expiry(null))
       await focusOn('oc-underlying')
       expect(hint()).toBe(CHAIN_HINT.underlying('expiries'))
@@ -2068,5 +2074,49 @@ describe("the option chain's finishing fixes (task 8b)", () => {
     expect(header.children).toHaveLength(4)
     expect(widths[0]).toBeLessThan(textWidth(`Underlying: ${long}`, size.body))
     expect(widths[0]).toBeGreaterThan(textWidth('Underlying: NIFTY', size.body))
+  })
+})
+
+describe('Monitor size (Tizen, 1920 x 1080; owner, 10 Dec 2026: "20 rows, both views")', () => {
+  beforeEach(() => {
+    mockScreen.size = 'monitor'
+  })
+  afterEach(() => {
+    mockScreen.size = null
+  })
+
+  test('while the first reads are out: 20 empty rows, both views in the head, no view to switch, laid out at the screen’s size', async () => {
+    oa.expiries.NIFTY = 'hold'
+    await open()
+    expect(screen.queryAllByTestId(/^oc-frame-\d+$/)).toHaveLength(20)
+    expect(text('oc-head')).toBe(
+      'VegaThetaGammaDeltaOIIVChangeLTPStrikeLTPChangeIVOIDeltaGammaThetaVega',
+    )
+    expect(screen.queryByTestId('oc-view')).toBeNull()
+    // not the TV's design scaled up (Screen's tvSize)
+    expect(screen.queryByTestId('screen-tv-size')).toBeNull()
+    // Underlying is alone in the header: its hint offers no Left/Right
+    await focusOn('oc-underlying')
+    expect(hint()).toBe('OK: change underlying · Back: return to chart')
+    oa.held[0]?.()
+    await answered()
+    expect(screen.queryAllByTestId(/^oc-frame-\d+$/)).toHaveLength(0)
+    expect(preferredIds()).toEqual(['oc-ce-24550'])
+  })
+
+  test("20 rows around the ATM row, and each leg's Greeks and prices: the call's outer to inner, the put's mirrored", async () => {
+    await open({ params: { exchange: 'NSE_INDEX', symbol: 'NIFTY' } })
+    // 21 strikes and the spot's row: the ATM row (item 10) centred in 20 shows items 0 to 19
+    expect(shownRows()).toEqual(Array.from({ length: 20 }, (_, i) => i))
+    const keys = (side: 'ce' | 'pe') =>
+      screen
+        .queryAllByTestId(new RegExp(`^oc-${side}-24550-[a-z]+$`))
+        .map((n) => String(n.props.testID).replace(`oc-${side}-24550-`, ''))
+    const callSide = ['vega', 'theta', 'gamma', 'delta', 'oi', 'iv', 'change', 'ltp']
+    expect(keys('ce')).toEqual(callSide)
+    expect(keys('pe')).toEqual([...callSide].reverse())
+    const leg = legOf(24550, 'ce')
+    expect(text('oc-ce-24550-ltp')).toBe(fmtPrice(leg.ltp))
+    expect(text('oc-ce-24550-delta')).toBe(fmtPrice(leg.delta, GREEK_DP.delta))
   })
 })

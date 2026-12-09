@@ -53,8 +53,10 @@ OpenAlgo TV is React with a web chart page, so it becomes a `.wgt`.
   HD and UHD models alike; there is no 4K plane. Settings, on Tizen only, offers Screen size: TV (the default, the
   960x540 layout at 2x, for a room) or Monitor (laid out at 1920x1080 at 1x, for a desk). The choice is kept in
   the app's `localStorage` (`oa.screen`), set before the first render, and not written to the server; a switch
-  restarts the app. The watchlist and option chain, laid out by arithmetic for 960x540, keep that design scaled to
-  fill on Monitor. Android TV is unchanged.
+  restarts the app. The watchlist, laid out by arithmetic for 960x540, keeps that design scaled to fill on Monitor.
+  The option chain lays out at Monitor's size (owner, 2026-12-10: "20 rows, both views"): its ladder takes the
+  height the other rows leave, 20 strikes, and each side shows the Greeks and the prices together, so it has no
+  view to switch. It still asks for 10 strikes either side. Android TV is unchanged.
 
 **On Tizen, by area:**
 

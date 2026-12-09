@@ -10,12 +10,15 @@
 //   focused half's grow needs are 844 dp of the 864.
 // - The header (task 8b) is bounded: Underlying gives up width to the spot, its change and the
 //   view pill, so the fullest header fits the 864 dp (layout.test.ts measures it in Roboto).
+// - At Monitor size (Tizen design D6; owner, 10 Dec 2026: "20 rows, both views") the same rows and
+//   columns lay out in 1824 x 1026 dp at 1x: the ladder takes the height the other rows leave (20
+//   rows), and a half shows the Greeks and the prices side by side (eight columns), so there is no
+//   view to switch. `chainFit` works out both from the content box: TV_FIT and MONITOR_FIT.
 import { densePill, focus, spacing, type } from '~/ui/tokens'
-import { type Box, lineOf } from '~/ui/tv/box'
+import { type Box, CONTENT, lineOf } from '~/ui/tv/box'
 import { windowInset } from '~/ui/tv/WindowedRows'
+import type { LadderShown } from './copy'
 
-/** Ladder rows on screen at once. */
-export const LADDER_ROWS_SHOWN = 7
 /** A ladder row's height: a line of body text in its padding and ring. */
 export const LADDER_ROW_H = 38
 /** Between two ladder rows. */
@@ -37,30 +40,94 @@ export const CHAIN_TEXT = {
   header: type.body,
 } as const
 
-const HALF_INNER: Box = {
-  width: LADDER_COLS.reduce((a, b) => a + b, 0) + (LADDER_COLS.length - 1) * LADDER_COL_GAP,
-  height: lineOf(CHAIN_TEXT.value),
+/** A half's columns in what it shows, outer to inner: both views' are the Greeks', then the prices'. */
+export function colsOf(shown: LadderShown): readonly number[] {
+  return shown === 'both' ? [...LADDER_COLS, ...LADDER_COLS] : LADDER_COLS
 }
-const HALF: Box = {
-  width: HALF_INNER.width + 2 * (focus.ringWidth + HALF_PADDING.x),
-  height: HALF_INNER.height + 2 * (focus.ringWidth + HALF_PADDING.y),
-}
-/** The ladder window's inset: what a focused half grows by on each side. */
-export const LADDER_INSET = windowInset(HALF.width, LADDER_ROW_H)
 
-/** The screen's rows, in dp, and the gap between them. */
+/** A half of `cols`: its columns and their gaps, inside its padding and its ring. */
+function halfOf(cols: readonly number[]): { half: Box; halfInner: Box } {
+  const halfInner: Box = {
+    width: cols.reduce((a, b) => a + b, 0) + (cols.length - 1) * LADDER_COL_GAP,
+    height: lineOf(CHAIN_TEXT.value),
+  }
+  return {
+    halfInner,
+    half: {
+      width: halfInner.width + 2 * (focus.ringWidth + HALF_PADDING.x),
+      height: halfInner.height + 2 * (focus.ringWidth + HALF_PADDING.y),
+    },
+  }
+}
+
+/** The screen's rows but the ladder, in dp, and the gap between them. */
 export const CHAIN_ROWS = {
   header: 44,
   expiries: densePill.height,
   head: lineOf(CHAIN_TEXT.head),
-  ladder:
-    2 * LADDER_INSET.y +
-    LADDER_ROWS_SHOWN * LADDER_ROW_H +
-    (LADDER_ROWS_SHOWN - 1) * LADDER_ROW_GAP,
   footer: lineOf(CHAIN_TEXT.footer),
   hint: 24,
   gap: spacing.sm,
 } as const
+
+/** The rows but the ladder, and the five gaps between the six rows. */
+const OTHER_ROWS =
+  CHAIN_ROWS.header +
+  CHAIN_ROWS.expiries +
+  CHAIN_ROWS.head +
+  CHAIN_ROWS.footer +
+  CHAIN_ROWS.hint +
+  5 * CHAIN_ROWS.gap
+
+/** The chain in a content box (see the head of this file). */
+export type ChainFit = {
+  /** Ladder rows on screen at once. */
+  rows: number
+  /** The Greeks and the prices side by side; else one view at a time. */
+  both: boolean
+  half: Box
+  halfInner: Box
+  /** The ladder window's inset: what a focused half grows by on each side. */
+  inset: { x: number; y: number }
+  /** The ladder's height. */
+  ladder: number
+  /** What the screen's rows use of the content box. */
+  used: Box
+}
+
+/** The ladder's width for halves of `half`: two halves, the strike column and the window's inset. */
+const ladderWidth = (half: Box) =>
+  2 * half.width + STRIKE_COL + 2 * windowInset(half.width, LADDER_ROW_H).x
+
+/**
+ * The chain in `content`: both views side by side when their halves fit its width, and as many
+ * ladder rows as its height leaves after the other rows.
+ */
+export function chainFit(content: Box): ChainFit {
+  const both = ladderWidth(halfOf(colsOf('both')).half) <= content.width
+  const { half, halfInner } = halfOf(colsOf(both ? 'both' : 'price'))
+  const inset = windowInset(half.width, LADDER_ROW_H)
+  const room = content.height - OTHER_ROWS - 2 * inset.y + LADDER_ROW_GAP
+  const rows = Math.max(1, Math.floor(room / (LADDER_ROW_H + LADDER_ROW_GAP)))
+  const ladder = 2 * inset.y + rows * LADDER_ROW_H + (rows - 1) * LADDER_ROW_GAP
+  return {
+    rows,
+    both,
+    half,
+    halfInner,
+    inset,
+    ladder,
+    used: { width: ladderWidth(half), height: OTHER_ROWS + ladder },
+  }
+}
+
+/** The TV's chain (Android TV, and Tizen at TV size): 864 x 486 dp, 7 rows, one view at a time. */
+export const TV_FIT = chainFit(CONTENT)
+/** Tizen's Monitor size: 1920 x 1080 at 1x less the safe area, 20 rows, both views. */
+export const MONITOR_FIT = chainFit({
+  width: 1920 - 2 * spacing.safeX,
+  height: 1080 - 2 * spacing.safeY,
+})
 
 /**
  * The header row (task 8b): Underlying, the spot and its change, the room between, and the view
@@ -80,23 +147,3 @@ export const PICKER = {
   rowGap: spacing.xs,
   rowsShown: 7,
 } as const
-
-/** A half, its inside, and what the screen's rows use of the content box. */
-export function chainLayout(): { half: Box; halfInner: Box; used: Box } {
-  const rows = [
-    CHAIN_ROWS.header,
-    CHAIN_ROWS.expiries,
-    CHAIN_ROWS.head,
-    CHAIN_ROWS.ladder,
-    CHAIN_ROWS.footer,
-    CHAIN_ROWS.hint,
-  ]
-  return {
-    half: HALF,
-    halfInner: HALF_INNER,
-    used: {
-      width: 2 * HALF.width + STRIKE_COL + 2 * LADDER_INSET.x,
-      height: rows.reduce((a, b) => a + b, 0) + (rows.length - 1) * CHAIN_ROWS.gap,
-    },
-  }
-}

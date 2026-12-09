@@ -5,7 +5,7 @@
 // them inner to outer.
 import type { ChainLeg } from '~/market/options/schemas'
 import { fmtOi, fmtPrice, fmtSigned, fmtStrike, signOf } from '~/ui/format'
-import type { LadderView } from './copy'
+import type { LadderShown } from './copy'
 import { GREEK_DP, greekOf } from './model'
 
 /** A cell: its key (in its testID), its words, and the direction of a change (0 for others). */
@@ -16,8 +16,9 @@ export function legChange(leg: ChainLeg): number | undefined {
   return leg.prev_close > 0 && !leg.ltpMissing ? leg.ltp - leg.prev_close : undefined
 }
 
-/** A leg's four cells in `view`, outer to inner. */
-export function legCells(leg: ChainLeg, view: LadderView): Cell[] {
+/** A leg's cells in `view`, outer to inner: four, or both views' eight, the Greeks outermost. */
+export function legCells(leg: ChainLeg, view: LadderShown): Cell[] {
+  if (view === 'both') return [...legCells(leg, 'greeks'), ...legCells(leg, 'price')]
   if (view === 'greeks') {
     return (['vega', 'theta', 'gamma', 'delta'] as const).map((g) => ({
       key: g,

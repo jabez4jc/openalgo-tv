@@ -9,20 +9,25 @@ import { flexRow, textWidth } from '../../../test/helpers/textWidth'
 import {
   CHAIN_ROWS,
   CHAIN_TEXT,
-  chainLayout,
+  chainFit,
+  colsOf,
   HALF_PADDING,
   HEADER,
   LADDER_COL_GAP,
   LADDER_COLS,
-  LADDER_INSET,
   LADDER_ROW_GAP,
   LADDER_ROW_H,
-  LADDER_ROWS_SHOWN,
+  MONITOR_FIT,
   STRIKE_COL,
+  TV_FIT,
 } from './layout'
 
 test('the fullest ladder row fits', () => {
-  expect(LADDER_ROWS_SHOWN).toBe(7)
+  expect(TV_FIT.rows).toBe(7)
+  expect(TV_FIT.both).toBe(false)
+  expect(chainFit(CONTENT)).toEqual(TV_FIT)
+  expect(colsOf('price')).toEqual(LADDER_COLS)
+  expect(colsOf('greeks')).toEqual(LADDER_COLS)
   expect(LADDER_ROW_H).toBe(38)
   expect(LADDER_COLS).toEqual([68, 68, 94, 94])
   expect(STRIKE_COL).toBe(96)
@@ -41,7 +46,7 @@ test('the fullest ladder row fits', () => {
   }
   expect(textWidth('12,345.50', CHAIN_TEXT.value)).toBeLessThanOrEqual(STRIKE_COL)
 
-  const l = chainLayout()
+  const l = TV_FIT
   // a half: its columns and their gaps, inside its padding and its ring
   expect(l.halfInner.width).toBe(
     LADDER_COLS.reduce((a, b) => a + b, 0) + (LADDER_COLS.length - 1) * LADDER_COL_GAP,
@@ -52,13 +57,14 @@ test('the fullest ladder row fits', () => {
   expect(l.half.height).toBe(LADDER_ROW_H)
   // both halves, the strike column and the window's inset (a focused half's grow is never cut)
   const inset = windowInset(l.half.width, LADDER_ROW_H)
+  expect(l.inset).toEqual(inset)
   expect(l.used.width).toBe(2 * l.half.width + STRIKE_COL + 2 * inset.x)
   expect(l.used.width).toBeLessThanOrEqual(CONTENT.width)
   expect(CONTENT).toEqual({ width: 864, height: 486 })
 
   // the header, the expiry row, the column head, 7 rows, the footer and the hint
-  const ladder = 2 * inset.y + LADDER_ROWS_SHOWN * LADDER_ROW_H + 6 * LADDER_ROW_GAP
-  expect(CHAIN_ROWS.ladder).toBe(ladder)
+  const ladder = 2 * inset.y + 7 * LADDER_ROW_H + 6 * LADDER_ROW_GAP
+  expect(l.ladder).toBe(ladder)
   expect(l.used.height).toBe(
     CHAIN_ROWS.header +
       CHAIN_ROWS.expiries +
@@ -91,7 +97,7 @@ test("the fullest header fits 864 dp: 'Underlying: ' and 40 characters give up w
   expect(HEADER.spotGap).toBe(spacing.sm)
   // a header pill's sides: TvButton's padding and the ring
   expect(HEADER.pillSides).toBe(2 * (spacing.md + focus.ringWidth))
-  const room = CONTENT.width - 2 * LADDER_INSET.x
+  const room = CONTENT.width - 2 * TV_FIT.inset.x
   const pill = (words: string) => textWidth(words, CHAIN_TEXT.header) + HEADER.pillSides
   const long = `Underlying: ${'W'.repeat(40)}`
   const spot =
@@ -118,4 +124,42 @@ test("the fullest header fits 864 dp: 'Underlying: ' and 40 characters give up w
   // and the longest index underlying still reads whole beside the fullest spot
   expect(widths[0]).toBeGreaterThanOrEqual(pill('Underlying: NIFTYNXT50'))
   expect(widths[0]).toBeGreaterThanOrEqual(pill('Underlying: BAJAJ-AUTO'))
+})
+
+// Monitor size (Tizen design D6; owner, 10 Dec 2026: "20 rows, both views"): 1920 x 1080 dp at 1x
+// less the safe area. The ladder takes the height the other rows leave, and a half shows the Greeks
+// and the prices side by side, each column at its view's width, so the fullest row of each fits.
+test('Monitor size: 20 rows, the Greeks and the prices side by side, within 1824 x 1026 dp', () => {
+  const box = { width: 1920 - 2 * spacing.safeX, height: 1080 - 2 * spacing.safeY }
+  expect(box).toEqual({ width: 1824, height: 1026 })
+  const f = MONITOR_FIT
+  expect(chainFit(box)).toEqual(f)
+  expect(f.rows).toBe(20)
+  expect(f.both).toBe(true)
+
+  // a half, outer to inner: Vega, Theta, Gamma, Delta, then OI, IV, Change, LTP
+  const cols = colsOf('both')
+  expect(cols).toEqual([...LADDER_COLS, ...LADDER_COLS])
+  const greeks = ['99.99', '-99.99', '0.0012', '-0.5000']
+  const prices = ['12.5Cr', '245.67', '+1,234.50', '12,345.65']
+  ;[...greeks, ...prices].forEach((cell, i) => {
+    const fits = textWidth(cell, CHAIN_TEXT.value) <= (cols[i] as number)
+    expect({ cell, fits }).toEqual({ cell, fits: true })
+  })
+  expect(f.halfInner.width).toBe(
+    cols.reduce((a, b) => a + b, 0) + (cols.length - 1) * LADDER_COL_GAP,
+  )
+  expect(f.half.width).toBe(f.halfInner.width + 2 * (focus.ringWidth + HALF_PADDING.x))
+  expect(f.half.height).toBe(LADDER_ROW_H)
+  expect(f.inset).toEqual(windowInset(f.half.width, LADDER_ROW_H))
+  expect(f.used.width).toBe(2 * f.half.width + STRIKE_COL + 2 * f.inset.x)
+  expect(f.used.width).toBeLessThanOrEqual(box.width)
+  // TV size's 864 dp holds one view's halves, not both
+  expect(f.used.width).toBeGreaterThan(CONTENT.width)
+
+  // the other rows as at TV size, and the ladder's 20 rows in the height they leave; 21 would not fit
+  expect(f.ladder).toBe(2 * f.inset.y + 20 * LADDER_ROW_H + 19 * LADDER_ROW_GAP)
+  expect(f.used.height).toBe(TV_FIT.used.height - TV_FIT.ladder + f.ladder)
+  expect(f.used.height).toBeLessThanOrEqual(box.height)
+  expect(f.used.height + LADDER_ROW_H + LADDER_ROW_GAP).toBeGreaterThan(box.height)
 })

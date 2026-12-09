@@ -86,6 +86,7 @@ import { useTheme } from '~/ui/theme'
 import { dayText, focus, spacing } from '~/ui/tokens'
 import { centredFirstRow, firstShownAround } from '~/ui/tv/rowWindow'
 import { Screen } from '~/ui/tv/Screen'
+import { useScreenSize } from '~/ui/tv/screenSize'
 import { TvButton } from '~/ui/tv/TvButton'
 import { useKeepAwake } from '~/ui/tv/useKeepAwake'
 import { WindowedRows } from '~/ui/tv/WindowedRows'
@@ -94,6 +95,7 @@ import {
   CHAIN_HINT,
   type DownTo,
   LADDER_HEAD,
+  type LadderShown,
   type LadderView,
   STRIKE_HEAD,
 } from './copy'
@@ -101,16 +103,16 @@ import { ExpiryRow, expiryCode } from './ExpiryRow'
 import {
   CHAIN_ROWS,
   CHAIN_TEXT,
-  chainLayout,
+  type ChainFit,
+  colsOf,
   HALF_PADDING,
   HEADER,
   LADDER_COL_GAP,
-  LADDER_COLS,
-  LADDER_INSET,
   LADDER_ROW_GAP,
   LADDER_ROW_H,
-  LADDER_ROWS_SHOWN,
+  MONITOR_FIT,
   STRIKE_COL,
+  TV_FIT,
 } from './layout'
 import {
   footerLine,
@@ -135,13 +137,9 @@ import {
 import { targetKey, UnderlyingPicker } from './UnderlyingPicker'
 import { useOptionChain } from './useOptionChain'
 
-const LAYOUT = chainLayout()
 const NO_ITEMS: readonly LadderItem[] = []
 const NO_EXPIRIES: readonly string[] = []
 const NO_ASK: RowAsk = { askSide: null, askN: 0, askOpen: false }
-const FRAMES = Array.from({ length: LADDER_ROWS_SHOWN }, (_, i) => i)
-const HEAD_OUTER_TO_INNER = LADDER_COLS
-const HEAD_INNER_TO_OUTER = [...LADDER_COLS].reverse()
 
 /** The index underlyings, in the phone's order: NSE's on NFO, then BSE's on BFO. */
 const INDEX_TARGETS: readonly ChainTarget[] = (
@@ -192,11 +190,11 @@ const askedElement = (a: Ask) =>
   a.kind === 'leg' ? legElement(a.id, a.side) : a.kind === 'expiry' ? expiryElement(a.code) : a.kind
 
 /** A chain's ATM leg: its call, or its put when the strike lists no call; its row in the middle. */
-function atmLegOf(ladder: { items: readonly LadderItem[]; atmIndex: number }) {
+function atmLegOf(ladder: { items: readonly LadderItem[]; atmIndex: number }, rows: number) {
   const atm = ladder.items[ladder.atmIndex]
   if (atm?.kind !== 'row') return null
   const side: Side = atm.row.ce !== null ? 'ce' : 'pe'
-  const first = centredFirstRow(ladder.atmIndex, LADDER_ROWS_SHOWN, ladder.items.length)
+  const first = centredFirstRow(ladder.atmIndex, rows, ladder.items.length)
   return { id: strikeId(atm.row.strike), strike: atm.row.strike, side, first }
 }
 
@@ -223,6 +221,10 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   )
   const [asked, setAsked] = useState<string | null>(null)
   const [view, setView] = useState<LadderView>('price')
+  // the chain at the screen's size: Monitor's shows 20 rows and both views, so no view to switch
+  const fit: ChainFit = useScreenSize()?.size === 'monitor' ? MONITOR_FIT : TV_FIT
+  const rows = fit.rows
+  const shown: LadderShown = fit.both ? 'both' : view
   const [picker, setPicker] = useState(false)
   const [pickerHint, setPickerHint] = useState<string>(CHAIN_HINT.pickerField)
   const v = useOptionChain(target, asked)
@@ -381,14 +383,14 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   const isSpot = useCallback((r: number) => items[r]?.kind === 'spot', [items])
   const firstRow =
     anchor !== null && focusAt !== undefined
-      ? firstShownAround(focusAt, anchor.firstRow, LADDER_ROWS_SHOWN, items.length, isSpot)
+      ? firstShownAround(focusAt, anchor.firstRow, rows, items.length, isSpot)
       : ladder !== null
-        ? centredFirstRow(Math.max(0, ladder.atmIndex), LADDER_ROWS_SHOWN, items.length)
+        ? centredFirstRow(Math.max(0, ladder.atmIndex), rows, items.length)
         : 0
 
   // What the stable handlers read: this render's ladder and window.
-  const now = useRef({ index, firstRow, count: items.length, optionsExchange, isSpot })
-  now.current = { index, firstRow, count: items.length, optionsExchange, isSpot }
+  const now = useRef({ index, firstRow, count: items.length, optionsExchange, isSpot, rows })
+  now.current = { index, firstRow, count: items.length, optionsExchange, isSpot, rows }
 
   /** The leg `id`'s `side` takes the focus, its row placed from `first`. */
   const focusLeg = useCallback(
@@ -411,7 +413,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
     if (ladder === null) return
     const count = ladder.items.length
     if (atmNext.current) {
-      const atm = atmLegOf(ladder)
+      const atm = atmLegOf(ladder, rows)
       if (atm === null) return
       atmNext.current = false
       if (atmFocus.current) focusLeg(atm.id, atm.strike, atm.side, atm.first)
@@ -425,17 +427,17 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
     const at = index.get(a.id)
     if (at !== undefined) {
       // the same leg: the window placed from its new row, kept for the next read
-      const first = firstShownAround(at, a.firstRow, LADDER_ROWS_SHOWN, count, isSpot)
+      const first = firstShownAround(at, a.firstRow, rows, count, isSpot)
       if (first !== a.firstRow) placeAnchor({ ...a, firstRow: first })
       return
     }
     const near = nearestStrike(strikes, a.strike)
     if (near === null) return
     const nearAt = index.get(strikeId(near)) ?? 0
-    const first = firstShownAround(nearAt, a.firstRow, LADDER_ROWS_SHOWN, count, isSpot)
+    const first = firstShownAround(nearAt, a.firstRow, rows, count, isSpot)
     if (spotRef.current === 'leg') focusLeg(strikeId(near), near, a.side, first)
     else placeAnchor({ id: strikeId(near), strike: near, side: a.side, firstRow: first })
-  }, [ladder, index, strikes, isSpot, focusLeg, placeAnchor])
+  }, [ladder, index, strikes, isSpot, focusLeg, placeAnchor, rows])
 
   // The chain leaves the screen (another expiry or underlying): its legs go with it, so the next
   // chain's ATM call takes the focus if a leg had it.
@@ -525,7 +527,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
         id,
         strike,
         side,
-        firstRow: firstShownAround(at, s.firstRow, LADDER_ROWS_SHOWN, s.count, s.isSpot),
+        firstRow: firstShownAround(at, s.firstRow, s.rows, s.count, s.isSpot),
       })
     },
     [spend, placeAnchor],
@@ -551,7 +553,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
     (e: string) => {
       if (expiryCode(e) === shownCode && ladder !== null) {
         // the expiry shown: its ATM leg, the call or else the put, as a new chain's
-        const atm = atmLegOf(ladder)
+        const atm = atmLegOf(ladder, rows)
         if (atm !== null) focusLeg(atm.id, atm.strike, atm.side, atm.first)
         return
       }
@@ -559,7 +561,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
       placeAnchor(null)
       setAsked(e)
     },
-    [shownCode, ladder, focusLeg, placeAnchor, askAtm],
+    [shownCode, ladder, focusLeg, placeAnchor, askAtm, rows],
   )
   const onPick = useCallback(
     (t: ChainTarget) => {
@@ -610,7 +612,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
         <StrikeRow
           item={it}
           optionsExchange={optionsExchange}
-          view={view}
+          view={shown}
           {...rowAsk}
           onFocus={onLegFocus}
           onView={onLegView}
@@ -618,7 +620,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
         />
       )
     },
-    [items, legAsk, legAskOpen, optionsExchange, view, onLegFocus, onLegView, onLegPress],
+    [items, legAsk, legAskOpen, optionsExchange, shown, onLegFocus, onLegView, onLegPress],
   )
   // the same array while the view stays, so Android is sent the destination only when it changes;
   // an empty one (never undefined, which would leave Android's as it was) while the anchor's half
@@ -662,7 +664,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
             ? CHAIN_HINT.retry
             : spot === 'change'
               ? CHAIN_HINT.changeUnderlying
-              : CHAIN_HINT.underlying(headerDown)
+              : CHAIN_HINT.underlying(headerDown, fit.both)
   const underlyingAsked = ask.kind === 'underlying'
   const problemAsked = ask.kind === 'problem'
   const expiryAsk = useMemo(
@@ -673,10 +675,9 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
 
   return (
     <QuoteTickerContext.Provider value={ticker}>
-      {/* laid out by arithmetic for 960 x 540: on Tizen's Monitor size, that design scaled to fill */}
-      <Screen tvSize>
+      <Screen>
         <View testID="oc-screen" style={styles.column}>
-          <View testID="oc-header" style={styles.header}>
+          <View testID="oc-header" style={[styles.header, { paddingHorizontal: fit.inset.x }]}>
             <TvButton
               key={underlyingAsked ? `underlying#${ask.n}` : 'underlying'}
               testID="oc-underlying"
@@ -691,15 +692,17 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
             />
             <HeaderSpot target={target} chain={chain} />
             <View style={styles.space} />
-            <TvButton
-              testID="oc-view"
-              label={CHAIN_COPY.view[view]}
-              onFocus={() => {
-                spend('view')
-                setSpot('view')
-              }}
-              onPress={() => setView((w) => (w === 'price' ? 'greeks' : 'price'))}
-            />
+            {fit.both ? null : (
+              <TvButton
+                testID="oc-view"
+                label={CHAIN_COPY.view[view]}
+                onFocus={() => {
+                  spend('view')
+                  setSpot('view')
+                }}
+                onPress={() => setView((w) => (w === 'price' ? 'greeks' : 'price'))}
+              />
+            )}
           </View>
           <ExpiryRow
             loading={expiriesLoading}
@@ -709,8 +712,8 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
             onFocus={onExpiryFocus}
             onPress={onExpiryPress}
           />
-          <ColumnHead view={view} />
-          <View style={styles.ladder}>
+          <ColumnHead shown={shown} fit={fit} />
+          <View style={[styles.ladder, { height: fit.ladder, width: fit.used.width }]}>
             {problem !== null ? (
               <View style={styles.problem}>
                 <Text
@@ -736,8 +739,13 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
                 />
               </View>
             ) : ladder === null ? (
-              <View style={styles.frames}>
-                {FRAMES.map((i) => (
+              <View
+                style={[
+                  styles.frames,
+                  { paddingHorizontal: fit.inset.x, paddingVertical: fit.inset.y },
+                ]}
+              >
+                {Array.from({ length: rows }, (_, i) => i).map((i) => (
                   <View key={i} style={styles.frameRow}>
                     <RowFrame testID={`oc-frame-${i}`} />
                   </View>
@@ -754,10 +762,10 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
                 <WindowedRows
                   testID="oc-ladder"
                   rowCount={items.length}
-                  rowsShown={LADDER_ROWS_SHOWN}
+                  rowsShown={rows}
                   firstRow={firstRow}
                   rowHeight={LADDER_ROW_H}
-                  itemWidth={LAYOUT.half.width}
+                  itemWidth={fit.half.width}
                   gap={LADDER_ROW_GAP}
                   rowKey={rowKey}
                   renderRow={renderRow}
@@ -771,7 +779,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
               variant="caption"
               tone="muted"
               numberOfLines={1}
-              style={styles.footer}
+              style={{ paddingHorizontal: fit.inset.x }}
             >
               {footer}
             </Text>
@@ -844,8 +852,10 @@ function SpotWords({ ltp, prev }: { ltp: number | undefined; prev: number | unde
 }
 
 /** The columns' names over the ladder, in its columns' places. */
-function ColumnHead({ view }: { view: LadderView }) {
-  const words = LADDER_HEAD[view]
+function ColumnHead({ shown, fit }: { shown: LadderShown; fit: ChainFit }) {
+  const words = LADDER_HEAD[shown]
+  const outerToInner = colsOf(shown)
+  const innerToOuter = [...outerToInner].reverse()
   const cell = (w: string, width: number, align: 'right' | 'left' | 'center') => (
     <Text
       key={w}
@@ -858,13 +868,16 @@ function ColumnHead({ view }: { view: LadderView }) {
     </Text>
   )
   return (
-    <View testID="oc-head" style={styles.head}>
+    <View
+      testID="oc-head"
+      style={[styles.head, { width: fit.used.width, paddingHorizontal: fit.inset.x }]}
+    >
       <View style={styles.headHalf}>
-        {words.map((w, i) => cell(w, HEAD_OUTER_TO_INNER[i] as number, 'right'))}
+        {words.map((w, i) => cell(w, outerToInner[i] as number, 'right'))}
       </View>
       {cell(STRIKE_HEAD, STRIKE_COL, 'center')}
       <View style={styles.headHalf}>
-        {[...words].reverse().map((w, i) => cell(w, HEAD_INNER_TO_OUTER[i] as number, 'left'))}
+        {[...words].reverse().map((w, i) => cell(w, innerToOuter[i] as number, 'left'))}
       </View>
     </View>
   )
@@ -877,18 +890,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: HEADER.gap,
-    paddingHorizontal: LADDER_INSET.x,
   },
   space: { flex: 1 },
   spot: { flexDirection: 'row', alignItems: 'baseline', gap: HEADER.spotGap },
   spotPrice: { fontSize: CHAIN_TEXT.header, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  head: {
-    height: CHAIN_ROWS.head,
-    width: LAYOUT.used.width,
-    alignSelf: 'center',
-    flexDirection: 'row',
-    paddingHorizontal: LADDER_INSET.x,
-  },
+  head: { height: CHAIN_ROWS.head, alignSelf: 'center', flexDirection: 'row' },
   headHalf: {
     flex: 1,
     flexBasis: 0,
@@ -897,19 +903,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: HALF_PADDING.x + focus.ringWidth,
   },
   headCell: { fontSize: CHAIN_TEXT.head },
-  ladder: { height: CHAIN_ROWS.ladder, width: LAYOUT.used.width, alignSelf: 'center' },
+  ladder: { alignSelf: 'center' },
   guide: { flex: 1 },
-  frames: {
-    flex: 1,
-    paddingHorizontal: LADDER_INSET.x,
-    paddingVertical: LADDER_INSET.y,
-    gap: LADDER_ROW_GAP,
-  },
+  frames: { flex: 1, gap: LADDER_ROW_GAP },
   frameRow: { height: LADDER_ROW_H },
   problem: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg },
   sentence: { textAlign: 'center' },
   footerRow: { height: CHAIN_ROWS.footer, justifyContent: 'center' },
-  footer: { paddingHorizontal: LADDER_INSET.x },
   hintRow: { height: CHAIN_ROWS.hint, justifyContent: 'center' },
   pickerPlace: {
     position: 'absolute',

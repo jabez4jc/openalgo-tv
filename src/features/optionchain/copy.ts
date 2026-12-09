@@ -31,9 +31,14 @@ const DOWN_WORDS: Readonly<Record<Exclude<DownTo, null>, string>> = {
   change: 'Down: change underlying',
 }
 
-/** A hint's parts, with Down's only when it reaches something. */
-const withDown = (ok: string, down: DownTo) =>
-  [ok, 'Left/Right: move', down === null ? null : DOWN_WORDS[down], 'Back: return to chart']
+/** A hint's parts, with Left/Right's only when they move, and Down's when it reaches something. */
+const withDown = (ok: string, down: DownTo, sideways = true) =>
+  [
+    ok,
+    sideways ? 'Left/Right: move' : null,
+    down === null ? null : DOWN_WORDS[down],
+    'Back: return to chart',
+  ]
     .filter((part) => part !== null)
     .join(' · ')
 
@@ -44,7 +49,8 @@ const withDown = (ok: string, down: DownTo) =>
 export const CHAIN_HINT = {
   leg: 'OK: open chart · Up/Down: strikes · Left/Right: call or put · Back: return to chart',
   expiry: (down: DownTo) => withDown('OK: show this expiry', down),
-  underlying: (down: DownTo) => withDown('OK: change underlying', down),
+  /** `alone`: no view pill beside it (Monitor size shows both views), so Left/Right move nothing. */
+  underlying: (down: DownTo, alone = false) => withDown('OK: change underlying', down, !alone),
   view: {
     price: (down: DownTo) => withDown('OK: show Greeks', down),
     greeks: (down: DownTo) => withDown('OK: show prices', down),
@@ -69,10 +75,17 @@ export const CHAIN_HINT = {
 /** The ladder's two views: the prices, or the server's Greeks. */
 export type LadderView = keyof typeof CHAIN_COPY.view
 
+/** What a half shows: a view, or both side by side (Monitor size: layout.ts chainFit). */
+export type LadderShown = LadderView | 'both'
+
+const PRICE_HEAD = ['OI', 'IV', 'Change', 'LTP'] as const
+const GREEKS_HEAD = ['Vega', 'Theta', 'Gamma', 'Delta'] as const
+
 /** Each view's columns on the call's side, outer to inner (the put's side mirrors them). */
-export const LADDER_HEAD: Readonly<Record<LadderView, readonly string[]>> = {
-  price: ['OI', 'IV', 'Change', 'LTP'],
-  greeks: ['Vega', 'Theta', 'Gamma', 'Delta'],
+export const LADDER_HEAD: Readonly<Record<LadderShown, readonly string[]>> = {
+  price: PRICE_HEAD,
+  greeks: GREEKS_HEAD,
+  both: [...GREEKS_HEAD, ...PRICE_HEAD],
 }
 
 /** The strike column's head. */
