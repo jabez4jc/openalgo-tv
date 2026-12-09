@@ -56,7 +56,7 @@ the Key Manager. The Android build does not change.
    keys); then the M70B, installed with Apps2Samsung: the main design's walk, the screensaver over a still chart,
    and a 4-pane memory reading.
 
-   Desktop, 9 Dec, signed in to the owner's server: the app's page logged nothing under its policy but the
+   Desktop, 9 Dec, signed in to the contributor's server: the app's page logged nothing under its policy but the
    missing `webapis.js` (the TV's own). The frame ran its prelude, registered `deliver`, held the OpenScript
    runtime, and reported the page's CSP probe blocked by both policies (the app's, which it inherits, and its
    own). The chart opened 1.1 s after sign-in with the web layout's three panes; the watchlist's pick, Symbol
@@ -70,7 +70,7 @@ the Key Manager. The Android build does not change.
    hand-picked list lacked it. Every name in the build was then checked against MDN's browser-compat-data
    8.1.12: of the names newer than Chrome 85, only `throwIfAborted` and canvas `roundRect` (Chrome 99, nine
    unguarded calls that draw labels) are called without a guard. Both are now polyfilled and in the scan.
-   The owner found the `http://192.168.` prefill in the way of a public https address: the field now starts
+   The contributor found the `http://192.168.` prefill in the way of a public https address: the field now starts
    empty (design 5.1). Resolution: Samsung gives a web app a 1920x1080 screen on UHD models as on HD ones
    (developer.samsung.com, "Managing Screen Resolution"); the viewport's 2x zoom of the 960x540 layout is left
    out of the frame's own `devicePixelRatio` (measured in Chrome under mobile emulation), so the chart drew
@@ -81,9 +81,9 @@ the Key Manager. The Android build does not change.
    M70B, 9 Dec, second install (`f6f29b9d`): the charts loaded their data, but every pane was a thin strip.
    GridDom's root was `{ position: fixed, inset: 0 }`, and Chromium 85 has no CSS `inset` (Chrome 87): it drops
    it, the root shrinks to its content, and the grid shares that height between the panes. Found in a headless
-   Chromium 85 (the M70B's engine) under the TV's 960 viewport, signed in to the owner's server with an approved
+   Chromium 85 (the M70B's engine) under the TV's 960 viewport, signed in to the contributor's server with an approved
    code; with the four sides written out, the panes measured 52 to 374 px there and all three drew, at 1003
-   device px for 502 CSS px. The scan now fails a style object with `position` and `inset`. Owner, 9 Dec: "add
+   device px for 502 CSS px. The scan now fails a style object with `position` and `inset`. Contributor, 9 Dec: "add
    the Monitor layout": Settings, on Tizen only, offers Screen size TV or Monitor (design D6). Monitor lays out
    at 1920x1080; in the same Chromium it opens at 1920x1080 at 1x before the first render. The watchlist and
    option chain, laid out by arithmetic for 960x540, filled only the top half there, so they keep that design
@@ -97,10 +97,10 @@ the Key Manager. The Android build does not change.
    Chromium 85 drops whole (`:is()` is Chrome 88). The frame's shim now rewrites each stylesheet as it arrives:
    `:is()` as `:-webkit-any()`, `inset` as its four sides. In headless Chromium 85 the library's two rules over a
    two-column grid gave the maximized cell 478 x 540 px, and 960 x 540 with the shim. The library's `:has()` and
-   container queries stay dropped. Owner, 10 Dec: an expired future shows as its index (design 7). The fourth
+   container queries stay dropped. Contributor, 10 Dec: an expired future shows as its index (design 7). The fourth
    install checks full screen in a grid of two and of four, and Back to the grid.
 
-   M70B, 10 Dec, fourth install (`330b8ad3`): full screen works (owner).
+   M70B, 10 Dec, fourth install (`330b8ad3`): full screen works (contributor).
 
 Each task: the failing test first, then the code; `npm run lint && npm run typecheck && npm test &&
 npm run test:scripts && npm run boundaries` before each push. The phone needs none of it.

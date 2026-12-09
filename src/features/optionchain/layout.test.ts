@@ -128,7 +128,7 @@ test("the fullest header fits 864 dp: 'Underlying: ' and 40 characters give up w
   expect(widths[0]).toBeGreaterThanOrEqual(pill('Underlying: BAJAJ-AUTO'))
 })
 
-// Monitor size (Tizen design D6; owner, 10 Dec 2026: "20 rows, both views"): 1920 x 1080 dp at 1x
+// Monitor size (Tizen design D6; contributor, 10 Dec 2026: "20 rows, both views"): 1920 x 1080 dp at 1x
 // less the safe area. The ladder takes the height the other rows leave, and a half shows the Greeks
 // and the prices side by side, each column at its view's width, so the fullest row of each fits.
 test('Monitor size: 20 rows, the Greeks and the prices side by side, within 1824 x 1026 dp', () => {

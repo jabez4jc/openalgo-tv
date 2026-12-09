@@ -15,7 +15,7 @@
 // - The web's theme (`widget.theme`), comparisons and alerts stay on the web.
 // - An NFO or BFO future whose expiry has closed is shown as its index (or NSE stock), as
 //   `spotOfExpiredFuture` names it, with that instrument's drawings and its data's default
-//   variant; the future's drawings stay beside the pane (owner, 10 Dec 2026).
+//   variant; the future's drawings stay beside the pane (contributor, 10 Dec 2026).
 import type { JSONValue, PaneDrawings } from '~/dom/bridge/protocol'
 import { spotOfExpiredFuture } from '~/market/options/target'
 import type { GridProjection } from './contract'

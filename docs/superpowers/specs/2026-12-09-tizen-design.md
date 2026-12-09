@@ -49,14 +49,14 @@ OpenAlgo TV is React with a web chart page, so it becomes a `.wgt`.
   (Custom WGT / TPK, or `apps2samsung-cli install <wgt> --tv <ip>`). Apps2Samsung signs the package with a Samsung
   certificate made from the trader's own Samsung account for their TV, with the TV in Developer Mode. There is no
   Samsung store listing. The release process gains the `.wgt` and its `.sha256` beside the APK.
-- **D6. Screen size** (owner, 2026-12-09: "add the Monitor layout"). Samsung gives a web app 1920x1080 CSS px on
+- **D6. Screen size** (contributor, 2026-12-09: "add the Monitor layout"). Samsung gives a web app 1920x1080 CSS px on
   HD and UHD models alike; there is no 4K plane. Settings, on Tizen only, offers Screen size: TV (the default, the
   960x540 layout at 2x, for a room) or Monitor (laid out at 1920x1080 at 1x, for a desk). The choice is kept in
   the app's `localStorage` (`oa.screen`), set before the first render, and not written to the server; a switch
   restarts the app. The watchlist, laid out by arithmetic for 960x540, keeps that design scaled to fill on Monitor.
-  The option chain lays out at Monitor's size (owner, 2026-12-10: "20 rows, both views"): its ladder takes the
+  The option chain lays out at Monitor's size (contributor, 2026-12-10: "20 rows, both views"): its ladder takes the
   height the other rows leave, 20 strikes, and each side shows the Greeks and the prices together, so it has no
-  view to switch. It asks for 9 strikes either side (owner, 2026-12-10): the 19 strikes and the spot's row fill its
+  view to switch. It asks for 9 strikes either side (contributor, 2026-12-10): the 19 strikes and the spot's row fill its
   20 rows. Android TV is unchanged.
 
 **On Tizen, by area:**

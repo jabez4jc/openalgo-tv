@@ -659,7 +659,7 @@ bottom row (ruling M3-R1, section 5.3).
   them. The header is bounded (task 8b): `Underlying: <name>` gives up width, its words ending in an ellipsis, so the
   longest underlying `chainTargetOf` accepts (40 characters) never pushes the spot, its change or the view pill off
   the 864 dp; the layout test measures the fullest header in Roboto, and `Underlying: NIFTYNXT50` still reads whole
-  beside the fullest spot. The ladder asks for 3 strikes either side (`strike_count` 3, owner 2026-12-10: the 7 strikes
+  beside the fullest spot. The ladder asks for 3 strikes either side (`strike_count` 3, contributor, 2026-12-10: the 7 strikes
   its rows hold; ATM centred) plus the spot row, with 7 rows on screen
   (`LADDER_ROW_H` 38 dp, 4 dp between rows) and windowed like the tiles. Each row has a call half and a put half, each
   focusable, with 8 dp side padding and 4 dp top and bottom inside its ring, around a 96 dp strike column. Rows are
@@ -990,7 +990,7 @@ told which web setup the TV's changes were made over (`markTvChange(base)`), and
 - **Drawings:** each pane's drawings for its own instrument go into the chart; its other instruments' documents are set
   when that instrument is shown. Drawings are read-only: there is no rail and no pointer.
 - **Removed:** the web's theme and comparisons. The flat chart settings are applied after each web apply.
-- **Expired futures** (owner, 2026-12-10: "swap expired futures for the index automatically"): a pane on an NFO or BFO
+- **Expired futures** (contributor, 2026-12-10: "swap expired futures for the index automatically"): a pane on an NFO or BFO
   future whose expiry day has closed (15:30 IST) shows the index in its place, on its index exchange (NIFTY's on
   `NSE_INDEX`, SENSEX's on `BSE_INDEX`), and an NFO stock future shows the NSE stock. It takes that instrument's
   drawings and its data's default variant; the future's drawings stay with the future. The same holds for a pane the

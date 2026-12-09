@@ -1187,7 +1187,7 @@ code is the run's `BUILD_NUMBER`, and its two builds need its two Gradle runs.
 
 ## Expired futures show as their index (nothing copied)
 
-Owner, 10 Dec 2026: "swap expired futures for the index automatically". Nothing was copied from the phone, and no
+Contributor, 10 Dec 2026: "swap expired futures for the index automatically". Nothing was copied from the phone, and no
 copied part changed. Written for the TV (not a copy): `futureOf` in `src/market/instruments/derivative.ts` (a
 future's underlying and expiry, by the same symbol pattern as `derivativeOf`); `spotOfExpiredFuture` in
 `src/market/options/target.ts`, beside that file's copied `INDEX_OPTION_UNDERLYINGS` and `listed`, which are

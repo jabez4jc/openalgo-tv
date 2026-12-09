@@ -217,7 +217,7 @@ describe('a web layout larger than the cap (Review Focus 1)', () => {
   })
 })
 
-describe('an expired future on the web (owner, 10 Dec: "swap expired futures for the index")', () => {
+describe('an expired future on the web (contributor, 10 Dec: "swap expired futures for the index")', () => {
   const FUT = 'NFO:NIFTY27OCT26FUT'
   /** The shared example with p0 on NIFTY's October future, which has drawings of its own. */
   function withFuture(): ChartSetup {

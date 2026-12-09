@@ -78,7 +78,7 @@ const DeskSchema = EntrySchema.extend({ v: z.literal(1), signIn: z.number() })
 
 /**
  * The desk with each pane on an expired future, shown or kept off screen, on what the TV shows in
- * its place (`withoutExpired`, owner 10 Dec 2026): a future kept on the TV expires there too.
+ * its place (`withoutExpired`, contributor, 10 Dec 2026): a future kept on the TV expires there too.
  */
 export function deskWithoutExpired(desk: DeskEntry, now: number = Date.now()): DeskEntry {
   type Pane = { [k: string]: JSONValue }

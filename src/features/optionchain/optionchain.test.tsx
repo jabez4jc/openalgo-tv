@@ -2078,7 +2078,7 @@ describe("the option chain's finishing fixes (task 8b)", () => {
   })
 })
 
-describe('Monitor size (Tizen, 1920 x 1080; owner, 10 Dec 2026: "20 rows, both views")', () => {
+describe('Monitor size (Tizen, 1920 x 1080; contributor, 10 Dec 2026: "20 rows, both views")', () => {
   beforeEach(() => {
     mockScreen.size = 'monitor'
   })

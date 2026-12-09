@@ -178,7 +178,7 @@ describe('on the TV (the profile storage)', () => {
   })
 })
 
-describe('an expired future the desk keeps (owner, 10 Dec: "swap expired futures for the index")', () => {
+describe('an expired future the desk keeps (contributor, 10 Dec: "swap expired futures for the index")', () => {
   const future = (id: string, symbol: string) => ({
     id,
     symbol,

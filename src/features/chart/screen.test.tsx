@@ -4317,7 +4317,7 @@ describe('app opens, Sync now and a lost renderer: the TV keeps its changes (tas
     expect(chartSync.tvBases.at(-1)).toEqual(fakeBase(7))
   })
 
-  test('an expired future the TV kept is shown as its index when the app opens again (owner, 10 Dec)', async () => {
+  test('an expired future the TV kept is shown as its index when the app opens again (contributor, 10 Dec)', async () => {
     const FUT = { id: 'p0', symbol: 'NIFTY27OCT22FUT', exchange: 'NFO', interval: '15m' }
     chartSync = fakeChartSync({ epoch: 1 })
     chartSync.answer = fakePrepared(GRID, 1)

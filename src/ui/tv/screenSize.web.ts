@@ -1,4 +1,4 @@
-// The screen size on Tizen (the owner's Monitor layout, 9 Dec). Samsung gives a web app a 1920 x
+// The screen size on Tizen (the contributor's Monitor layout, 9 Dec). Samsung gives a web app a 1920 x
 // 1080 screen on HD and UHD models alike (developer.samsung.com, "Managing Screen Resolution").
 // - TV: the 960 x 540 dp layout (design 5), the viewport 960 wide, which the TV zooms 2x: sized to
 //   be read across a room.

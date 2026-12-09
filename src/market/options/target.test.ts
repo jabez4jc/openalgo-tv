@@ -62,7 +62,7 @@ test('pickerTargets: each underlying once, in the list’s order, and nothing fo
   expect(pickerTargets([])).toEqual([])
 })
 
-describe('spotOfExpiredFuture: what the TV shows for an expired future (owner, 10 Dec)', () => {
+describe('spotOfExpiredFuture: what the TV shows for an expired future (contributor, 10 Dec)', () => {
   /** An IST wall-clock time as epoch ms (IST is UTC+05:30). */
   const ist = (y: number, mo: number, d: number, h: number, mi: number) =>
     Date.UTC(y, mo - 1, d, h, mi) - 330 * 60_000

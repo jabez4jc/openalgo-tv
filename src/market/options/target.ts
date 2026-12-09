@@ -88,7 +88,7 @@ export function pickerTargets(items: readonly WatchItem[]): ChainTarget[] {
 }
 
 /**
- * What the TV shows in place of an NFO or BFO future whose expiry day has closed (owner, 10 Dec
+ * What the TV shows in place of an NFO or BFO future whose expiry day has closed (contributor, 10 Dec
  * 2026: "swap expired futures for the index automatically"): a listed index's future is the index
  * on its index exchange, an NFO stock future the NSE stock. Null for anything else: a future not
  * yet expired, an option, a BFO future on no listed index, and MCX and CDS futures, which have no
