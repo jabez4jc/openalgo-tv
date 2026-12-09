@@ -64,5 +64,19 @@ the Key Manager. The Android build does not change.
    the polyfills and `jitless` from the web bundle while the Chromium 85 scan passed it; the entry now uses a
    literal from each, and the web export fails without them.
 
+   M70B, 9 Dec, first install (`474d19fd`): the app filled the screen (the 960-wide viewport holds), and sign-in
+   with the TV keyboard and a code worked. Every pane said "Could not load ...: e.throwIfAborted is not a
+   function": the chart page calls `AbortSignal.prototype.throwIfAborted` (Chrome 100) unguarded, and the scan's
+   hand-picked list lacked it. Every name in the build was then checked against MDN's browser-compat-data
+   8.1.12: of the names newer than Chrome 85, only `throwIfAborted` and canvas `roundRect` (Chrome 99, nine
+   unguarded calls that draw labels) are called without a guard. Both are now polyfilled and in the scan.
+   The owner found the `http://192.168.` prefill in the way of a public https address: the field now starts
+   empty (design 5.1). Resolution: Samsung gives a web app a 1920x1080 screen on UHD models as on HD ones
+   (developer.samsung.com, "Managing Screen Resolution"); the viewport's 2x zoom of the 960x540 layout is left
+   out of the frame's own `devicePixelRatio` (measured in Chrome under mobile emulation), so the chart drew
+   at 960x540 and stretched. The frame's name now carries the app's ratio with the zoom, and the shim raises
+   the frame's to it: in the same measurement the chart's canvases went from 480 to 960 device px for 480
+   CSS px. The second install checks the chart, its sharpness, the keys and the reopen.
+
 Each task: the failing test first, then the code; `npm run lint && npm run typecheck && npm test &&
 npm run test:scripts && npm run boundaries` before each push. The phone needs none of it.
