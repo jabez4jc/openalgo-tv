@@ -69,7 +69,8 @@ OpenAlgo TV is React with a web chart page, so it becomes a `.wgt`.
 | Remote keys | `useTVEventHandler` key downs | `keydown`: arrows 37 to 40, OK 13, Back 10009; Play/Pause 10252 and Channel Up/Down 427/428 registered with `tizen.tvinputdevice` |
 | Back on the first screen | Android leaves the app | `tizen.application.getCurrentApplication().exit()` |
 | Keep the screen awake | expo-keep-awake | `webapis.appcommon.setScreenSaver(off)` while a chart shows |
-| Chart sync's module files | expo-file-system | the existing in-memory store (`memoryFiles.ts`): modules are read again on each app open |
+| Chart sync's files | expo-file-system | in memory and in IndexedDB (`storedFiles.ts`), so the web's setup and its modules are there at the next app open (contributor, 2026-12-10); without IndexedDB, in memory only |
+| The model in the device name | expo-device | `webapis.productinfo.getRealModel()`, with the public `productinfo` privilege (contributor, 2026-12-10) |
 | Text entry | Gboard for TV | Samsung's on-screen keyboard over `<input>` |
 | Layout | 960x540 dp inside the safe area | TV: the same 960x540 layout, scaled to the engine's 1920x1080 CSS px; Monitor: laid out at 1920x1080 (D6) |
 

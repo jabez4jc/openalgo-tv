@@ -233,7 +233,7 @@ storage gate, copy from before sync or drawing budget; custom JavaScript is neve
 | `src/core/chartsync/schemas.ts` | `77b8a83` | `src/core/chartsync/schemas.ts` | Unchanged. |
 | `src/core/chartsync/schemas.test.ts` | `77b8a83` | `src/core/chartsync/schemas.test.ts` | Unchanged. |
 | `src/core/chartsync/files.ts` | `77b8a83` | `src/core/chartsync/files.ts` | Unchanged. |
-| `src/core/chartsync/memoryFiles.ts` | `77b8a83` | `src/core/chartsync/memoryFiles.ts` | Unchanged. |
+| `src/core/chartsync/memoryFiles.ts` | `77b8a83` | `src/core/chartsync/memoryFiles.ts` | Unchanged until 10 Dec 2026, when it began to export its key as `fileKey`, for the web's `storedFiles.ts` (below). The phone needs no change. |
 | `src/core/chartsync/bindings.ts` | `77b8a83` | `src/core/chartsync/bindings.ts` | Unchanged. |
 | `src/core/chartsync/libraryVersions.ts` | `77b8a83` | `src/core/chartsync/libraryVersions.ts` | Unchanged. |
 | `src/core/chartsync/libraryVersions.test.ts` | `77b8a83` | `src/core/chartsync/libraryVersions.test.ts` | Unchanged. It reads the installed `openalgo-charts`, so this task installs `openalgo-charts` `2.7.5` (Global Constraints; task 4 was to add it). |
@@ -1196,3 +1196,20 @@ unchanged; `withoutExpired` in `src/core/chartsync/projectGrid.ts` (the grid pro
 `src/features/chart/tvDesk.ts`, applied where a page takes its desk (`useGridPage.ts`). The phone shows the web
 layout's first chart through its own `project.ts`, not checked here for expired futures; whether it wants the same
 rule is the owner's call.
+
+## Samsung: chart sync's files kept between opens, and the TV's model (nothing copied)
+
+Contributor, 10 Dec 2026: "fix items 1 and 2", after a review of what the Samsung build lacked against Android.
+
+- **Chart sync's files.** On Android they are files (`bindings.ts`, expo-file-system), so the web's chart setup and
+  its modules are there at the next app open. On web they were in memory only. Written for the TV (not a copy):
+  `src/core/chartsync/storedFiles.ts` keeps them in memory and writes each change through to a store that outlives
+  the app, read into memory before the first call answers; `src/core/chartsync/bindings.web.ts` gives it IndexedDB.
+  A write the store refuses lasts the app open and deletes the store's older file. The copied `memoryFiles.ts`
+  exports its key as `fileKey` (above); the copied `files.ts` and `bindings.ts` are unchanged.
+- **The TV's model.** Android sends `OpenAlgo TV (<model>)` from expo-device; a Samsung TV's browser names no model.
+  Written for the TV: `src/core/auth/bindings.web.ts`, in place of the copied `bindings.ts` on web, with the same
+  browser calls and the model from `webapis.productinfo.getRealModel()` (the `productinfo` privilege in
+  `tizen/app/config.xml`). The copied `bindings.ts` and `deviceName.ts` are unchanged.
+
+The phone needs none of it: it is Android and iOS only.
