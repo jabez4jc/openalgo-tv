@@ -1,4 +1,4 @@
-import { isBack, tvEventOf } from './keys'
+import { isBack, registerKeys, TIZEN_KEYS, tvEventOf } from './keys'
 
 const down = (keyCode: number) => ({ type: 'keydown', keyCode })
 const up = (keyCode: number) => ({ type: 'keyup', keyCode })
@@ -39,4 +39,28 @@ test('Back is not a remote event: BackHandler has it, as on Android', () => {
 test('any other key is none', () => {
   expect(tvEventOf(down(65))).toBeNull()
   expect(tvEventOf({ type: 'keypress', keyCode: 13 })).toBeNull()
+})
+
+test('the keys Tizen sends only once asked are registered, each on its own', () => {
+  const asked: string[] = []
+  const input = {
+    registerKey(name: string) {
+      asked.push(name)
+      if (name === 'MediaPause') throw new Error('not supported')
+    },
+  }
+  expect(registerKeys(input)).toEqual(TIZEN_KEYS.filter((k) => k !== 'MediaPause'))
+  expect(asked).toEqual([...TIZEN_KEYS])
+  expect(TIZEN_KEYS).toEqual([
+    'MediaPlayPause',
+    'MediaPlay',
+    'MediaPause',
+    'ChannelUp',
+    'ChannelDown',
+    'Info',
+  ])
+})
+
+test('a browser, with no Tizen, registers nothing', () => {
+  expect(registerKeys(undefined)).toEqual([])
 })

@@ -3,14 +3,20 @@
 // where history may not change the path (a SecurityError) and the path is the package's place on
 // disk, not a route. The router starts at '/', and history writes are no-ops there, so navigation
 // lives in memory and Back never pops a browser entry. A Back no screen takes goes back a route, as
-// expo-router's own listener does on Android; on the first route it leaves the app.
+// expo-router's own listener does on Android; on the first route it leaves the app. On Tizen the
+// remote's media, channel and Info keys reach the app once registered (Tizen plan T2, task 4).
 import './polyfills'
+import './jitless'
 import '@expo/metro-runtime'
 import { ExpoRoot, router } from 'expo-router'
 import { ctx } from 'expo-router/_ctx'
 import { renderRootComponent } from 'expo-router/build/renderRootComponent'
 import { Head } from 'expo-router/head'
+import { registerKeys } from './keys'
 import { BackHandler, onUnhandledBack } from './remote'
+
+type Tizen = { tvinputdevice?: { registerKey(name: string): void } }
+registerKeys((globalThis as { tizen?: Tizen }).tizen?.tvinputdevice)
 
 if (typeof location !== 'undefined' && location.protocol === 'file:') {
   const none = () => {}

@@ -37,3 +37,27 @@ export function tvEventOf(e: KeyLike): TvEvent | null {
 
 /** A Back key down: what BackHandler answers. */
 export const isBack = (e: KeyLike): boolean => e.type === 'keydown' && BACK.has(e.keyCode)
+
+/** The keys a Tizen app gets only once it registers them (each reached the page in T0's probe). */
+export const TIZEN_KEYS = [
+  'MediaPlayPause',
+  'MediaPlay',
+  'MediaPause',
+  'ChannelUp',
+  'ChannelDown',
+  'Info',
+] as const
+
+/** Registers TIZEN_KEYS with `input` (tizen.tvinputdevice); one the TV refuses is skipped. Returns
+ *  the keys registered. */
+export function registerKeys(input: { registerKey(name: string): void } | undefined): string[] {
+  if (!input) return []
+  return TIZEN_KEYS.filter((name) => {
+    try {
+      input.registerKey(name)
+      return true
+    } catch {
+      return false
+    }
+  })
+}
