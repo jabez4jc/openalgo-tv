@@ -37,9 +37,24 @@ test('an API Chromium 85 lacks is a problem until it is polyfilled', () => {
   )
 })
 
+// The chart page called both unguarded on the M70B (T2 task 7): throwIfAborted stopped every pane's
+// history, and roundRect draws the price and legend labels.
+test('AbortSignal.throwIfAborted and canvas roundRect are problems until polyfilled', () => {
+  const code = 'signal.throwIfAborted(); ctx.beginPath(); ctx.roundRect(0, 0, 8, 4, 2); ctx.fill()'
+  assert.deepEqual(
+    problems(code, new Set())
+      .map((p) => p.split(':')[0])
+      .sort(),
+    ['.roundRect', '.throwIfAborted'],
+  )
+  assert.deepEqual(problems(code, new Set(['throwIfAborted', 'roundRect'])), [])
+})
+
 test("the polyfills are read from the app's polyfill file", () => {
   const names = polyfilled(
     readFileSync(new URL('../src/tv-web/polyfills.ts', import.meta.url), 'utf8'),
   )
-  for (const name of ['at', 'hasOwn', 'findLast', 'randomUUID']) assert.ok(names.has(name), name)
+  for (const name of ['at', 'hasOwn', 'findLast', 'randomUUID', 'throwIfAborted', 'roundRect']) {
+    assert.ok(names.has(name), name)
+  }
 })

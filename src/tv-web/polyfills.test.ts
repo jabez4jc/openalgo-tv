@@ -9,6 +9,8 @@ import {
   hasOwn,
   randomUUID,
   replaceChildren,
+  roundRect,
+  throwIfAborted,
   timeout,
   toSpliced,
 } from './polyfills'
@@ -62,6 +64,45 @@ test('replaceChildren, crypto.randomUUID, URL.canParse', () => {
   expect(canParse('https://a.b/c')).toBe(true)
   expect(canParse('c', 'https://a.b/')).toBe(true)
   expect(canParse('nope')).toBe(false)
+})
+
+test('AbortSignal.throwIfAborted throws an AbortError once aborted, with no reason to read', () => {
+  const c = new AbortController()
+  expect(() => throwIfAborted.call(c.signal)).not.toThrow()
+  c.abort()
+  // Chromium 85 has no signal.reason: the error is made here
+  const old = { aborted: true } as AbortSignal
+  expect(() => throwIfAborted.call(old)).toThrow(expect.objectContaining({ name: 'AbortError' }))
+  const why = new Error('stopped')
+  const now = { aborted: true, reason: why } as AbortSignal
+  expect(() => throwIfAborted.call(now)).toThrow(why)
+})
+
+test('canvas roundRect traces the rectangle with its corners cut to the radius', () => {
+  const calls: string[] = []
+  const path = new Proxy({} as CanvasPath, {
+    get:
+      (_, name) =>
+      (...a: number[]) =>
+        calls.push(`${String(name)} ${a.join(' ')}`),
+  })
+  roundRect.call(path, 10, 20, 100, 40, 5)
+  expect(calls).toEqual([
+    'moveTo 15 20',
+    'arcTo 110 20 110 60 5',
+    'arcTo 110 60 10 60 5',
+    'arcTo 10 60 10 20 5',
+    'arcTo 10 20 110 20 5',
+    'closePath ',
+    'moveTo 10 20',
+  ])
+  calls.length = 0
+  // a radius past half the short side is cut to it; a list uses its first corner
+  roundRect.call(path, 0, 0, 8, 4, [9, 1])
+  expect(calls[0]).toBe('moveTo 2 0')
+  calls.length = 0
+  roundRect.call(path, 0, 0, 8, 4)
+  expect(calls[1]).toBe('arcTo 8 0 8 4 0')
 })
 
 test('AbortSignal.timeout aborts after its time', () => {

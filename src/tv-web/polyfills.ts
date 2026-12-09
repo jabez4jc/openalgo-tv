@@ -58,6 +58,34 @@ export function timeout(ms: number) {
   return c.signal
 }
 
+/** Chromium 85 has no `signal.reason` either: without one the error is an AbortError, as
+ *  abort() with no argument gives. */
+export function throwIfAborted(this: AbortSignal) {
+  if (this.aborted)
+    throw this.reason ?? new DOMException('This operation was aborted', 'AbortError')
+}
+
+// ponytail: one radius for all four corners (a list uses its first), which is all the chart page
+// passes; per-corner and elliptical radii if a caller needs them.
+export function roundRect(
+  this: CanvasPath,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radii: number | number[] = 0,
+) {
+  const first = Array.isArray(radii) ? radii[0] : radii
+  const r = Math.max(0, Math.min(Number(first) || 0, Math.abs(w) / 2, Math.abs(h) / 2))
+  this.moveTo(x + r, y)
+  this.arcTo(x + w, y, x + w, y + h, r)
+  this.arcTo(x + w, y + h, x, y + h, r)
+  this.arcTo(x, y + h, x, y, r)
+  this.arcTo(x, y, x + w, y, r)
+  this.closePath()
+  this.moveTo(x, y)
+}
+
 export function canParse(url: string, base?: string) {
   try {
     new URL(url, base)
@@ -75,5 +103,11 @@ fill(Array.prototype, 'findLastIndex', findLastIndex)
 fill(Array.prototype, 'toSpliced', toSpliced)
 if (typeof Element !== 'undefined') fill(Element.prototype, 'replaceChildren', replaceChildren)
 if (typeof crypto !== 'undefined') fill(Object.getPrototypeOf(crypto), 'randomUUID', randomUUID)
-if (typeof AbortSignal !== 'undefined') fill(AbortSignal, 'timeout', timeout)
+if (typeof AbortSignal !== 'undefined') {
+  fill(AbortSignal, 'timeout', timeout)
+  fill(AbortSignal.prototype, 'throwIfAborted', throwIfAborted)
+}
+if (typeof CanvasRenderingContext2D !== 'undefined') {
+  fill(CanvasRenderingContext2D.prototype, 'roundRect', roundRect)
+}
 fill(URL, 'canParse', canParse)

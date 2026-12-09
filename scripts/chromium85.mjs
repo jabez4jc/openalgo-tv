@@ -7,6 +7,9 @@ import { createRequire } from 'node:module'
 const { parse } = createRequire(import.meta.url)('@babel/parser')
 
 // Statics and methods newer than Chromium 85, by the object's global name or the method's name.
+// The list is picked by hand. On 9 Dec 2026 every name in the Tizen build was checked against MDN's
+// browser-compat-data 8.1.12; of the names newer than Chrome 85, only throwIfAborted and roundRect
+// were called unguarded, and the M70B had already shown the first one.
 const STATICS = {
   Object: ['hasOwn', 'groupBy'],
   Map: ['groupBy'],
@@ -30,6 +33,8 @@ const METHODS = new Set([
   'checkVisibility',
   'isWellFormed',
   'toWellFormed',
+  'throwIfAborted',
+  'roundRect',
 ])
 const GLOBALS = new Set(['structuredClone'])
 
