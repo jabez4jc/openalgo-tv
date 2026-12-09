@@ -25,7 +25,8 @@ function random(bytes) {
 }
 
 function engine() {
-  const m = /Chrome\/(\d+)/.exec(navigator.userAgent)
+  // Samsung's agent names no Chrome: '(KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36'
+  const m = /(?:Chrome\/|Gecko\) )(\d+)\./.exec(navigator.userAgent)
   const major = m ? Number(m[1]) : 0
   row('Web engine', major >= 85 ? 'ok' : 'fail', navigator.userAgent)
   let version
@@ -106,11 +107,15 @@ async function subtle() {
 function keyManager() {
   const km = window.tizen && tizen.keymanager
   if (!km) return row('Key Manager', 'fail', 'tizen.keymanager is missing')
-  const alias = 'oatvprobe'
+  // An alias is { name } (a bare string is a TypeMismatchError), and saveData never overwrites:
+  // a name already there is an UnknownError, so it is removed first.
+  const alias = { name: 'oatvprobe' }
   const value = random(32)
   try {
     km.removeData(alias)
-  } catch {}
+  } catch (e) {
+    if (e.name !== 'NotFoundError') row('Key Manager clean-up', 'note', `${e.name} ${e.message}`)
+  }
   return new Promise((resolve) => {
     const done = (state, detail) => {
       row('Key Manager', state, detail)
@@ -118,7 +123,7 @@ function keyManager() {
     }
     try {
       km.saveData(
-        alias,
+        alias.name,
         value,
         null,
         () => {
@@ -201,7 +206,8 @@ async function call(name, url, init, good) {
     try {
       json = JSON.parse(text)
     } catch {}
-    row(name, good(res.status, json) ? 'ok' : 'fail', `${res.status} ${text.slice(0, 80)}`)
+    // Read at all answers the CORS question; an unexpected status is a note, not a block
+    row(name, good(res.status, json) ? 'ok' : 'note', `${res.status} ${text.slice(0, 80)}`)
     return json
   } catch (e) {
     row(name, 'fail', `${e.name}: ${await blockedOrUnreachable(url)}`)
@@ -246,7 +252,7 @@ async function network() {
     (s, j) => s === 200 && j !== null,
   )
   const token =
-    d && typeof d.token_endpoint === 'string' ? d.token_endpoint : `${server}/device/token`
+    d && typeof d.token_endpoint === 'string' ? d.token_endpoint : `${server}/oauth/device/token`
   await call(
     'Form POST',
     token,
