@@ -5,8 +5,15 @@
 // becomes the call Expo's injected script makes (expo/src/dom/injection.ts getInjectEventScript,
 // webview-wrapper.tsx's ref proxy), with no eval. The app's policy allows this text by its hash,
 // so it never changes with the props: those come in the frame's name. Plain ES2019, run as is.
+// The name also carries the app page's pixel ratio, its viewport's zoom included (ChartFrame's
+// pagePixels): the frame's own ratio leaves the zoom out, and the chart sizes its canvases by it.
 ;(() => {
   const app = window.parent
+  try {
+    const ratio = JSON.parse(window.name).pixelRatio
+    if (typeof ratio === 'number' && ratio > window.devicePixelRatio)
+      window.devicePixelRatio = ratio
+  } catch {}
   window.ReactNativeWebView = {
     postMessage: (message) => app.postMessage(String(message), '*'),
     injectedObjectJson: () => window.name,

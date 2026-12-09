@@ -37,6 +37,12 @@ const post = (frame: Frame, data: unknown) => frame.current?.contentWindow?.post
 const sendProps = (frame: Frame, json: string) =>
   post(frame, { event: { type: '$$props', data: { names: ['bridge'], props: JSON.parse(json) } } })
 
+/** Device pixels per CSS px on the app's page, the viewport's zoom included. The TV's 960-wide
+ *  viewport zooms the page 2x on its 1920 screen, which the frame's own devicePixelRatio does not
+ *  count (measured in Chrome, 9 Dec): the frame's shim raises its ratio to this, so the chart draws
+ *  at the screen's pixels and not at half. */
+const pagePixels = () => (window.devicePixelRatio || 1) * (window.visualViewport?.scale ?? 1)
+
 function parse(data: unknown): FromPage | null {
   if (typeof data !== 'string') return null
   try {
@@ -61,6 +67,7 @@ export const ChartFrame = forwardRef(function ChartFrame(
   const [first] = useState(() =>
     JSON.stringify({
       EXPO_DOM_HOST_OS: 'web',
+      pixelRatio: pagePixels(),
       initialProps: { names: ['bridge'], props: JSON.parse(json) },
     }),
   )

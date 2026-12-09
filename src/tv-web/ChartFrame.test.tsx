@@ -63,8 +63,23 @@ test('the page runs in a sandboxed frame that takes no focus, with its first pro
   expect(frame.tabIndex).toBe(-1)
   expect(JSON.parse(frame.name)).toEqual({
     EXPO_DOM_HOST_OS: 'web',
+    pixelRatio: 1,
     initialProps: { names: ['bridge'], props: { scheme: 'dark' } },
   })
+})
+
+// The TV's 960-wide viewport zooms the app's page 2x on its 1920 screen; the frame's own
+// devicePixelRatio stays 1 (measured in Chrome, 9 Dec), so the chart would draw at half.
+test("the frame's name carries the app's device pixels per CSS px, zoom included", async () => {
+  const w = window as { visualViewport: unknown }
+  const own = w.visualViewport
+  w.visualViewport = { scale: 2 }
+  try {
+    await show(<ChartFrame scheme="dark" bridge={noBridge} />)
+    expect(JSON.parse(frameOf().name).pixelRatio).toBe(2)
+  } finally {
+    w.visualViewport = own
+  }
 })
 
 test('the page gets its props when it says it is ready, and again when they change', async () => {

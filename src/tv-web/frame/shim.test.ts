@@ -47,6 +47,13 @@ describe('the chart frame shim', () => {
     expect(frame(json).w.ReactNativeWebView?.injectedObjectJson()).toBe(json)
   })
 
+  it("raises the frame's devicePixelRatio to the app's, so the chart draws at the screen's pixels", () => {
+    expect(frame(JSON.stringify({ pixelRatio: 2 })).w.devicePixelRatio).toBe(2)
+    expect(frame(JSON.stringify({ pixelRatio: 0.5 })).w.devicePixelRatio).toBe(1)
+    expect(frame(JSON.stringify({ pixelRatio: 'x' })).w.devicePixelRatio).toBe(1)
+    expect(frame('not json').w.devicePixelRatio).toBe(1)
+  })
+
   it("turns the app's event into the page's $$dom_event", () => {
     const f = frame()
     const heard: unknown[] = []
