@@ -106,6 +106,8 @@ async function setup(
     origin?: string
     feed?: FeedState
     server?: ReturnType<typeof fakeServer>
+    /** Strikes either side of the ATM the chain asks for: the screen's (3 at TV size). */
+    strikes?: number
   } = {},
 ) {
   const server = o.server ?? fakeServer()
@@ -129,7 +131,7 @@ async function setup(
   )
   const h = await renderHook(
     (p: Props) => {
-      const v = useOptionChain(p.target, p.expiry)
+      const v = useOptionChain(p.target, p.expiry, o.strikes ?? 3)
       views.push(v)
       return v
     },
@@ -172,7 +174,7 @@ afterEach(() => {
   useConnection.getState().reset()
 })
 
-test("reads the expiries, then the nearest expiry's chain with with_greeks true and strike_count 10; the ATM call's IV, delta, gamma, theta and vega are the reply's", async () => {
+test("reads the expiries, then the nearest expiry's chain with with_greeks true and the screen's strike_count; the ATM call's IV, delta, gamma, theta and vega are the reply's", async () => {
   const h = await setup()
   await settle()
   expect(h.server.of('expiry', 'optionchain').map((c) => [c.id, c.body])).toEqual([
@@ -183,7 +185,7 @@ test("reads the expiries, then the nearest expiry's chain with with_greeks true 
         underlying: 'NIFTY',
         exchange: 'NFO',
         expiry_date: '02DEC26',
-        strike_count: 10,
+        strike_count: 3,
         with_greeks: true,
       },
     ],
@@ -322,7 +324,7 @@ test('NFO at 18:00 IST: one read and no poll; MCX (CRUDEOIL) at 18:00 IST: polle
   expect(nfo.chains()).toBe(2)
   await nfo.unmount()
 
-  const mcx = await setup({ target: CRUDEOIL })
+  const mcx = await setup({ target: CRUDEOIL, strikes: 9 })
   await settle()
   expect(mcx.server.of('expiry', 'optionchain').map((c) => c.body)).toEqual([
     { symbol: 'CRUDEOIL', exchange: 'MCX', instrumenttype: 'options' },
@@ -330,7 +332,7 @@ test('NFO at 18:00 IST: one read and no poll; MCX (CRUDEOIL) at 18:00 IST: polle
       underlying: 'CRUDEOIL',
       exchange: 'MCX',
       expiry_date: '16DEC26',
-      strike_count: 10,
+      strike_count: 9,
       with_greeks: true,
     },
   ])

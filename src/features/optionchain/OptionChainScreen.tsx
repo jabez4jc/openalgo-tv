@@ -227,7 +227,7 @@ export function OptionChainScreen({ from }: { from: Inst | null }) {
   const shown: LadderShown = fit.both ? 'both' : view
   const [picker, setPicker] = useState(false)
   const [pickerHint, setPickerHint] = useState<string>(CHAIN_HINT.pickerField)
-  const v = useOptionChain(target, asked)
+  const v = useOptionChain(target, asked, fit.strikes)
   const { optionsExchange, underlying } = target
 
   const chain = v.chain.kind === 'ready' ? v.chain.chain : null

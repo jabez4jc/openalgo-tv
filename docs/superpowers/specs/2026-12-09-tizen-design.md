@@ -56,7 +56,8 @@ OpenAlgo TV is React with a web chart page, so it becomes a `.wgt`.
   restarts the app. The watchlist, laid out by arithmetic for 960x540, keeps that design scaled to fill on Monitor.
   The option chain lays out at Monitor's size (owner, 2026-12-10: "20 rows, both views"): its ladder takes the
   height the other rows leave, 20 strikes, and each side shows the Greeks and the prices together, so it has no
-  view to switch. It still asks for 10 strikes either side. Android TV is unchanged.
+  view to switch. It asks for 9 strikes either side (owner, 2026-12-10): the 19 strikes and the spot's row fill its
+  20 rows. Android TV is unchanged.
 
 **On Tizen, by area:**
 

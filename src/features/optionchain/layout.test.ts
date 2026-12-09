@@ -25,6 +25,8 @@ import {
 test('the fullest ladder row fits', () => {
   expect(TV_FIT.rows).toBe(7)
   expect(TV_FIT.both).toBe(false)
+  // the chain asks for 3 strikes either side of the ATM: its 7 strikes fill the 7 rows
+  expect(TV_FIT.strikes).toBe(3)
   expect(chainFit(CONTENT)).toEqual(TV_FIT)
   expect(colsOf('price')).toEqual(LADDER_COLS)
   expect(colsOf('greeks')).toEqual(LADDER_COLS)
@@ -136,6 +138,12 @@ test('Monitor size: 20 rows, the Greeks and the prices side by side, within 1824
   expect(chainFit(box)).toEqual(f)
   expect(f.rows).toBe(20)
   expect(f.both).toBe(true)
+  // 9 strikes either side of the ATM: 19 strikes and the spot's row fill the 20 rows
+  expect(f.strikes).toBe(9)
+  for (const fit of [TV_FIT, f]) {
+    expect(2 * fit.strikes + 1).toBeLessThanOrEqual(fit.rows)
+    expect(2 * (fit.strikes + 1) + 1).toBeGreaterThan(fit.rows)
+  }
 
   // a half, outer to inner: Vega, Theta, Gamma, Delta, then OI, IV, Change, LTP
   const cols = colsOf('both')

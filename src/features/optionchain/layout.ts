@@ -13,7 +13,8 @@
 // - At Monitor size (Tizen design D6; owner, 10 Dec 2026: "20 rows, both views") the same rows and
 //   columns lay out in 1824 x 1026 dp at 1x: the ladder takes the height the other rows leave (20
 //   rows), and a half shows the Greeks and the prices side by side (eight columns), so there is no
-//   view to switch. `chainFit` works out both from the content box: TV_FIT and MONITOR_FIT.
+//   view to switch. `chainFit` works out both from the content box: TV_FIT and MONITOR_FIT, with
+//   the strikes either side of the ATM each asks the server for, as many as its rows hold.
 import { densePill, focus, spacing, type } from '~/ui/tokens'
 import { type Box, CONTENT, lineOf } from '~/ui/tv/box'
 import { windowInset } from '~/ui/tv/WindowedRows'
@@ -83,6 +84,12 @@ const OTHER_ROWS =
 export type ChainFit = {
   /** Ladder rows on screen at once. */
   rows: number
+  /**
+   * Strikes either side of the ATM the chain asks the server for (owner, 10 Dec 2026): as many as
+   * the rows hold strikes, 3 at TV size and 9 at Monitor's. The spot's row is one more: Monitor's
+   * 20 rows hold it too, and at TV size the farthest strike on one side is a press away.
+   */
+  strikes: number
   /** The Greeks and the prices side by side; else one view at a time. */
   both: boolean
   half: Box
@@ -112,6 +119,7 @@ export function chainFit(content: Box): ChainFit {
   const ladder = 2 * inset.y + rows * LADDER_ROW_H + (rows - 1) * LADDER_ROW_GAP
   return {
     rows,
+    strikes: Math.floor((rows - 1) / 2),
     both,
     half,
     halfInner,

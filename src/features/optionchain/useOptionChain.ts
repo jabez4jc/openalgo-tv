@@ -50,7 +50,6 @@ import { useConnection } from '~/core/services/connection'
 import { useServices } from '~/core/services/services'
 import { useMarketOpen } from '~/market/chart/marketOpen'
 import { expiryInstantMs, toDdmmmyy } from '~/market/options/expiry'
-import { DEFAULT_STRIKE_COUNT } from '~/market/options/live'
 import { ExpirySchema, type OptionChain, OptionChainSchema } from '~/market/options/schemas'
 import type { ChainTarget } from '~/market/options/target'
 import { chainEveryMs, EXPIRY_EMPTY_RECHECK_MS, expiriesStaleAt } from './model'
@@ -134,6 +133,7 @@ async function readChain(
   key: string,
   target: ChainTarget,
   code: string,
+  strikes: number,
   current: () => boolean,
   signal: AbortSignal | undefined,
 ): Promise<void> {
@@ -147,7 +147,7 @@ async function readChain(
         underlying: target.underlying,
         exchange: target.optionsExchange,
         expiry_date: code,
-        strike_count: DEFAULT_STRIKE_COUNT,
+        strike_count: strikes,
         with_greeks: true,
       },
       OptionChainSchema,
@@ -219,7 +219,12 @@ export const DROPPED_EXPIRY_FAILS = 3
  * expiries are read per underlying and again whenever the list goes stale while the screen is
  * active, the chain once per expiry shown and then polled; both again on `retry`.
  */
-export function useOptionChain(target: ChainTarget, asked: string | null): OptionChainView {
+export function useOptionChain(
+  target: ChainTarget,
+  asked: string | null,
+  /** Strikes either side of the ATM, as many as the screen's rows hold (layout.ts chainFit). */
+  strikes: number,
+): OptionChainView {
   const s = useServices()
   const active = useScreenActive()
   const live = useConnection((c) => c.feed) === 'live'
@@ -413,8 +418,18 @@ export function useOptionChain(target: ChainTarget, asked: string | null): Optio
   useEffect(() => {
     if (chainKey === null || code === null) return
     const t = { optionsExchange, underlying }
-    void readChain(reads, chainKey, t, code, currentFor(chainKey), signalFor(chainKey))
-  }, [reads, chainKey, code, optionsExchange, underlying, chainReads, currentFor, signalFor])
+    void readChain(reads, chainKey, t, code, strikes, currentFor(chainKey), signalFor(chainKey))
+  }, [
+    reads,
+    chainKey,
+    code,
+    optionsExchange,
+    underlying,
+    chainReads,
+    currentFor,
+    signalFor,
+    strikes,
+  ])
 
   const chain = chainKey !== null && ch?.key === chainKey ? ch.value : LOADING
   const ready = chain.kind === 'ready'
@@ -422,7 +437,8 @@ export function useOptionChain(target: ChainTarget, asked: string | null): Optio
   useEffect(() => {
     if (!active || everyMs === null || !ready || chainKey === null || code === null) return
     const t = { optionsExchange, underlying }
-    const run = () => readChain(reads, chainKey, t, code, currentFor(chainKey), signalFor(chainKey))
+    const run = () =>
+      readChain(reads, chainKey, t, code, strikes, currentFor(chainKey), signalFor(chainKey))
     const unregister = s.polling.register({ kind: 'custom', intervalMs: () => everyMs, run }, true)
     // registered again (shown again, the market's open, the feed's change): a read at once when
     // the last good one is older than the interval, and none is out
@@ -444,6 +460,7 @@ export function useOptionChain(target: ChainTarget, asked: string | null): Optio
     currentFor,
     signalFor,
     out,
+    strikes,
   ])
 
   const noList = expiries.kind !== 'ready' || expiries.list.length === 0

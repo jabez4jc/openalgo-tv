@@ -496,7 +496,8 @@ describe('the chain', () => {
         underlying: 'NIFTY',
         exchange: 'NFO',
         expiry_date: '02DEC26',
-        strike_count: 10,
+        // TV size: 3 strikes either side, the 7 strikes the 7 rows hold
+        strike_count: 3,
         with_greeks: true,
       },
     ])
@@ -2106,7 +2107,9 @@ describe('Monitor size (Tizen, 1920 x 1080; owner, 10 Dec 2026: "20 rows, both v
 
   test("20 rows around the ATM row, and each leg's Greeks and prices: the call's outer to inner, the put's mirrored", async () => {
     await open({ params: { exchange: 'NSE_INDEX', symbol: 'NIFTY' } })
-    // 21 strikes and the spot's row: the ATM row (item 10) centred in 20 shows items 0 to 19
+    // 9 strikes either side: the 19 strikes and the spot's row the 20 rows hold
+    expect(chainCalls().map((c) => (c.body as { strike_count?: number }).strike_count)).toEqual([9])
+    // the fake server's 21 strikes and the spot's row: the ATM row (item 10) centred in 20
     expect(shownRows()).toEqual(Array.from({ length: 20 }, (_, i) => i))
     const keys = (side: 'ce' | 'pe') =>
       screen

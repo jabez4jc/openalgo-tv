@@ -933,8 +933,8 @@ Written for the TV (not a copy):
   contract's underlying comes from its symbol (`derivativeOf`, task 3b), and an NSE stock opens its chain without a
   check (the expiry read says when it has none).
 - `src/features/optionchain/useOptionChain.ts` and `useOptionChain.test.tsx`: the expiries, the chain at the shown
-  expiry (`strike_count` 10, `with_greeks` true), and its poll, a `custom` polling consumer at `chainEveryMs` while the
-  screen is active. It stands for the phone's `src/features/optionchain/hooks/useOptionChain.ts`, `useChainFeed.ts` and
+  expiry (`with_greeks` true, `strike_count` the screen's: 3, or 9 at Tizen's Monitor size, since 10 Dec 2026), and
+  its poll, a `custom` polling consumer at `chainEveryMs` while the screen is active. It stands for the phone's `src/features/optionchain/hooks/useOptionChain.ts`, `useChainFeed.ts` and
   `src/market/options/data.ts`, on TanStack Query there. It keeps `data.ts`'s freshness rule (task 7 fix round 1): the
   option chain stays open for days (keep-awake), so while the screen is active the list is read again at
   `expiriesStaleAt`, when the screen shows again with a stale list (the phone's `enabled: active`), when the options
