@@ -78,5 +78,18 @@ the Key Manager. The Android build does not change.
    the frame's to it: in the same measurement the chart's canvases went from 480 to 960 device px for 480
    CSS px. The second install checks the chart, its sharpness, the keys and the reopen.
 
+   M70B, 9 Dec, second install (`f6f29b9d`): the charts loaded their data, but every pane was a thin strip.
+   GridDom's root was `{ position: fixed, inset: 0 }`, and Chromium 85 has no CSS `inset` (Chrome 87): it drops
+   it, the root shrinks to its content, and the grid shares that height between the panes. Found in a headless
+   Chromium 85 (the M70B's engine) under the TV's 960 viewport, signed in to the owner's server with an approved
+   code; with the four sides written out, the panes measured 52 to 374 px there and all three drew, at 1003
+   device px for 502 CSS px. The scan now fails a style object with `position` and `inset`. Owner, 9 Dec: "add
+   the Monitor layout": Settings, on Tizen only, offers Screen size TV or Monitor (design D6). Monitor lays out
+   at 1920x1080; in the same Chromium it opens at 1920x1080 at 1x before the first render. The watchlist and
+   option chain, laid out by arithmetic for 960x540, filled only the top half there, so they keep that design
+   scaled to fill. Left as they are: openalgo-charts' own CSS uses `inset`, `:is()` and container queries in its
+   dialogs, alerts and splitters, which the grid hides or does not open on the TV. The third install checks the
+   panes, the Screen size row and both sizes on the chart, the watchlist and the option chain.
+
 Each task: the failing test first, then the code; `npm run lint && npm run typecheck && npm test &&
 npm run test:scripts && npm run boundaries` before each push. The phone needs none of it.

@@ -19,7 +19,9 @@ OpenAlgo TV is React with a web chart page, so it becomes a `.wgt`.
 - **D1. The target engine** (Claude's call, from the device). The M70B runs Tizen 6.5, whose engine is Chromium 85
   (Samsung's web engine table). The bundle targets Chromium 85. openalgo-charts 2.7.5 uses optional chaining and `??`
   (Chromium 80+), so it runs as it ships. `Array.prototype.at`, `structuredClone`, `Object.hasOwn` and
-  `AbortSignal.timeout` are missing in Chromium 85 and are polyfilled wherever the bundle uses them.
+  `AbortSignal.timeout` are missing in Chromium 85 and are polyfilled wherever the bundle uses them, as are
+  `AbortSignal.prototype.throwIfAborted` and canvas `roundRect`, which the chart page calls (found on the M70B,
+  T2 task 7). CSS `inset` (Chromium 87) is written as its four sides.
 - **D2. The token store** (contributor, 2026-12-09: "Tizen Key Manager"; it rewords a CLAUDE.md security rule, so it
   needs the owner's OK). On Tizen the device token and refresh token live only in the Tizen Key Manager
   (`tizen.keymanager`). From Tizen 3.0 the Key Manager needs no privilege, and an app must not declare one. The
@@ -47,6 +49,12 @@ OpenAlgo TV is React with a web chart page, so it becomes a `.wgt`.
   (Custom WGT / TPK, or `apps2samsung-cli install <wgt> --tv <ip>`). Apps2Samsung signs the package with a Samsung
   certificate made from the trader's own Samsung account for their TV, with the TV in Developer Mode. There is no
   Samsung store listing. The release process gains the `.wgt` and its `.sha256` beside the APK.
+- **D6. Screen size** (owner, 2026-12-09: "add the Monitor layout"). Samsung gives a web app 1920x1080 CSS px on
+  HD and UHD models alike; there is no 4K plane. Settings, on Tizen only, offers Screen size: TV (the default, the
+  960x540 layout at 2x, for a room) or Monitor (laid out at 1920x1080 at 1x, for a desk). The choice is kept in
+  the app's `localStorage` (`oa.screen`), set before the first render, and not written to the server; a switch
+  restarts the app. The watchlist and option chain, laid out by arithmetic for 960x540, keep that design scaled to
+  fill on Monitor. Android TV is unchanged.
 
 **On Tizen, by area:**
 
@@ -57,7 +65,7 @@ OpenAlgo TV is React with a web chart page, so it becomes a `.wgt`.
 | Keep the screen awake | expo-keep-awake | `webapis.appcommon.setScreenSaver(off)` while a chart shows |
 | Chart sync's module files | expo-file-system | the existing in-memory store (`memoryFiles.ts`): modules are read again on each app open |
 | Text entry | Gboard for TV | Samsung's on-screen keyboard over `<input>` |
-| Layout | 960x540 dp inside the safe area | the same 960x540 layout, scaled to the engine's 1920x1080 CSS px |
+| Layout | 960x540 dp inside the safe area | TV: the same 960x540 layout, scaled to the engine's 1920x1080 CSS px; Monitor: laid out at 1920x1080 (D6) |
 
 ## 4. What the server must allow
 
@@ -135,5 +143,6 @@ node scripts/tizen-probe.mjs https://<openalgo-host>
 ## 7. Open
 
 - The owner's OK for D2 (the security rule's wording) and D5 (distribution), and for CLAUDE.md's product rule
-  "an Android TV app" becoming "an app for Android TV and Samsung Tizen".
+  "an Android TV app" becoming "an app for Android TV and Samsung Tizen", and for its layout rule naming D6's
+  Monitor size (laid out at 1920x1080 on Tizen, by the trader's choice).
 - Whether openalgo-mobile needs anything: no shared file changes in T0.
