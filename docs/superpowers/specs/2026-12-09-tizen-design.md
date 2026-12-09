@@ -61,9 +61,10 @@ OpenAlgo TV is React with a web chart page, so it becomes a `.wgt`.
 
 ## 4. What the server must allow
 
-- **Device sign-in on.** The server used for the first device (an HTTPS OpenAlgo on the internet) answers discovery
-  with `device_sign_in: false, reason: turned_off` (9 Dec 2026). Neither TV app can sign in until it is turned on
-  under Admin, Device sign-in.
+- **Device sign-in on.** The server used for the first device (an HTTPS OpenAlgo on the internet) answered
+  discovery with `device_sign_in: false, reason: turned_off` until its owner turned it on under Admin, Device
+  sign-in (9 Dec 2026). Its discovery now names device sign-in, `chart_sync`, `watchlists` version 1 and the live
+  feed at `wss://<host>/ws`; its `openalgo_version` "2.0" is web, not Desktop.
 - **Cross-origin reads: no server change.** A packaged app's requests carry `Origin: file://`, and the same server
   sends no `Access-Control-*` header, on a GET or on a preflight (an `OPTIONS` with `Authorization` requested
   answers 200 with none). The probe on the M70B read every reply all the same (section 5's results): Tizen's engine
@@ -107,10 +108,12 @@ node scripts/tizen-probe.mjs https://<openalgo-host>
   `wss://<host>/ws`.
 - **Keys:** MediaPlayPause, MediaPlay, MediaPause, ChannelUp, ChannelDown and Info registered, and the remote's keys
   reached the page.
-- **Key Manager, not yet:** saveData failed with "Provided alias already exists". The probe passed bare strings to
-  getData and removeData, which take a `KeyManagerAlias` dictionary (`{ name }` for the app's own data), so an
-  earlier run's value was never removed, and saveData never overwrites a name. D2's store therefore removes
-  `{ name }` (a NotFoundError is fine) before each save. The fixed probe runs again to confirm it.
+- **Key Manager:** the first build's row failed on a probe fault: it passed bare strings to getData and
+  removeData, which take a `KeyManagerAlias` dictionary (`{ name }` for the app's own data), so an earlier run's
+  value was never removed, and saveData never overwrites a name ("Provided alias already exists"). With `{ name }`
+  the second run saved, read back and removed a value (D2 holds). The store removes `{ name }` (a NotFoundError is
+  fine) before each save.
+- **Keys:** Play/Pause arrives as keyCode 10252 (`XF86PlayBack`).
 - **Memory, to measure in T2:** the 386 MB heap limit is the JavaScript heap alone. Android's 4-pane figure (280 to
   409 MB) is the whole process, renderer and graphics included, so the two cannot be compared; the T2 check
   measures the chart on the M70B.
